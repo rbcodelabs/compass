@@ -1233,6 +1233,9 @@ export function AgentChat({
         const response = await fetch(`/api/agent/conversations/${activeConversationId}/processing?workspaceId=${encodeURIComponent(workspaceId)}`)
         if (cancelled) return
         if (response.status === 404) { setProcessingLoading(false); return }
+        // A 401 cannot recover by polling: the session is gone. Say so and stop,
+        // rather than hammering the endpoint every 5s behind a misleading error.
+        if (response.status === 401) { setError("Your session expired — reload and sign in."); return }
         if (!response.ok) throw new Error("Unable to check processing status. Reload before retrying.")
         const state = await response.json() as Processing
         if (cancelled) return

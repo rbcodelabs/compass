@@ -53,6 +53,16 @@ it("does not dispatch when processing status cannot be checked", async () => {
   expect(processingCalls(fetch)).toHaveLength(1)
   expect(turnCalls(fetch)).toHaveLength(0)
 })
+it("stops polling and reports an expired session on 401", async () => {
+  const fetch = routed(() => new Response("Unauthorized", { status: 401 }))
+  vi.stubGlobal("fetch", fetch)
+  render(<AgentChat {...props} />)
+  expect(await screen.findByText(/session expired/i)).toBeVisible()
+  // The old behaviour retried every 5s; wait past that window and confirm no retry.
+  await new Promise(resolve => setTimeout(resolve, 5500))
+  expect(processingCalls(fetch)).toHaveLength(1)
+  expect(turnCalls(fetch)).toHaveLength(0)
+}, 10000)
 it("does not dispatch a duplicate request for a running interview", async () => {
   const fetch = routed(() => new Response(JSON.stringify({ status: "RUNNING", interviewId: "interview", receipt: null })))
   vi.stubGlobal("fetch", fetch)
