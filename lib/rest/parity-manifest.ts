@@ -15,6 +15,7 @@ const composition = (operationIds: readonly string[], rationale: string): McpRes
 const excluded = (category: "human-governance" | "execution-boundary" | "model-orchestration" | "transport-convenience", restAlternative: string, rationale: string): McpRestParityDisposition => ({ kind: "excluded", category, documentationAnchor: docs, restAlternative, rationale })
 
 const slackExcluded = excluded("execution-boundary", "None; read Slack directly, or ask an agent that has the MCP slack_* tools.", "These tools act through the deployment's single Slack bot credential (Vercel Connect), scoped by Slack channel invitation rather than Compass resources; REST exposes only Compass resources and has no per-caller Slack authorization to offer.")
+const agentThreadExcluded = excluded("execution-boundary", "None; agent chat threads are read through the Compass app.", "Agent threads are the acting user own chat history, scoped by owner or participant of a conversation; REST has no conversation-scoped reader to mirror, and the tools exist so one agent turn can read another thread for the same user.")
 const agentTaskExcluded = excluded("execution-boundary", "create_task, update_task, list_tasks and get_task operate on the team task board over REST.", "The agent's own conversation-scoped plan list, registered only for agent turns and resolved from the turn key's live agent run; a stateless REST client has no agent conversation.")
 const agentWakeupExcluded = excluded("execution-boundary", "None; scheduled wake-ups belong to an in-app agent conversation's runtime lifecycle.", "Schedules or cancels a future self-wakeup on the calling agent turn's own conversation; a stateless REST client has no live agent run.")
 const agentOrchestratorExcluded = excluded("execution-boundary", "None; thread coordination and supervision belong to an in-app agent conversation's runtime lifecycle.", "Coordinates, supervises, or escalates across in-app agent threads within the caller's coordination scope; resolved from the turn key's live agent run.")
@@ -199,6 +200,8 @@ export const MCP_REST_PARITY_MANIFEST = {
   slack_read_channel: slackExcluded,
   slack_read_thread: slackExcluded,
   slack_search_users: slackExcluded,
+  list_agent_threads: agentThreadExcluded,
+  read_agent_thread: agentThreadExcluded,
   set_card_sort_round_state: composition(["revealCardSortRound", "closeCardSortRound"], "Use the explicit irreversible reveal or close action; REST has no generic state PATCH or unreveal operation."),
   set_custom_field_value: direct("setCustomFieldValue"),
   set_custom_field_values: composition(["setCustomFieldValue"], "REST sets one value per call; an MCP agent batches one field and value across up to 25 objects (100 for human keys), and a REST client repeats setCustomFieldValue per object."),
