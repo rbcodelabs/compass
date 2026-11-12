@@ -1,0 +1,185 @@
+/**
+ * Parent/child links between agent threads (AGENT_THREAD_SPAWNED on the generic entity_links table), and the spawn limits that read them.
+ * Lives in lib/links/ because, like conversation-links.ts, it is the one place besides the generic service that may name the EntityLink model.
+ *
+ * WRITES: recordSpawnLink is the only writer. It runs in the transaction that creates the child conversation, so a child never exists
+ * without its parent link and a link never points at a conversation that was not created.
+ *
+ * LIMITS (decided in SOL-40): a thread may start threads, but never without bound.
+ *   - depth: a root thread is depth 0; a thread may spawn only while its own depth is below MAX_SPAWN_DEPTH (children are depth 1, grandchildren 2).
+ *   - per turn: at most MAX_SPAWNS_PER_TURN threads per run of the spawning thread.
+ *   - per root: at most MAX_SPAWNS_PER_ROOT descendants in total under the root of the tree.
+ * The counts are read, then the spawn is written, so two spawns racing in the same instant can overshoot a cap by one. That is accepted:
+ * the caps exist to stop loops, and each spawn also has to pass the per-user daily usage limit and the agent run caps.
+ *
+ * READS apply the conversation access rules: a parent or child is returned only when the viewer may open that conversation.
+ */
+import type { AppPrismaClient, AppTransactionClient } from "@/lib/db"
+import { accessibleConversationsWhere } from "@/lib/agent-conversation-access"
+import { AGENT_THREAD_SPAWNED_LINK_TYPE } from "@/lib/links/registry"
+import { linkEntities, deleteLinksForEntity } from "@/lib/links/service"
+
+export const MAX_SPAWN_DEPTH = 2
+export const MAX_SPAWNS_PER_TURN = 3
+export const MAX_SPAWNS_PER_ROOT = 5
+
+/** Upper bound on links read for one conversation. */
+const READ_CAP = 200
+
+type Db = Pick<AppPrismaClient, "entityLink">
+
+// ── Writes ──────────────────────────────────────────────────────────────────
+
+/** Links parent to child inside the caller transaction. Both conversations must already exist in the workspace. */
+export async function recordSpawnLink(tx: AppTransactionClient, input: { workspaceId: string; parentId: string; childId: string }) {
+  return linkEntities(tx, {
+    linkType: AGENT_THREAD_SPAWNED_LINK_TYPE,
+    fromId: input.parentId,
+    toId: input.childId,
+    expectedWorkspaceId: input.workspaceId,
+    origin: "DIRECT",
+    ctx: { source: "AGENT", createdById: null },
+    viaInternalWriter: true,
+  })
+}
+
+/** Best-effort cleanup when a spawn fails after the child conversation and link were written. */
+export async function discardSpawnedThread(tx: AppTransactionClient, childId: string): Promise<void> {
+  await deleteLinksForEntity(tx, "AGENT_CONVERSATION", [childId])
+  await tx.agentMessage.deleteMany({ where: { conversationId: childId } })
+  await tx.agentConversation.deleteMany({ where: { id: childId } })
+}
+
+// ── Lineage reads ───────────────────────────────────────────────────────────
+
+/** The parent conversation id, or null for a root. */
+export async function parentOf(db: Db, workspaceId: string, conversationId: string): Promise<string | null> {
+  const row = await db.entityLink.findFirst({
+    where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, toId: conversationId },
+    select: { fromId: true },
+  })
+  return row?.fromId ?? null
+}
+
+/** Child conversation ids, oldest first. */
+export async function childrenOf(db: Db, workspaceId: string, conversationId: string): Promise<string[]> {
+  const rows = await db.entityLink.findMany({
+    where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, fromId: conversationId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: READ_CAP,
+    select: { toId: true },
+  })
+  return rows.map((row) => row.toId)
+}
+
+/** Depth of a thread (0 for a root) and the root of its tree. The walk is bounded, so a corrupt cycle cannot loop. */
+export async function lineageOf(db: Db, workspaceId: string, conversationId: string): Promise<{ depth: number; rootId: string }> {
+  let current = conversationId
+  const seen: Set<string> = new Set([current])
+  let depth = 0
+  for (let step = 0; step < MAX_SPAWN_DEPTH + 2; step += 1) {
+    const parent = await parentOf(db, workspaceId, current)
+    if (!parent || seen.has(parent)) break
+    seen.add(parent)
+    current = parent
+    depth += 1
+  }
+  return { depth, rootId: current }
+}
+
+/** Every descendant of a thread, breadth first, bounded by the depth limit and the read cap. */
+export async function descendantsOf(db: Db, workspaceId: string, rootId: string): Promise<string[]> {
+  const found: string[] = []
+  const seen: Set<string> = new Set([rootId])
+  let frontier: string[] = [rootId]
+  for (let level = 0; level <= MAX_SPAWN_DEPTH && frontier.length > 0 && found.length < READ_CAP; level += 1) {
+    const rows = await db.entityLink.findMany({
+      where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, fromId: { in: frontier } },
+      select: { toId: true },
+      take: READ_CAP,
+    })
+    frontier = []
+    for (const row of rows) {
+      if (seen.has(row.toId)) continue
+      seen.add(row.toId)
+      found.push(row.toId)
+      frontier.push(row.toId)
+    }
+  }
+  return found
+}
+
+/** How many threads this conversation started at or after a moment (the start of the spawning run). */
+export async function spawnsSince(db: Db, workspaceId: string, parentId: string, since: Date): Promise<number> {
+  return db.entityLink.count({ where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, fromId: parentId, createdAt: { gte: since } } })
+}
+
+// ── Limits (pure) ───────────────────────────────────────────────────────────
+
+export type SpawnLimitInput = { parentDepth: number; spawnedThisTurn: number; descendantsUnderRoot: number }
+export type SpawnLimitResult = { allowed: true } | { allowed: false; code: "DEPTH_LIMIT" | "TURN_LIMIT" | "ROOT_LIMIT"; message: string }
+
+export function checkSpawnLimits(input: SpawnLimitInput): SpawnLimitResult {
+  if (input.parentDepth >= MAX_SPAWN_DEPTH) {
+    return { allowed: false, code: "DEPTH_LIMIT", message: "This thread is already " + input.parentDepth + " levels deep, which is the limit (" + MAX_SPAWN_DEPTH + "). Ask the thread that started you to start more work instead." }
+  }
+  if (input.spawnedThisTurn >= MAX_SPAWNS_PER_TURN) {
+    return { allowed: false, code: "TURN_LIMIT", message: "This run has already started " + input.spawnedThisTurn + " threads, which is the limit per run (" + MAX_SPAWNS_PER_TURN + ")." }
+  }
+  if (input.descendantsUnderRoot >= MAX_SPAWNS_PER_ROOT) {
+    return { allowed: false, code: "ROOT_LIMIT", message: "This tree of threads already has " + input.descendantsUnderRoot + " spawned threads, which is the limit (" + MAX_SPAWNS_PER_ROOT + ")." }
+  }
+  return { allowed: true }
+}
+
+// ── Access-filtered lineage for the read tools ──────────────────────────────
+
+export type ThreadRef = { id: string; title: string; status: string | null }
+
+async function latestRunStatuses(prisma: AppPrismaClient, ids: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (ids.length === 0) return out
+  const runs = await prisma.agentRun.findMany({
+    where: { conversationId: { in: ids } },
+    orderBy: { createdAt: "desc" },
+    select: { conversationId: true, status: true },
+    take: ids.length * 5,
+  })
+  for (const run of runs) if (!(run.conversationId in out)) out[run.conversationId] = run.status
+  return out
+}
+
+/** The parent and children of a conversation that the viewer may open. Anything else is left out, never named. */
+export async function visibleLineage(
+  prisma: AppPrismaClient,
+  input: { workspaceId: string; userId: string; conversationId: string },
+): Promise<{ parent: ThreadRef | null; children: ThreadRef[] }> {
+  const parentId = await parentOf(prisma, input.workspaceId, input.conversationId)
+  const childIds = await childrenOf(prisma, input.workspaceId, input.conversationId)
+  const ids = [...(parentId ? [parentId] : []), ...childIds]
+  if (ids.length === 0) return { parent: null, children: [] }
+  const rows = await prisma.agentConversation.findMany({
+    where: { id: { in: ids }, ...accessibleConversationsWhere(input.workspaceId, input.userId), interviewProcessingJson: null },
+    select: { id: true, title: true },
+  })
+  const statuses = await latestRunStatuses(prisma, rows.map((row) => row.id))
+  const ref = (row: { id: string; title: string | null }): ThreadRef => ({ id: row.id, title: row.title?.trim() || "Untitled thread", status: statuses[row.id] ?? null })
+  const byId: Record<string, { id: string; title: string | null }> = {}
+  for (const row of rows) byId[row.id] = row
+  return {
+    parent: parentId && byId[parentId] ? ref(byId[parentId]) : null,
+    children: childIds.filter((id) => byId[id]).map((id) => ref(byId[id])),
+  }
+}
+
+/** For a page of conversations: whether each was spawned by another thread, and how many threads it spawned. Counts only, no titles. */
+export async function lineageSummaries(db: Db, workspaceId: string, ids: string[]): Promise<Record<string, { hasParent: boolean; childCount: number }>> {
+  const out: Record<string, { hasParent: boolean; childCount: number }> = {}
+  for (const id of ids) out[id] = { hasParent: false, childCount: 0 }
+  if (ids.length === 0) return out
+  const asChild = await db.entityLink.findMany({ where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, toId: { in: ids } }, select: { toId: true } })
+  for (const row of asChild) if (out[row.toId]) out[row.toId].hasParent = true
+  const asParent = await db.entityLink.findMany({ where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, fromId: { in: ids } }, select: { fromId: true }, take: READ_CAP * 5 })
+  for (const row of asParent) if (out[row.fromId]) out[row.fromId].childCount += 1
+  return out
+}

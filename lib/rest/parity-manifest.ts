@@ -202,6 +202,7 @@ export const MCP_REST_PARITY_MANIFEST = {
   slack_search_users: slackExcluded,
   list_agent_threads: agentThreadExcluded,
   read_agent_thread: agentThreadExcluded,
+  start_agent_thread: excluded("execution-boundary", "None; start a chat from the Compass app.", "It starts a background agent run from inside a running agent, linked to that run thread and bounded by spawn limits; REST has no run-scoped caller to attribute or limit it to."),
   set_card_sort_round_state: composition(["revealCardSortRound", "closeCardSortRound"], "Use the explicit irreversible reveal or close action; REST has no generic state PATCH or unreveal operation."),
   set_custom_field_value: direct("setCustomFieldValue"),
   set_custom_field_values: composition(["setCustomFieldValue"], "REST sets one value per call; an MCP agent batches one field and value across up to 25 objects (100 for human keys), and a REST client repeats setCustomFieldValue per object."),
