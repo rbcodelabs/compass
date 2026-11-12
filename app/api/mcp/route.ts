@@ -174,6 +174,7 @@ import {
 import { slackConnectorUid } from "@/lib/slack/client"
 import { slackListChannels, slackReadChannel, slackReadThread, slackSearchUsers } from "@/lib/slack-tool-handlers"
 import { listAgentThreads, readAgentThread } from "@/lib/agent-thread-tool-handlers"
+import { startAgentThread } from "@/lib/agent-thread-spawn"
 import {
   getEligibleParentKeyResults,
   setObjectiveParentKeyResult,
@@ -4306,6 +4307,26 @@ const _handler = createMcpHandler(
         outputSchema: TOOL_OUTPUT_SCHEMA,
       },
       readAgentThread
+    )
+
+    register(
+      "start_agent_thread",
+      {
+        title: "Start Agent Thread",
+        description:
+          "Starts a new agent chat thread that runs in the background, linked to the thread making this call, and returns its id. " +
+          "Only a running named cloud agent can use it (not the built-in assistant). The new thread belongs to the same person, runs as the " +
+          "named agent (default: the calling agent) and counts against their usage limits. Limits: spawn depth 2, 3 threads per run, 5 per tree. " +
+          "Write a self-contained prompt: the new thread sees only that prompt, not this conversation. Read the result later with read_agent_thread.",
+        inputSchema: {
+          workspaceId: z.string().uuid().describe("UUID of the workspace"),
+          prompt: z.string().min(1).describe("What the new thread should do. Self-contained; max 8000 characters"),
+          title: z.string().optional().describe("Short thread title (default: the first line of the prompt)"),
+          agentId: z.string().uuid().optional().describe("Agent to run the new thread as (default: the calling agent). The person must be allowed to run it"),
+        },
+        outputSchema: TOOL_OUTPUT_SCHEMA,
+      },
+      startAgentThread
     )
 
     // ════════════════════════════════════════════════════════════════

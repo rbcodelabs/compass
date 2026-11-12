@@ -523,6 +523,33 @@ const conversationMentions: LinkTypeDef = {
   compat: { mcpTools: [], restOps: [] },
 }
 
+// ── AGENT_THREAD_SPAWNED (a thread started another thread) ──
+
+export const AGENT_THREAD_SPAWNED_LINK_TYPE = "AGENT_THREAD_SPAWNED"
+
+/**
+ * A thread of a named agent started another thread through start_agent_thread: "from" is the parent conversation, "to" the child it
+ * created. Internal (lib/links/thread-links.ts is the only writer, in the same transaction that creates the child conversation), so
+ * a child has exactly one parent and the spawn depth and per-root caps can be read by walking these links. Many-to-many on paper
+ * because to-one is not database-enforced; the writer only ever links a conversation it just created.
+ */
+const agentThreadSpawned: LinkTypeDef = {
+  key: AGENT_THREAD_SPAWNED_LINK_TYPE,
+  from: "AGENT_CONVERSATION",
+  to: "AGENT_CONVERSATION",
+  direction: "directed",
+  cardinality: { from: "many", to: "many" },
+  labels: { forward: "Spawned", inverse: "Spawned from" },
+  origins: ["DIRECT"],
+  duplicatePolicy: "idempotent",
+  authorize: defaultAuthorize,
+  lifecycle: { onFromDeleted: "delete", onToDeleted: "delete", onArchive: "keep" },
+  summaries: {},
+  restrictedContexts: "deny",
+  internal: true,
+  compat: { mcpTools: [], restOps: [] },
+}
+
 /** Append-only. Add one entry per type; never edit or reuse a key. */
 const DEFINITIONS: readonly LinkTypeDef[] = [
   experimentInformedByStudy,
@@ -537,6 +564,7 @@ const DEFINITIONS: readonly LinkTypeDef[] = [
   docSpecifiesScope,
   conversationCreated,
   conversationMentions,
+  agentThreadSpawned,
 ]
 
 export const LINK_TYPES: Readonly<Record<string, LinkTypeDef>> = Object.freeze(
