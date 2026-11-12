@@ -21,6 +21,8 @@ vi.mock("@/lib/agent-ownership", () => ({
 const mockPrisma = {
   agentConversation: { findMany: vi.fn(), findFirst: vi.fn() },
   agentMessage: { findMany: vi.fn() },
+  entityLink: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
+  agentRun: { findMany: vi.fn() },
 }
 vi.mock("@/lib/db", () => ({ default: () => mockPrisma }))
 
@@ -36,6 +38,9 @@ const when = new Date("2026-11-03T12:00:00.000Z")
 beforeEach(() => {
   vi.clearAllMocks()
   actor.get.mockReturnValue({ userId: USER, purpose: "USER" })
+  mockPrisma.entityLink.findMany.mockResolvedValue([])
+  mockPrisma.entityLink.findFirst.mockResolvedValue(null)
+  mockPrisma.agentRun.findMany.mockResolvedValue([])
 })
 
 describe("list_agent_threads", () => {
@@ -157,5 +162,42 @@ describe("output bounds and shape", () => {
     ])
     const items = (await listAgentThreads({ workspaceId: WS })).structuredContent.data as { items: { visibility: string; archived: boolean }[] }
     expect(items.items.map(i => [i.visibility, i.archived])).toEqual([["WORKSPACE", true], ["PRIVATE", false]])
+  })
+})
+
+describe("thread lineage in the read tools", () => {
+  it("list reports whether a thread was spawned and how many it spawned", async () => {
+    mockPrisma.agentConversation.findMany.mockResolvedValue([{ id: THREAD, title: "Parent", userId: USER, createdAt: when, updatedAt: when }])
+    mockPrisma.entityLink.findMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ fromId: THREAD }, { fromId: THREAD }])
+    const result = await listAgentThreads({ workspaceId: WS })
+    const data = result.structuredContent.data as { items: { spawnedFromAnotherThread: boolean; spawnedThreadCount: number }[] }
+    expect(data.items[0].spawnedFromAnotherThread).toBe(false)
+    expect(data.items[0].spawnedThreadCount).toBe(2)
+  })
+
+  it("read returns the parent and children the viewer may open, with their run status, and leaves out the rest", async () => {
+    const PARENT = "55555555-5555-4555-8555-555555555555"
+    const CHILD = "66666666-6666-4666-8666-666666666666"
+    const HIDDEN = "77777777-7777-4777-8777-777777777777"
+    mockPrisma.agentConversation.findFirst.mockResolvedValue({ id: THREAD, title: "Middle", userId: USER })
+    mockPrisma.agentMessage.findMany.mockResolvedValue([])
+    mockPrisma.entityLink.findFirst.mockResolvedValue({ fromId: PARENT })
+    mockPrisma.entityLink.findMany.mockResolvedValue([{ toId: CHILD }, { toId: HIDDEN }])
+    // Only the parent and one child pass the access predicate: the other child is never named.
+    mockPrisma.agentConversation.findMany.mockResolvedValue([
+      { id: PARENT, title: "Root" },
+      { id: CHILD, title: "Child" },
+    ])
+    mockPrisma.agentRun.findMany.mockResolvedValue([{ conversationId: CHILD, status: "RUNNING" }])
+    const result = await readAgentThread({ workspaceId: WS, threadId: THREAD })
+    const data = result.structuredContent.data as { thread: { parent: { id: string; title: string } | null; children: { id: string; status: string | null }[] } }
+    expect(data.thread.parent).toEqual({ id: PARENT, title: "Root", status: null })
+    expect(data.thread.children).toEqual([{ id: CHILD, title: "Child", status: "RUNNING" }])
+    expect(result.structuredContent.message).toContain("Spawned from: Root")
+    expect(result.structuredContent.message).not.toContain(HIDDEN)
+    const where = mockPrisma.agentConversation.findMany.mock.calls[0][0].where
+    expect(where.workspace).toEqual({ members: { some: { userId: USER } } })
   })
 })
