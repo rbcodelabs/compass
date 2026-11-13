@@ -183,3 +183,16 @@ export async function lineageSummaries(db: Db, workspaceId: string, ids: string[
   for (const row of asParent) if (out[row.fromId]) out[row.fromId].childCount += 1
   return out
 }
+
+/** For a page of conversations: child id to parent id, for those that were spawned. The chat list nests children under their parent. */
+export async function parentIdsOf(db: Db, workspaceId: string, ids: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (ids.length === 0) return out
+  const rows = await db.entityLink.findMany({
+    where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, toId: { in: ids } },
+    select: { fromId: true, toId: true },
+    take: READ_CAP * 5,
+  })
+  for (const row of rows) out[row.toId] = row.fromId
+  return out
+}
