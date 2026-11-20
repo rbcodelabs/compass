@@ -94,6 +94,7 @@ describe("listAgentBoardCards", () => {
     const where = prisma.agentConversation.findMany.mock.calls[0][0].where
     expect(where).toMatchObject({ workspaceId: WS, workspace: { members: { some: { userId: "me" } } } })
     expect(where.OR).toEqual(expect.arrayContaining([{ userId: "me" }]))
+    expect(where.archivedAt).toBeNull()
   })
 
   it("reads reviews only for the caller", async () => {
