@@ -103,15 +103,19 @@ test("an agent can read, move and screenshot a tab only while the user lets it d
     // ── 4. Move the user to another screen ──────────────────────────────────
     const moved = await tool(request, "ui_navigate", { workspaceId, path: `${base}/roadmap` });
     expect(moved.structuredContent?.ok).toBe(true);
-    await page.waitForURL(`**${base}/roadmap`);
+    await page.waitForURL(new RegExp(`${base}/roadmap(\\?.*)?$`));
     await expect(banner).toBeVisible();
+    // The chat panel stays open across the agent's navigation (its state is carried in the URL), so the user keeps their
+    // conversation and Stop control without reopening it.
+    await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("detail")).toMatch(/^conversation:/);
 
     // ── 5. Off-workspace and off-origin destinations are refused ────────────
     for (const path of ["/api/admin/migrate", "https://evil.example/x", `${base}/../other-ws/okrs`]) {
       const blocked = await tool(request, "ui_navigate", { workspaceId, path });
       expect(blocked.structuredContent?.ok, path).toBe(false);
     }
-    await expect(page).toHaveURL(new RegExp(`${base}/roadmap$`));
+    await expect(page).toHaveURL(new RegExp(`${base}/roadmap(\\?.*)?$`));
 
     // ── 6. A real screenshot of what the user sees ──────────────────────────
     const shot = await tool(request, "ui_screenshot", { workspaceId });
@@ -127,8 +131,6 @@ test("an agent can read, move and screenshot a tab only while the user lets it d
     // ── 7. Stop: the banner goes and the agent is locked out again ──────────
     await banner.getByRole("button", { name: "Stop" }).click();
     await expect(banner).toBeHidden();
-    // The chat panel closes when the agent navigates the tab, so reopen it to reach the idle control again.
-    if (!(await page.getByRole("button", { name: "Let agent drive" }).isVisible())) await page.keyboard.press("ControlOrMeta+j");
     await expect(page.getByRole("button", { name: "Let agent drive" })).toBeVisible();
     const afterStop = await tool(request, "ui_get_state", { workspaceId });
     expect(afterStop.structuredContent?.ok).toBe(false);
@@ -138,7 +140,6 @@ test("an agent can read, move and screenshot a tab only while the user lets it d
     await driveButton.click();
     await expect(banner).toBeVisible();
     await page.reload();
-    if (!(await page.getByRole("button", { name: "Let agent drive" }).isVisible())) await page.keyboard.press("ControlOrMeta+j");
     await expect(page.getByRole("button", { name: "Let agent drive" })).toBeVisible();
     await expect(banner).toBeHidden();
   } finally {

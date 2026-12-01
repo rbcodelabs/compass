@@ -7,7 +7,7 @@ import { Bot, OctagonX } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { parseSseFrames } from "@/lib/sse-frames"
-import { resolveNavigationPath, UI_SCREENSHOT_MAX_BASE64, type UiCommandKind } from "@/lib/ui-control"
+import { keepConversationPanelOpen, resolveNavigationPath, UI_SCREENSHOT_MAX_BASE64, type UiCommandKind } from "@/lib/ui-control"
 
 /**
  * "Let agent drive".
@@ -159,7 +159,10 @@ export function AgentDrive({ workspaceId, basePath }: { workspaceId: string; bas
         if (command.kind === "navigate") {
           // Validated again here: the server already did, but the browser is the
           // last line of defence for where it will agree to go.
-          const target = resolveNavigationPath(String(command.args.path ?? ""), basePath)
+          const target = keepConversationPanelOpen(
+            resolveNavigationPath(String(command.args.path ?? ""), basePath),
+            window.location.search,
+          )
           navigateRef.current(target)
           // Give the route a beat to commit so the reported title is the new one.
           await new Promise((resolve) => setTimeout(resolve, 600))
