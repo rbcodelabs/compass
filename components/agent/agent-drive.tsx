@@ -319,11 +319,13 @@ export function AgentDrive({ workspaceId, basePath }: { workspaceId: string; bas
     )
   }
 
+  // Bottom-left, not bottom-right: the docked chat panel that hosts the idle control sits on the right, and a banner there
+  // covered the composer's model picker and send row.
   return (
     <div
       data-agent-drive-ui
       role="status"
-      className="fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-full border bg-background px-4 py-2 text-sm shadow-lg"
+      className="fixed bottom-4 left-4 z-50 flex items-center gap-3 rounded-full border bg-background px-4 py-2 text-sm shadow-lg"
     >
       <span className="relative flex size-2.5">
         <span className="absolute inline-flex size-full animate-ping rounded-full bg-status-warning opacity-75" />
