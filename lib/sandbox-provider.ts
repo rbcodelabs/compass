@@ -1,7 +1,7 @@
 /**
  * The seam between Compass's agent code and whichever microVM platform runs it.
  *
- * Implementations: Vercel Sandbox (lib/sandbox-provider-vercel.ts). Nothing in this file may import a platform SDK:
+ * Implementations: Vercel Sandbox (lib/sandbox-provider-vercel.ts), chosen by lib/sandbox-provider-select.ts. Nothing in this file may import a platform SDK:
  * these types are the contract a second provider must implement, so they describe what Compass
  * needs from a sandbox, not what one vendor's SDK happens to expose.
  */
@@ -18,6 +18,11 @@ export type NetworkPolicy =
       allow: string[]
       /** CIDRs that stay unreachable even if an allowed hostname resolves into them (link-local metadata addresses, private ranges). */
       denySubnets?: string[]
+      /**
+       * Answer the private npm registry inside the sandbox through the app (an npm gateway), so the sandbox never holds the package token.
+       * Only providers that run such a gateway honor it; the Vercel provider ignores it.
+       */
+      npmGateway?: boolean
     }
 
 /** One line of a command's output. */
@@ -50,6 +55,48 @@ export interface CommandHandle {
 /** What the platform reports. Compared as plain strings by the reuse decision (lib/agent-sandbox-reuse.ts). */
 export type SandboxStatus = string
 
+/** Where and how to open a WebSocket to a run server inside a sandbox. Headers include any edge credentials. */
+export type RunChannelEndpoint = { url: string; headers: Record<string, string> }
+
+/**
+ * What the sandbox agent reports about a managed PostgreSQL after `ensureDatabase`. `restore` is what happened to a saved dump:
+ * `none` (nothing saved, or the server was already running), `restored`, or `restored_with_errors` (some statements failed; the first few are listed).
+ */
+export type ManagedDatabaseStatus = {
+  running: boolean
+  host: string
+  port: number
+  url: string
+  /** False when the server was already running, so nothing was started or restored by this call. */
+  started: boolean
+  restore: { status: "none" | "restored" | "restored_with_errors"; bytes?: number; errors?: number; firstErrors?: string[] }
+  maxDumpBytes: number
+  /** Artifact mode only: what this sandbox holds of the artifact's stored dump. */
+  artifact?: ArtifactDatabaseState
+}
+
+/** What a sandbox in artifact mode knows about the stored copy of its database: the ETag it restored or last wrote (null: the store had none), and when. */
+export type ArtifactDatabaseState = {
+  mode: "chat" | "artifact"
+  etag: string | null
+  /** Epoch ms of the last successful upload or restore; null when nothing was ever stored. */
+  lastUploadAt: number | null
+  /** Set when a restore reported errors: nothing is uploaded, so a half-restored database never replaces a good copy. */
+  uploadBlocked: string | null
+  hasDump: boolean
+}
+
+/** The result of asking a sandbox to store its artifact database. `conflict`: the stored copy is not the one this sandbox started from, so nothing was replaced. */
+export type ArtifactDatabaseSave =
+  | { status: "saved"; etag: string; bytes: number }
+  | { status: "unchanged"; etag: string; bytes?: number }
+  | { status: "conflict"; http: number }
+  | { status: "stale_condition"; etag: string | null }
+  | { status: "blocked"; reason: string }
+  | { status: "not_running" }
+  | { status: "too_large"; limit: number }
+  | { status: "failed"; error: string }
+
 export interface SandboxHandle {
   readonly name: string
   readonly status: SandboxStatus
@@ -65,6 +112,26 @@ export interface SandboxHandle {
   writeFiles(files: Array<{ path: string; content: string | Uint8Array }>, opts?: { signal?: AbortSignal }): Promise<void>
   /** Null when the file does not exist. */
   readFileToBuffer(file: { path: string }): Promise<Buffer | null>
+
+  /**
+   * The run channel's address: the app opens a WebSocket here and reads a run's events from it instead of receiving callbacks.
+   * Absent on providers without one (Vercel Sandbox). Credentials are minted per call, so call it for each connection attempt.
+   */
+  runChannel?(): Promise<RunChannelEndpoint>
+
+  /**
+   * Make sure a managed PostgreSQL is running in the sandbox and that its saved contents are loaded. Idempotent; safe every turn.
+   * Absent on providers without a sandbox agent (Vercel Sandbox). Rejects when the image cannot run one or the server will not start.
+   */
+  ensureDatabase?(opts: { maxDumpBytes: number; signal?: AbortSignal; artifact?: { getUrl: string } }): Promise<ManagedDatabaseStatus>
+
+  /** Artifact mode: what this sandbox holds of the stored database (the ETag the next write must be conditional on). */
+  artifactDatabaseState?(opts?: { signal?: AbortSignal }): Promise<ArtifactDatabaseState>
+  /**
+   * Artifact mode: dump the database if it changed and upload it to `putUrl`, which the caller signed with exactly one write condition
+   * (`ifMatch` = the ETag from artifactDatabaseState, or `ifNoneMatch: "*"` when it has none). Never throws for a refusal; see ArtifactDatabaseSave.
+   */
+  saveArtifactDatabase?(opts: { putUrl: string; ifMatch?: string; ifNoneMatch?: "*"; signal?: AbortSignal }): Promise<ArtifactDatabaseSave>
 
   /** Add to the platform lifetime. */
   extendTimeout(durationMs: number): Promise<void>
