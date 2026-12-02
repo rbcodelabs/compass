@@ -33,6 +33,7 @@ function fakeCli(responders: Array<(args: string[], opts?: CliOptions) => CliRes
 }
 
 const is = (...prefix: string[]) => (args: string[]) => prefix.every((part, index) => args[index] === part)
+const E = (values: Record<string, string> = {}) => values as NodeJS.ProcessEnv
 const bootOptions = { snapshotId: "compass-agent-golden:1", timeoutMs: 120_000 }
 
 describe("docker sandbox provider: naming", () => {
@@ -48,7 +49,7 @@ describe("docker sandbox provider: naming", () => {
 describe("docker sandbox provider: boot", () => {
   it("runs the image detached with name, labels, init and a self-removing lifetime", async () => {
     const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running", { "compass.sandbox-name": "run-1", "compass.tag.run": "r1" }, "/run-1")) : undefined)])
-    const provider = createDockerSandboxProvider({ cli, env: {} })
+    const provider = createDockerSandboxProvider({ cli, env: E() })
     const box = await provider.boot({ ...bootOptions, name: "run-1", tags: { run: "r1" } })
     const run = calls[0].args
     expect(run.slice(0, 3)).toEqual(["run", "-d", "--init"])
@@ -68,7 +69,7 @@ describe("docker sandbox provider: boot", () => {
     const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
     const provider = createDockerSandboxProvider({
       cli,
-      env: { AGENT_SANDBOX_DOCKER_NETWORK: "compass-sandboxes", AGENT_SANDBOX_DOCKER_MEMORY: "4g", AGENT_SANDBOX_DOCKER_CPUS: "2" },
+      env: E({ AGENT_SANDBOX_DOCKER_NETWORK: "compass-sandboxes", AGENT_SANDBOX_DOCKER_MEMORY: "4g", AGENT_SANDBOX_DOCKER_CPUS: "2" }),
     })
     await provider.boot({ ...bootOptions, persistent: true })
     const run = calls[0].args
@@ -80,14 +81,14 @@ describe("docker sandbox provider: boot", () => {
 
   it("enforces deny-all with --network none", async () => {
     const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
-    await createDockerSandboxProvider({ cli, env: {} }).boot({ ...bootOptions, networkPolicy: "deny-all" })
+    await createDockerSandboxProvider({ cli, env: E() }).boot({ ...bootOptions, networkPolicy: "deny-all" })
     const run = calls[0].args
     expect(run[run.indexOf("--network") + 1]).toBe("none")
   })
 
   it("refuses an allowlist it cannot enforce before starting anything", async () => {
     const { cli, calls } = fakeCli()
-    const provider = createDockerSandboxProvider({ cli, env: {} })
+    const provider = createDockerSandboxProvider({ cli, env: E() })
     await expect(provider.boot({ ...bootOptions, networkPolicy: { allow: ["api.anthropic.com"] } })).rejects.toBeInstanceOf(DockerEgressUnenforceableError)
     expect(calls).toHaveLength(0)
   })
@@ -95,7 +96,7 @@ describe("docker sandbox provider: boot", () => {
   it("accepts an allowlist only when the operator opts in to unrestricted egress", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])
-    const provider = createDockerSandboxProvider({ cli, env: { AGENT_SANDBOX_DOCKER_EGRESS: "unrestricted" } })
+    const provider = createDockerSandboxProvider({ cli, env: E({ AGENT_SANDBOX_DOCKER_EGRESS: "unrestricted" }) })
     await provider.boot({ ...bootOptions, networkPolicy: { allow: ["api.anthropic.com"] } })
     expect(calls[0].args).toContain("run")
     expect(calls[0].args).not.toContain("none")
@@ -104,11 +105,11 @@ describe("docker sandbox provider: boot", () => {
 
   it("surfaces a failed start with the CLI's last stderr lines", async () => {
     const { cli } = fakeCli([(args) => (is("run")(args) ? fail(125, "Unable to find image 'x' locally\nboom") : undefined)])
-    await expect(createDockerSandboxProvider({ cli, env: {} }).boot(bootOptions)).rejects.toThrow(/boot sandbox from image compass-agent-golden:1 failed \(exit 125\).*boom/)
+    await expect(createDockerSandboxProvider({ cli, env: E() }).boot(bootOptions)).rejects.toThrow(/boot sandbox from image compass-agent-golden:1 failed \(exit 125\).*boom/)
   })
 })
 
-async function runningBox(responders: Array<(args: string[], opts?: CliOptions) => CliResult | undefined> = [], env: NodeJS.ProcessEnv = {}) {
+async function runningBox(responders: Array<(args: string[], opts?: CliOptions) => CliResult | undefined> = [], env: NodeJS.ProcessEnv = E()) {
   const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running", { "compass.sandbox-name": "box" })) : undefined), ...responders])
   const box = await createDockerSandboxProvider({ cli, env }).boot({ ...bootOptions, name: "box" })
   calls.length = 0
@@ -223,7 +224,7 @@ describe("docker sandbox provider: network policy after boot", () => {
 describe("docker sandbox provider: lookup, stop and images", () => {
   it("reports a missing sandbox as not found", async () => {
     const { cli } = fakeCli([(args) => (is("inspect")(args) ? fail(1, "Error: No such container: gone") : undefined)])
-    const provider = createDockerSandboxProvider({ cli, env: {} })
+    const provider = createDockerSandboxProvider({ cli, env: E() })
     const error = await provider.getByName("gone").catch((e) => e)
     expect(error).toBeInstanceOf(DockerSandboxNotFoundError)
     expect(provider.isNotFound(error)).toBe(true)
@@ -233,7 +234,7 @@ describe("docker sandbox provider: lookup, stop and images", () => {
 
   it("never starts a stopped sandbox when resume is false, and maps statuses", async () => {
     const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("exited")) : undefined)])
-    const box = await createDockerSandboxProvider({ cli, env: {} }).getByName("box", { resume: false })
+    const box = await createDockerSandboxProvider({ cli, env: E() }).getByName("box", { resume: false })
     expect(box.status).toBe("stopped")
     expect(calls.some((call) => call.args[0] === "start")).toBe(false)
   })
@@ -245,7 +246,7 @@ describe("docker sandbox provider: lookup, stop and images", () => {
       (args) => (is("inspect")(args) ? ok(inspectJson(started ? "running" : "exited")) : undefined),
       (args) => (is("exec")(args) && args.includes("cat") ? ok("4102444800\n") : undefined),
     ])
-    const box = await createDockerSandboxProvider({ cli, env: {} }).getByName("box")
+    const box = await createDockerSandboxProvider({ cli, env: E() }).getByName("box")
     expect(calls.some((call) => call.args[0] === "start" && call.args[1] === "box")).toBe(true)
     expect(box.status).toBe("running")
     expect(box.expiresAt?.getTime()).toBe(4102444800_000)
@@ -261,10 +262,10 @@ describe("docker sandbox provider: lookup, stop and images", () => {
     expect(calls.map((call) => call.args[0])).toEqual(["stop", "rm"])
     for (const stderr of ["Error: No such image: x", "Error: x: image not known"]) {
       const images = fakeCli([(args) => (is("rmi")(args) ? fail(1, stderr) : undefined)])
-      await createDockerSandboxProvider({ cli: images.cli, env: {} }).deleteImage("x")
+      await createDockerSandboxProvider({ cli: images.cli, env: E() }).deleteImage("x")
     }
     const broken = fakeCli([(args) => (is("rmi")(args) ? fail(1, "image is in use") : undefined)])
-    await expect(createDockerSandboxProvider({ cli: broken.cli, env: {} }).deleteImage("x")).rejects.toThrow(/delete image failed/)
+    await expect(createDockerSandboxProvider({ cli: broken.cli, env: E() }).deleteImage("x")).rejects.toThrow(/delete image failed/)
   })
 
   it("snapshots by committing the container, then removes it", async () => {
@@ -277,6 +278,6 @@ describe("docker sandbox provider: lookup, stop and images", () => {
   })
 
   it("never claims a platform snapshot disappeared", () => {
-    expect(createDockerSandboxProvider({ cli: fakeCli().cli, env: {} }).isSnapshotGone(new Error("x"))).toBe(false)
+    expect(createDockerSandboxProvider({ cli: fakeCli().cli, env: E() }).isSnapshotGone(new Error("x"))).toBe(false)
   })
 })
