@@ -44,7 +44,7 @@
 import { createHash } from "node:crypto"
 import { Sandbox } from "@vercel/sandbox"
 import type { NetworkPolicy, SandboxHandle, SandboxProvider } from "@/lib/sandbox-provider"
-import { getSandboxProvider } from "@/lib/sandbox-provider-select"
+import { getSandboxProvider, sandboxProviderId } from "@/lib/sandbox-provider-select"
 import { wrapVercelSandbox } from "@/lib/sandbox-provider-vercel"
 import { PERSISTENT_SANDBOX_LOOKUP_FAILED } from "@/lib/agent-sandbox-fence"
 
@@ -68,6 +68,22 @@ import {
 } from "@/lib/agent-sandbox-reuse"
 
 export const SANDBOX_RUNTIME = "node24"
+
+/** The docker provider builds its golden image from a base image (deploy/agent-sandbox/Dockerfile) instead of a Vercel runtime. */
+function usesDockerProvider(): boolean {
+  return sandboxProviderId() === "docker"
+}
+
+export function dockerBaseImage(env: NodeJS.ProcessEnv = process.env): string {
+  return env.AGENT_SANDBOX_DOCKER_BASE_IMAGE?.trim() || "compass-agent-base:latest"
+}
+
+/**
+ * Chromium's system libraries on the docker base image (Debian). The Vercel build installs the dnf list above; here Playwright knows
+ * its own dependency list, so it is asked for it once playwright-core has been installed.
+ */
+const DOCKER_SYSTEM_DEPS_ARGS = ["playwright-core", "install-deps", "chromium"]
+
 const SANDBOX_TIMEOUT_MS = 5 * 60_000
 
 /**
@@ -194,6 +210,8 @@ function snapshotRecipe(): string {
     ghCli: GH_CLI,
     packageJson: sandboxPackageJson(),
     systemPackages: SANDBOX_SYSTEM_PACKAGES,
+    // Only present for docker, so the Vercel fingerprint (and every stored one) is unchanged.
+    ...(usesDockerProvider() ? { provider: "docker", baseImage: dockerBaseImage() } : {}),
   })
 }
 
@@ -310,27 +328,33 @@ export async function buildGoldenSnapshot(opts?: {
 }): Promise<BuildSnapshotResult> {
   const emit = opts?.onProgress ?? (() => {})
   const startedAt = Date.now()
+  const dockerBuild = usesDockerProvider()
   let sandbox: SandboxHandle | undefined
   let snapshotted = false
   try {
     const createStart = Date.now()
-    sandbox = wrapVercelSandbox(await Sandbox.create({
-      runtime: SANDBOX_RUNTIME,
-      timeout: SNAPSHOT_BUILD_TIMEOUT_MS,
-    }))
+    sandbox = dockerBuild
+      ? await provider.boot({ snapshotId: dockerBaseImage(), timeoutMs: SNAPSHOT_BUILD_TIMEOUT_MS, name: `compass-golden-build-${Date.now()}` })
+      : wrapVercelSandbox(await Sandbox.create({
+          runtime: SANDBOX_RUNTIME,
+          timeout: SNAPSHOT_BUILD_TIMEOUT_MS,
+        }))
     const createMs = Date.now() - createStart
     emit(`sandbox created: ${sandbox.name} (${createMs}ms)`)
 
-    emit(`installing ${SANDBOX_SYSTEM_PACKAGES.length} system libraries for Chromium...`)
-    const systemDepsStart = Date.now()
-    await runStep(
-      sandbox,
-      "dnf",
-      { cmd: "dnf", args: ["-y", "install", ...SANDBOX_SYSTEM_PACKAGES], sudo: true },
-      emit
-    )
-    const systemDepsMs = Date.now() - systemDepsStart
-    emit(`system libraries installed (${systemDepsMs}ms)`)
+    let systemDepsMs = 0
+    if (!dockerBuild) {
+      emit(`installing ${SANDBOX_SYSTEM_PACKAGES.length} system libraries for Chromium...`)
+      const systemDepsStart = Date.now()
+      await runStep(
+        sandbox,
+        "dnf",
+        { cmd: "dnf", args: ["-y", "install", ...SANDBOX_SYSTEM_PACKAGES], sudo: true },
+        emit
+      )
+      systemDepsMs = Date.now() - systemDepsStart
+      emit(`system libraries installed (${systemDepsMs}ms)`)
+    }
 
     emit(`installing GitHub CLI ${GH_CLI.version} (checksum-verified)...`)
     await runStep(sandbox, "gh", { cmd: "bash", args: ["-c", ghInstallScript()] }, emit)
@@ -347,6 +371,14 @@ export async function buildGoldenSnapshot(opts?: {
     )
     const installMs = Date.now() - installStart
     emit(`npm install finished (${installMs}ms)`)
+
+    if (dockerBuild) {
+      emit("installing Chromium system libraries (playwright install-deps)...")
+      const systemDepsStart = Date.now()
+      await runStep(sandbox, "install-deps", { cmd: "npx", args: ["--no-install", ...DOCKER_SYSTEM_DEPS_ARGS], sudo: true }, emit)
+      systemDepsMs = Date.now() - systemDepsStart
+      emit(`system libraries installed (${systemDepsMs}ms)`)
+    }
 
     emit("smoke-checking Chromium before snapshotting...")
     const smokeStart = Date.now()

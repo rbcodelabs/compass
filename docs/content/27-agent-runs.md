@@ -283,3 +283,22 @@ Two settings matter for a deployed environment:
   run, and interrupted runs stay visible as in-progress until it is configured.
 - The scheduled job is declared in `vercel.json`. A deployment that drops that
   file keeps working, but nothing cleans up after a failed run.
+
+## Running agents in local containers (self-hosted)
+
+On a deployment with no Vercel Sandbox, set `AGENT_SANDBOX_PROVIDER=docker` to run each agent turn in a container started through the local
+`docker` (or `podman`) CLI. The default stays `vercel` and nothing changes there.
+
+This is for **a single-operator deployment on a private network**. A container shares the host kernel (it is not a microVM), and the app needs
+access to the container runtime (a mounted socket or `DOCKER_HOST`), which is effectively root on that host. Do not enable it on a deployment that serves other users.
+
+1. Build the base image once: `docker build -t compass-agent-base:latest deploy/agent-sandbox`.
+2. Build the golden image from it with `POST /api/admin/rebuild-agent-snapshot` (installs the agent dependencies and Chromium, smoke-tests both, and commits an image). Its id (`compass-agent-golden:<time>`) is recorded as the golden snapshot, exactly where the Vercel snapshot id would be.
+3. Optional settings: `AGENT_SANDBOX_DOCKER_BIN` (`docker`), `AGENT_SANDBOX_DOCKER_BASE_IMAGE`, `AGENT_SANDBOX_DOCKER_USER` (`vercel-sandbox`), `AGENT_SANDBOX_DOCKER_WORKDIR` (`/vercel/sandbox`), `AGENT_SANDBOX_DOCKER_NETWORK`, `AGENT_SANDBOX_DOCKER_MEMORY`, `AGENT_SANDBOX_DOCKER_CPUS`.
+
+Limits of this provider, stated plainly:
+
+- **Egress allowlists are not enforced.** Agent runs ask for a hostname allowlist and Docker cannot express one, so the provider **refuses to boot** unless
+  `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted` is set, which accepts running with open egress (logged once). `deny-all` is enforced, at boot.
+- **One sandbox per run.** Conversation sandbox reuse is turned off under this provider; it depends on the Vercel provider's persistent-stop confirmation.
+- The in-sandbox agent calls back to the app over HTTP, so the app's URL must be reachable from the container's network.
