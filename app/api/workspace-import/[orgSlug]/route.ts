@@ -1,11 +1,11 @@
-import { configuredBlobStoreHostname } from "@/lib/feedback-attachments"
 import { reserveImportAsset, verifyImportAsset } from "@/lib/workspace-export/asset-journal"
 import { withImportHeartbeat } from "@/lib/workspace-export/heartbeat"
 import { withRetry } from "@/lib/workspace-export/leaf-first"
 import { createHash } from "node:crypto"
 import { NextResponse } from "next/server"
 import { auth } from "@/auth"
-import { getArtifactStorage, privateProviderIdentity } from "@/lib/artifact-storage"
+import { getArtifactStorage } from "@/lib/artifact-storage"
+import { importProviderIdentity } from "@/lib/workspace-export/provider-identity"
 import { isPermissionError, resolveOrgAdmin } from "@/lib/permissions"
 import { defaultBlobAdapters } from "@/lib/workspace-export/blobs"
 import { WorkspaceImportError, WorkspaceImportRecoveryRequired, importWorkspaceBundle, type ImportReport } from "@/lib/workspace-export/import"
@@ -89,7 +89,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgSlug
         reserve(store, logical, bytes) {
           const active = owner
           if (!active) throw new Error("Missing workspace import owner")
-          const provider = store === "feedback" ? { provider: "blob", namespace: configuredBlobStoreHostname() } : privateProviderIdentity(store)
+          const provider = importProviderIdentity(store)
           const identity = { ...provider, bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }
           return withRetry(() => prisma.$transaction(tx => reserveImportAsset(tx, active, store, logical, identity)))
         },

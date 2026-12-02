@@ -778,7 +778,7 @@ Card sort rounds let a team propose moves between the buckets of a single-select
 | `update_feedback_status` | Update a feedback item's status (OPEN, UNDER_REVIEW, PLANNED, IN_PROGRESS, COMPLETED, DECLINED), with an optional note. Legacy CLOSED remains temporarily accepted but is deprecated |
 | `update_feedback_type` | Reclassify a feedback item as a BUG or an IDEA |
 | `link_feedback_to_opportunity` | Link a feedback item (typically an IDEA) to an existing opportunity, connecting it to the discovery flow |
-| `prepare_feedback_attachment_upload` | Prepare a signed, short-lived direct-to-Vercel-Blob upload for an attachment up to 10 MiB |
+| `prepare_feedback_attachment_upload` | Prepare a signed, short-lived direct upload (Vercel Blob client token, or a presigned `PUT` on the S3 backend) for an attachment up to 10 MiB |
 | `add_feedback_attachment` | Add one inline attachment to existing feedback, or complete a prepared direct upload using its Blob URL and signed receipt |
 | `promote_feedback_to_roadmap` | Promote a feedback item (typically a BUG) directly to the roadmap, skipping discovery entirely. Accepts an optional `isPrivate` flag (e.g. for a security-flagged bug) |
 
@@ -798,7 +798,7 @@ For screenshots and other small files, pass a base64 data URL (or raw base64 plu
 For files larger than the 3 MiB inline aggregate limit, use the two-step direct upload flow:
 
 1. Call `prepare_feedback_attachment_upload` with the workspace, filename, MIME type, and exact file size (maximum 10 MiB).
-2. Upload the file directly with `put(pathname, file, { access: "public", token: clientToken, contentType: fileType })` from `@vercel/blob/client`, using the returned pathname and client token.
+2. Upload the file directly with `put(pathname, file, { access: "public", token: clientToken, contentType: fileType })` from `@vercel/blob/client`, using the returned pathname and client token. On the S3 backend `clientToken` is empty: send the raw file with one `PUT` to `upload.url` with exactly the headers in `upload.headers`, and use the returned `url` (`/api/files/public/...`) in the next step.
 3. Call `add_feedback_attachment` with the target feedback ID, returned Blob URL, and signed receipt.
 
 The receipt expires after ten minutes and is scoped to the workspace, prepared attachment ID, pathname, MIME type, and byte size. Compass verifies the receipt, configured Blob store, and Blob metadata before creating the attachment row. The prepared ID makes concurrent completion idempotent; an ID already committed to another feedback item is rejected. Each feedback item accepts at most five attachments, enforced transactionally.
