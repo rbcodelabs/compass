@@ -301,6 +301,7 @@ const REVIEWED_SQL_SHA256: Readonly<Record<string, string>> = {
   "129_agent_message_run_id": "f82b208a7648bac31ef3917a3080efeb350730cd485bb347b64f615007a4c9bd",
   "130_agent_sandbox_operations": "a19322f4022bfe3e0595788943adb4bb04320b3ea568a6dea5b09180d33c97d4",
   "131_workspace_import_recovery": "d440137382b5ac3de292aa7af321f9e1627aecd4082959ded66afeda4271ce25",
+  "132_agent_run_channels": "663b9769f13ab0efef1b95f991281e5099892b5d42f7c1eb2f790af6d44880ea",
 };
 
 /**
@@ -542,6 +543,9 @@ export const REVIEWED_MIGRATION_CODE_SHA256: Readonly<Record<string, Readonly<Re
   },
   "130_agent_sandbox_operations": {
     "lib/migrations/agent-sandbox-operations.ts": "116056a42465597b0d83003ba39be4b6cfb6d2c5115e09c2dfe66435bc76d233",
+  },
+  "132_agent_run_channels": {
+    "lib/migrations/agent-run-channels.ts": "f291c4f5d80ece10e8559cef8cbfca359da5a721ab63a1bfa4b3257bcc4f27fe",
   },
 };
 
