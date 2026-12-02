@@ -43,12 +43,20 @@
 
 import { createHash } from "node:crypto"
 import { Sandbox } from "@vercel/sandbox"
-import type { NetworkPolicy, SandboxHandle } from "@/lib/sandbox-provider"
-import { vercelSandboxProvider, wrapVercelSandbox } from "@/lib/sandbox-provider-vercel"
+import type { NetworkPolicy, SandboxHandle, SandboxProvider } from "@/lib/sandbox-provider"
+import { getSandboxProvider } from "@/lib/sandbox-provider-select"
+import { wrapVercelSandbox } from "@/lib/sandbox-provider-vercel"
 import { PERSISTENT_SANDBOX_LOOKUP_FAILED } from "@/lib/agent-sandbox-fence"
 
-/** The active substrate. Swapping this is the single switch the AWS migration flips (per the Sandbox substrate ADR). */
-const provider = vercelSandboxProvider
+/** The active substrate, chosen by AGENT_SANDBOX_PROVIDER. Resolved per call so the setting is read live. */
+const provider = {
+  boot: (...args: Parameters<SandboxProvider["boot"]>) => getSandboxProvider().boot(...args),
+  getByName: (...args: Parameters<SandboxProvider["getByName"]>) => getSandboxProvider().getByName(...args),
+  stopByName: (...args: Parameters<SandboxProvider["stopByName"]>) => getSandboxProvider().stopByName(...args),
+  deleteImage: (...args: Parameters<SandboxProvider["deleteImage"]>) => getSandboxProvider().deleteImage(...args),
+  isNotFound: (error: unknown) => getSandboxProvider().isNotFound(error),
+  isSnapshotGone: (error: unknown) => getSandboxProvider().isSnapshotGone(error),
+}
 import { OPENCODE_PINNED_VERSION } from "@/lib/agent-harness"
 import {
   AGENT_SANDBOX_RETENTION_MS,
