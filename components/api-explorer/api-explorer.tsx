@@ -347,7 +347,7 @@ export function ApiExplorer() {
                     onValueChange={(value) => setTab(String(value))}
                     className="mt-6"
                   >
-                    <TabsList variant="line" className="max-w-full">
+                    <TabsList>
                       <TabsTrigger value="request">Request</TabsTrigger>
                       <TabsTrigger value="schema">Schema</TabsTrigger>
                       <TabsTrigger value="examples">Examples</TabsTrigger>

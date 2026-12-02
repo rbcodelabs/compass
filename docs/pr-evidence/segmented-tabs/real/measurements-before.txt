@@ -1,0 +1,112 @@
+decision-evidence-tabs-d0-context light/desktop: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d0-sources light/desktop: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d1-context light/desktop: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-sources light/desktop: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-history light/desktop: 36h/383w sc=383/383 btn=
+D1 tabs: Context | Sources & Artifacts
+1 | History
+2
+decisions-tabs-pending light/desktop: 32h/320w sc=320/320 btn=
+decisions-tabs-decided light/desktop: 32h/320w sc=320/320 btn=
+decisions-tabs-awaiting light/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-solutions light/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-evidence light/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-ost light/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-scoring light/desktop: 32h/320w sc=320/320 btn=
+opp tabs: Solutions (1) | Evidence (0) | OST | Scoring
+discovery-sort-toggle light/desktop: 32h/82w sc=82/82 btn= ; 32h/172w sc=172/172 btn=
+discovery sort toggle present: 1
+discovery-sort-toggle-score light/desktop: 32h/82w sc=82/82 btn= ; 32h/172w sc=172/172 btn=
+workspace-header-controls-tasks light/desktop: 32h/82w sc=82/82 btn=
+workspace-header-controls-roadmap light/desktop: 32h/120w sc=120/120 btn= ; 160h/40w sc=40/40 btn=
+workspace-header-controls-docs light/desktop: 32h/120w sc=120/120 btn=
+api-explorer-request light/desktop: 32h/313w sc=313/313 btn=
+api-explorer-schema light/desktop: 32h/313w sc=313/313 btn=
+api-explorer-examples light/desktop: 32h/313w sc=313/313 btn=
+api-explorer-response light/desktop: 32h/313w sc=313/313 btn=
+ui-registry-tabs light/desktop: 32h/169w sc=169/169 btn= ; 32h/82w sc=82/82 btn= ; 32h/82w sc=82/82 btn=
+ui tab count: 7
+decision-evidence-tabs-d0-context light/mobile: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d0-sources light/mobile: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d1-context light/mobile: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-sources light/mobile: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-history light/mobile: 36h/383w sc=383/383 btn=
+D1 tabs: Context | Sources & Artifacts
+1 | History
+2
+decisions-tabs-pending light/mobile: 32h/320w sc=320/320 btn=
+decisions-tabs-decided light/mobile: 32h/320w sc=320/320 btn=
+decisions-tabs-awaiting light/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-solutions light/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-evidence light/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-ost light/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-scoring light/mobile: 32h/320w sc=320/320 btn=
+opp tabs: Solutions (1) | Evidence (0) | OST | Scoring
+discovery-sort-toggle light/mobile: 44h/86w sc=86/86 btn= ; 44h/172w sc=172/172 btn=
+discovery sort toggle present: 1
+discovery-sort-toggle-score light/mobile: 44h/86w sc=86/86 btn= ; 44h/172w sc=172/172 btn=
+workspace-header-controls-tasks light/mobile: 44h/86w sc=86/86 btn=
+workspace-header-controls-roadmap light/mobile: 44h/126w sc=126/126 btn=
+workspace-header-controls-docs light/mobile: 44h/126w sc=126/126 btn=
+api-explorer-request light/mobile: 32h/313w sc=313/313 btn=
+api-explorer-schema light/mobile: 32h/313w sc=313/313 btn=
+api-explorer-examples light/mobile: 32h/313w sc=313/313 btn=
+api-explorer-response light/mobile: 32h/313w sc=313/313 btn=
+ui-registry-tabs light/mobile: 32h/169w sc=169/169 btn= ; 44h/86w sc=86/86 btn= ; 44h/86w sc=86/86 btn=
+ui tab count: 7
+decision-evidence-tabs-d0-context dark/desktop: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d0-sources dark/desktop: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d1-context dark/desktop: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-sources dark/desktop: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-history dark/desktop: 36h/383w sc=383/383 btn=
+D1 tabs: Context | Sources & Artifacts
+1 | History
+2
+decisions-tabs-pending dark/desktop: 32h/320w sc=320/320 btn=
+decisions-tabs-decided dark/desktop: 32h/320w sc=320/320 btn=
+decisions-tabs-awaiting dark/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-solutions dark/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-evidence dark/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-ost dark/desktop: 32h/320w sc=320/320 btn=
+opportunity-detail-scoring dark/desktop: 32h/320w sc=320/320 btn=
+opp tabs: Solutions (1) | Evidence (0) | OST | Scoring
+discovery-sort-toggle dark/desktop: 32h/82w sc=82/82 btn= ; 32h/172w sc=172/172 btn=
+discovery sort toggle present: 1
+discovery-sort-toggle-score dark/desktop: 32h/82w sc=82/82 btn= ; 32h/172w sc=172/172 btn=
+workspace-header-controls-tasks dark/desktop: 32h/82w sc=82/82 btn=
+workspace-header-controls-roadmap dark/desktop: 32h/120w sc=120/120 btn= ; 160h/40w sc=40/40 btn=
+workspace-header-controls-docs dark/desktop: 32h/120w sc=120/120 btn=
+api-explorer-request dark/desktop: 32h/313w sc=313/313 btn=
+api-explorer-schema dark/desktop: 32h/313w sc=313/313 btn=
+api-explorer-examples dark/desktop: 32h/313w sc=313/313 btn=
+api-explorer-response dark/desktop: 32h/313w sc=313/313 btn=
+ui-registry-tabs dark/desktop: 32h/169w sc=169/169 btn= ; 32h/82w sc=82/82 btn= ; 32h/82w sc=82/82 btn=
+ui tab count: 7
+decision-evidence-tabs-d0-context dark/mobile: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d0-sources dark/mobile: 36h/272w sc=272/272 btn=
+decision-evidence-tabs-d1-context dark/mobile: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-sources dark/mobile: 36h/383w sc=383/383 btn=
+decision-evidence-tabs-d1-history dark/mobile: 36h/383w sc=383/383 btn=
+D1 tabs: Context | Sources & Artifacts
+1 | History
+2
+decisions-tabs-pending dark/mobile: 32h/320w sc=320/320 btn=
+decisions-tabs-decided dark/mobile: 32h/320w sc=320/320 btn=
+decisions-tabs-awaiting dark/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-solutions dark/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-evidence dark/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-ost dark/mobile: 32h/320w sc=320/320 btn=
+opportunity-detail-scoring dark/mobile: 32h/320w sc=320/320 btn=
+opp tabs: Solutions (1) | Evidence (0) | OST | Scoring
+discovery-sort-toggle dark/mobile: 44h/86w sc=86/86 btn= ; 44h/172w sc=172/172 btn=
+discovery sort toggle present: 1
+discovery-sort-toggle-score dark/mobile: 44h/86w sc=86/86 btn= ; 44h/172w sc=172/172 btn=
+workspace-header-controls-tasks dark/mobile: 44h/86w sc=86/86 btn=
+workspace-header-controls-roadmap dark/mobile: 44h/126w sc=126/126 btn=
+workspace-header-controls-docs dark/mobile: 44h/126w sc=126/126 btn=
+api-explorer-request dark/mobile: 32h/313w sc=313/313 btn=
+api-explorer-schema dark/mobile: 32h/313w sc=313/313 btn=
+api-explorer-examples dark/mobile: 32h/313w sc=313/313 btn=
+api-explorer-response dark/mobile: 32h/313w sc=313/313 btn=
+ui-registry-tabs dark/mobile: 32h/169w sc=169/169 btn= ; 44h/86w sc=86/86 btn= ; 44h/86w sc=86/86 btn=
+ui tab count: 7
