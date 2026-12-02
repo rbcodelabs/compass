@@ -12,7 +12,8 @@ COPY . .
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile
 # COMPASS_ENV is intentionally unset at build time (see docs/maintenance/environment-resolution.md);
 # it is supplied at runtime from the env file. No secrets are needed to build.
-RUN pnpm build
+# The type-check pass exceeds Node's default ~2 GB heap; the repo's own gates use 4 GB.
+RUN NODE_OPTIONS=--max-old-space-size=4096 pnpm build
 
 FROM build AS runtime
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
