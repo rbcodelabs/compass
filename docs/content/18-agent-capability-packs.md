@@ -19,6 +19,8 @@ When the Agentic PM pack is installed, Compass compares your selected version wi
 
 Use each skill's checkbox to choose which instructions are active, or disable the whole pack without removing its installed versions. A version change restores that version's default skill selection. Changes appear after saving; if a save fails, the previous selection remains visible with an error message.
 
+To stop using a pack in a workspace entirely, choose the trash icon on its row and confirm **Remove**. Removing detaches the pack from this workspace only: its installed versions and stored archive are kept, other workspaces are unaffected, and you can reinstall it at any time (one-click card or **Advanced**). Disabling is still the way to pause a pack without losing its version and skill choices.
+
 ![Capability pack settings on desktop](/screenshots/docs/capability-packs-desktop.png)
 
 ![Capability pack settings on mobile](/screenshots/docs/capability-packs-mobile.png)
