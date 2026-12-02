@@ -6,6 +6,5 @@
 .env.*
 !.env.example
 deploy/selfhost/.env
-e2e
 playwright-report
 test-results
