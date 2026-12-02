@@ -18,7 +18,15 @@ Open `https://$COMPASS_HOST`. With `tls internal`, trust Caddy's root once per c
 
 ## Sign-in
 
-Production mode has no dev login. Auth is Resend magic link plus passkeys (passkeys need HTTPS). For the first sign-in you need `AUTH_RESEND_KEY` and a sender on a domain verified in Resend. Once signed in, add a passkey in your profile. (Open decision: if you would rather not use Resend, a small auth change is needed; ask before assuming.)
+Self-hosted sign-in uses the opt-in LAN mode (`COMPASS_LAN_SIGNIN=1`), so no Resend or mail service is needed:
+
+1. In `.env` set `COMPASS_LAN_SIGNIN=1`, a 20+ character `COMPASS_LAN_SIGNIN_CODE`, and `COMPASS_LAN_SIGNIN_EMAILS` (the exact addresses allowed in; there is no open registration). `NEXT_PUBLIC_APP_URL` must be a private host (`*.lan`, RFC 1918 IP, `*.ts.net`, localhost).
+2. Open `https://$COMPASS_HOST/login`, enter an allowlisted email and the access code. The first sign-in creates the user; it then follows the normal onboarding.
+3. Sessions last 30 days. Five failed attempts per client per 10 minutes locks that client out for the rest of the window. Rotate the code by editing `.env` and `docker compose up -d app`; existing sessions stay valid until they expire (delete rows from `compass.sessions` to force sign-out).
+
+Safety: the mode is off unless the flag is exactly `1`, and the app refuses to boot with the flag set if any Vercel variable, `COMPASS_ENV=preview`, a public app URL, a short code or an empty allowlist is present. It also 404s requests whose Host is not private. This path lives in `lib/lan-signin.ts` and is separate from magic link; magic link is hidden unless `AUTH_RESEND_KEY` is set. Do not expose the VM to the internet with this enabled; a shared code is LAN-grade.
+
+**Dependency:** needs the Compass PR "Add opt-in LAN sign-in for self-hosted Compass" (branch `feat/selfhost-lan-signin`). Build from that branch (or main once merged).
 
 ## Update
 
