@@ -342,7 +342,8 @@ describe("CSRF check (Sec-Fetch-Site / Origin)", () => {
     })
     it("rejects a cross-site POST without the cookie (the attacker cannot read or set the victim's token)", async () => {
       enable()
-      for (const headers of [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site", origin: "https://evil.example" }]) {
+      const attempts: Record<string, string>[] = [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site", origin: "https://evil.example" }]
+      for (const headers of attempts) {
         const response = await POST(request(creds, headers, { cookie: null }))
         expect(response.headers.get("location")).toBe(denied)
         expect(response.headers.get("set-cookie")).toBeNull()
