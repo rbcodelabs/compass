@@ -9,6 +9,7 @@ import { PasskeyLoginButton } from "@/components/auth/passkey-login-button"
 import { passkeysEnabled } from "@/lib/passkeys"
 import { googleSignInEnabled } from "@/lib/google-signin"
 import { e2eMockAuthEnabled } from "@/lib/e2e-harness"
+import { isLanSigninEnabled } from "@/lib/lan-signin"
 
 export const metadata = {
   title: "Sign in",
@@ -38,7 +39,7 @@ function GoogleIcon() {
 }
 
 interface LoginPageProps {
-  searchParams: Promise<{ "check-email"?: string; callbackUrl?: string | string[] }>
+  searchParams: Promise<{ "check-email"?: string; "lan-error"?: string; callbackUrl?: string | string[] }>
 }
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
@@ -59,6 +60,10 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   }
 
   const checkEmail = params["check-email"] === "1"
+  // Self-hosted LAN sign-in (lib/lan-signin.ts): false on Vercel and anywhere the flag or a safety gate is missing. Server-evaluated.
+  const lanSignin = isLanSigninEnabled()
+  const lanError = params["lan-error"]
+  const showMagicLink = !lanSignin || !!process.env.AUTH_RESEND_KEY
   // Server-evaluated, so only the rendered button reaches the client. Inline build literal: see lib/e2e-harness.ts.
   const isDev = process.env.NODE_ENV === "development" || (process.env.COMPASS_E2E_MOCK_AUTH_BUILD === "1" && e2eMockAuthEnabled())
 
@@ -153,6 +158,27 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
               </>
             )}
 
+            {lanSignin && (
+              <form method="POST" action="/api/lan-signin" className="space-y-4" data-testid="lan-signin-form">
+                <input type="hidden" name="callbackUrl" value={callbackUrl} />
+                <FormField id="lan-email" label="Email address" required>
+                  <Input id="lan-email" name="email" type="email" required autoComplete="email" autoFocus className="h-11" />
+                </FormField>
+                <FormField id="lan-code" label="Access code" required>
+                  <Input id="lan-code" name="code" type="password" required autoComplete="current-password" className="h-11" />
+                </FormField>
+                {lanError && (
+                  <p role="alert" className="text-sm text-status-danger">
+                    {lanError === "rate" ? "Too many attempts. Try again in a few minutes." : "Sign-in failed. Check your email and access code."}
+                  </p>
+                )}
+                <Button type="submit" className="h-11 w-full font-semibold shadow-sm">
+                  Sign in
+                </Button>
+              </form>
+            )}
+
+            {showMagicLink && (
             <form
               action={async (formData: FormData) => {
                 "use server"
@@ -186,6 +212,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
                 Send magic link
               </Button>
             </form>
+            )}
 
             {/* Dev-only instant login — never shown in production */}
             {isDev && (

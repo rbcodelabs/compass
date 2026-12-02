@@ -38,6 +38,8 @@ export function isPublicPath(pathname: string): boolean {
     // entire point of a login page.
     pathname === "/preview-login" ||
     pathname === "/api/preview-login/start" ||
+    // Self-hosted LAN sign-in (lib/lan-signin.ts): 404s before any work unless COMPASS_LAN_SIGNIN=1 passes every safety gate.
+    pathname === "/api/lan-signin" ||
     pathname === "/" ||
     // Public legal pages required for Google OAuth verification. Exact paths,
     // not prefixes, so /privacy/anything and /privacyx stay behind login.

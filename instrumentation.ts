@@ -8,4 +8,7 @@ export async function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return
   const { assertCompassEnvConfigured } = await import("./lib/runtime-env")
   assertCompassEnvConfigured()
+  // COMPASS_LAN_SIGNIN=1 on a host that fails any safety gate (Vercel, preview, public URL, weak code) must be loud, not inert.
+  const { assertLanSigninConfigured } = await import("./lib/lan-signin")
+  assertLanSigninConfigured()
 }
