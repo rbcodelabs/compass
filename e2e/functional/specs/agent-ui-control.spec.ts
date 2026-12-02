@@ -81,6 +81,8 @@ test("an agent can read, move and screenshot a tab only while the user lets it d
     expect(refused.structuredContent?.message).toMatch(/Let agent drive/);
 
     // ── 2. The user opts in ─────────────────────────────────────────────────
+    // The control lives in the chat panel (⌘J), not the sidebar.
+    await page.keyboard.press("ControlOrMeta+j");
     const driveButton = page.getByRole("button", { name: "Let agent drive" });
     await expect(driveButton).toBeVisible();
     await keep("1-before-opt-in", await page.screenshot());
@@ -88,6 +90,12 @@ test("an agent can read, move and screenshot a tab only while the user lets it d
     const banner = page.getByRole("status").filter({ hasText: "An agent can move this tab" });
     await expect(banner).toBeVisible();
     await expect(banner.getByRole("button", { name: "Stop" })).toBeVisible();
+    // The banner must not sit on top of the chat composer (model picker / send row) that now hosts this control.
+    const bannerBox = (await banner.boundingBox())!;
+    const composerBox = (await page.locator('[data-slot="composer-card"]').first().boundingBox())!;
+    const overlaps = bannerBox.x < composerBox.x + composerBox.width && bannerBox.x + bannerBox.width > composerBox.x
+      && bannerBox.y < composerBox.y + composerBox.height && bannerBox.y + bannerBox.height > composerBox.y;
+    expect(overlaps, "driving banner overlaps the chat composer").toBe(false);
     await keep("2-banner-while-driving", await page.screenshot());
 
     // The SSE reader needs a moment to attach; the first call retries until it does.
@@ -101,15 +109,19 @@ test("an agent can read, move and screenshot a tab only while the user lets it d
     // ── 4. Move the user to another screen ──────────────────────────────────
     const moved = await tool(request, "ui_navigate", { workspaceId, path: `${base}/roadmap` });
     expect(moved.structuredContent?.ok).toBe(true);
-    await page.waitForURL(`**${base}/roadmap`);
+    await page.waitForURL(new RegExp(`${base}/roadmap(\\?.*)?$`));
     await expect(banner).toBeVisible();
+    // The chat panel stays open across the agent's navigation (its state is carried in the URL), so the user keeps their
+    // conversation and Stop control without reopening it.
+    await expect(page.getByRole("heading", { name: "Conversation", exact: true })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("detail")).toMatch(/^conversation:/);
 
     // ── 5. Off-workspace and off-origin destinations are refused ────────────
     for (const path of ["/api/admin/migrate", "https://evil.example/x", `${base}/../other-ws/okrs`]) {
       const blocked = await tool(request, "ui_navigate", { workspaceId, path });
       expect(blocked.structuredContent?.ok, path).toBe(false);
     }
-    await expect(page).toHaveURL(new RegExp(`${base}/roadmap$`));
+    await expect(page).toHaveURL(new RegExp(`${base}/roadmap(\\?.*)?$`));
 
     // ── 6. A real screenshot of what the user sees ──────────────────────────
     const shot = await tool(request, "ui_screenshot", { workspaceId });
