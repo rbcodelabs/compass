@@ -2,6 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import type { ArtifactStorage } from "@/lib/artifact-storage"
 import { MAX_ARTIFACT_HTML_BYTES } from "@/lib/artifacts"
 import { createDirectUpload } from "@/lib/storage/direct-upload"
+import { privateUploadReceiptSecret } from "@/lib/storage/receipt-secrets"
 
 /**
  * Direct-upload path for HTML artifacts.
@@ -31,7 +32,7 @@ type ArtifactUploadReceiptPayload = {
 }
 
 function receiptSecret(): string {
-  const secret = process.env.ARTIFACT_UPLOAD_RECEIPT_SECRET?.trim() || process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN?.trim()
+  const secret = privateUploadReceiptSecret()
   if (!secret) throw new Error("Artifact direct uploads are not configured")
   return secret
 }
@@ -60,13 +61,15 @@ export async function prepareArtifactUpload(input: { workspaceId: string; filena
   const uploadId = randomUUID()
   const pathname = stagingPathname(input.workspaceId, uploadId)
   const expiresAt = now + DIRECT_UPLOAD_TTL_MS
+  // Sign first: with no receipt secret configured nothing may be issued (and no credential is minted for nothing).
+  const payload: ArtifactUploadReceiptPayload = { version: 1, uploadId, workspaceId: input.workspaceId, pathname, filename: input.filename, fileSize: input.fileSize, expiresAt }
+  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url")
+  const receipt = `${encoded}.${sign(encoded)}`
   const credential = await createDirectUpload({
     store: "private", pathname, allowedContentTypes: ["text/html"], maxBytes: input.fileSize,
     validUntil: expiresAt, ttlSeconds: DIRECT_UPLOAD_TTL_MS / 1000, allowOverwrite: false,
   })
-  const payload: ArtifactUploadReceiptPayload = { version: 1, uploadId, workspaceId: input.workspaceId, pathname, filename: input.filename, fileSize: input.fileSize, expiresAt }
-  const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url")
-  return { uploadId, pathname, ...credential, receipt: `${encoded}.${sign(encoded)}`, filename: input.filename, fileType: "text/html", fileSize: input.fileSize, expiresAt, access: "private" as const }
+  return { uploadId, pathname, ...credential, receipt, filename: input.filename, fileType: "text/html", fileSize: input.fileSize, expiresAt, access: "private" as const }
 }
 
 export function verifyArtifactUploadReceipt(receipt: string, workspaceId: string, now = Date.now()): ArtifactUploadReceiptPayload {
@@ -93,7 +96,12 @@ export function verifyArtifactUploadReceipt(receipt: string, workspaceId: string
 export type StagedArtifactUpload = {
   bytes: Uint8Array
   filename: string
-  /** Best-effort removal of the staging blob once the artifact revision is committed. */
+  /**
+   * Call once, right before the revision is written. On a store that cannot delete (S3) this takes a create-only claim so the
+   * receipt is single-use (it throws when already claimed); elsewhere it does nothing, the single-use guarantee being `discard`.
+   */
+  claim: () => Promise<void>
+  /** Best-effort removal of the staging blob once the artifact revision is committed. A no-op where the store cannot delete. */
   discard: () => Promise<void>
 }
 
@@ -106,5 +114,11 @@ export async function loadStagedArtifactUpload(receipt: string, workspaceId: str
   const bytes = await storage.get(payload.pathname)
   if (!bytes) throw new Error("No uploaded file found for this receipt. Upload the file first, or it was already used.")
   if (bytes.byteLength !== payload.fileSize) throw new Error("Uploaded file size does not match the prepared upload")
-  return { bytes, filename: payload.filename, discard: () => storage.del(payload.pathname).catch(() => undefined) }
+  const claimable = storage.claimStagedUpload
+  return {
+    bytes,
+    filename: payload.filename,
+    claim: async () => { await claimable?.call(storage, payload.pathname) },
+    discard: () => (claimable ? Promise.resolve() : storage.del(payload.pathname).catch(() => undefined)),
+  }
 }

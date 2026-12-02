@@ -1,4 +1,9 @@
 import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client"
+import { publicFileUrl } from "@/lib/public-file-keys"
+import { resolveStorageBackend } from "@/lib/storage/config"
+import { privateUploadReceiptSecret } from "@/lib/storage/receipt-secrets"
+import type { PresignedUploadTarget } from "@/lib/storage/direct-upload-client"
+import { createPresignedUpload } from "@/lib/storage/s3"
 
 /**
  * Server side of a browser (or agent) direct-to-store upload: the app hands out a
@@ -8,6 +13,11 @@ import { generateClientTokenFromReadWriteToken } from "@vercel/blob/client"
  * Callers use this instead of `@vercel/blob/client`, so a deployment on another
  * store changes one implementation. The browser half is
  * `lib/storage/direct-upload-client.ts`.
+ *
+ * Backends: Vercel Blob (a client token, the default) and, only with
+ * `COMPASS_STORAGE_BACKEND=s3`, a presigned PUT that pins the key, the exact content
+ * type, the exact byte length and create-only (`If-None-Match: *`), valid for minutes.
+ * Presigned URLs are for uploads only; nothing here ever signs a read.
  */
 export type DirectUploadStore = "private" | "public"
 
@@ -20,6 +30,7 @@ function privateStoreToken(): string | null {
 
 /** Whether a private-store direct upload can be issued at all (no local-disk fallback is considered here). */
 export function privateDirectUploadConfigured(): boolean {
+  if (resolveStorageBackend() === "s3") return Boolean(process.env.COMPASS_S3_BUCKET?.trim() && privateUploadReceiptSecret())
   return privateStoreToken() !== null
 }
 
@@ -28,6 +39,7 @@ export type DirectUploadRequest = {
   store: DirectUploadStore
   pathname: string
   allowedContentTypes: string[]
+  /** The size the uploader declared. Blob treats it as a ceiling; S3 pins the exact byte length. */
   maxBytes: number
   /** Epoch ms after which the credential stops working. */
   validUntil: number
@@ -36,7 +48,7 @@ export type DirectUploadRequest = {
    * instant. Vercel Blob uses `validUntil` and ignores this.
    */
   ttlSeconds: number
-  /** Refuse to replace an existing object at `pathname`. */
+  /** Refuse to replace an existing object at `pathname`; S3 uploads are always create-only. */
   allowOverwrite?: boolean
   /** Error message when the private store has no token. */
   notConfiguredMessage?: string
@@ -44,12 +56,30 @@ export type DirectUploadRequest = {
 
 /**
  * The fields a prepare-upload response carries for the credential. Spread them into the response
- * (`{ ..., ...credential }`) instead of naming `clientToken`, so a store with a different credential shape
- * adds fields without every caller changing.
+ * (`{ ..., ...credential }`) instead of naming `clientToken`. `clientToken` is always present (an empty string on S3) so the
+ * response shape does not depend on the backend; `upload` (and `url` for the public store) appear only on S3.
  */
-export type DirectUploadFields = { clientToken: string }
+export type BlobDirectUploadFields = { clientToken: string }
+/** `url` (the app route the finished upload is served at) is present for the public store only. */
+export type S3DirectUploadFields = { clientToken: ""; upload: PresignedUploadTarget; backend: "s3"; url?: string }
+export type DirectUploadFields = BlobDirectUploadFields | S3DirectUploadFields
 
 export async function createDirectUpload(request: DirectUploadRequest): Promise<DirectUploadFields> {
+  if (resolveStorageBackend() === "s3") {
+    // For the public store, publicFileUrl() refuses a pathname the serving route would not serve.
+    const url = request.store === "public" ? publicFileUrl(request.pathname) : undefined
+    // S3 pins ONE content type: the first. Blob accepts any of the list; the uploader must send the first.
+    const contentType = request.allowedContentTypes[0]
+    if (!contentType) throw new Error("An S3 upload needs a content type")
+    const upload = await createPresignedUpload({
+      store: request.store === "public" ? "public" : "artifacts",
+      pathname: request.pathname,
+      contentType,
+      fileSize: request.maxBytes,
+      expiresInSeconds: request.ttlSeconds,
+    })
+    return { clientToken: "", upload, backend: "s3", ...(url ? { url } : {}) }
+  }
   return { clientToken: await createDirectUploadToken(request) }
 }
 
