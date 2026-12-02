@@ -55,8 +55,52 @@ export interface CommandHandle {
 /** What the platform reports. Compared as plain strings by the reuse decision (lib/agent-sandbox-reuse.ts). */
 export type SandboxStatus = string
 
-/** Where and how to open a WebSocket to a run server inside a sandbox. Headers include any edge credentials. */
-export type RunChannelEndpoint = { url: string; headers: Record<string, string> }
+export interface SandboxHandle {
+  readonly name: string
+  readonly status: SandboxStatus
+  readonly tags: Record<string, string> | undefined
+  /** When the platform will stop it, if it says. */
+  readonly expiresAt: Date | undefined
+
+  runCommand(params: RunCommandParams & { detached: true }): Promise<CommandHandle>
+  runCommand(params: RunCommandParams): Promise<CommandResult>
+  /** Look up a command started earlier, for a caller holding only its id. Null if unknown. */
+  getCommand(cmdId: string): Promise<CommandHandle | null>
+
+  writeFiles(files: Array<{ path: string; content: string | Uint8Array }>, opts?: { signal?: AbortSignal }): Promise<void>
+  /** Null when the file does not exist. */
+  readFileToBuffer(file: { path: string }): Promise<Buffer | null>
+
+  /** Add to the platform lifetime. */
+  extendTimeout(durationMs: number): Promise<void>
+  updateNetworkPolicy(policy: NetworkPolicy): Promise<void>
+
+  /**
+   * Make sure a managed PostgreSQL is running in the sandbox and that its saved contents are loaded. Idempotent; safe every turn.
+   * Absent on providers without a sandbox agent (Vercel Sandbox). Rejects when the image cannot run one or the server will not start.
+   */
+  ensureDatabase?(opts: { maxDumpBytes: number; signal?: AbortSignal; artifact?: { getUrl: string } }): Promise<ManagedDatabaseStatus>
+
+  /** Artifact mode: what this sandbox holds of the stored database (the ETag the next write must be conditional on). */
+  artifactDatabaseState?(opts?: { signal?: AbortSignal }): Promise<ArtifactDatabaseState>
+  /**
+   * Artifact mode: dump the database if it changed and upload it to `putUrl`, which the caller signed with exactly one write condition
+   * (`ifMatch` = the ETag from artifactDatabaseState, or `ifNoneMatch: "*"` when it has none). Never throws for a refusal; see ArtifactDatabaseSave.
+   */
+  saveArtifactDatabase?(opts: { putUrl: string; ifMatch?: string; ifNoneMatch?: "*"; signal?: AbortSignal }): Promise<ArtifactDatabaseSave>
+
+  /**
+   * Stop it and save its state as a new image, returning the image id. Ends the session, so do not
+   * stop() afterwards. Only providers whose images are made by snapshotting a built sandbox support
+   * this (Vercel). Providers that build images from a recipe throw.
+   */
+  snapshot(): Promise<{ imageId: string; sizeBytes: number }>
+
+  /** Stop it (for a persistent sandbox: pause, keeping the disk). */
+  stop(opts?: { signal?: AbortSignal }): Promise<void>
+  /** Remove it and its saved state. */
+  delete(): Promise<void>
+}
 
 /**
  * What the sandbox agent reports about a managed PostgreSQL after `ensureDatabase`. `restore` is what happened to a saved dump:
@@ -96,59 +140,6 @@ export type ArtifactDatabaseSave =
   | { status: "not_running" }
   | { status: "too_large"; limit: number }
   | { status: "failed"; error: string }
-
-export interface SandboxHandle {
-  readonly name: string
-  readonly status: SandboxStatus
-  readonly tags: Record<string, string> | undefined
-  /** When the platform will stop it, if it says. */
-  readonly expiresAt: Date | undefined
-
-  runCommand(params: RunCommandParams & { detached: true }): Promise<CommandHandle>
-  runCommand(params: RunCommandParams): Promise<CommandResult>
-  /** Look up a command started earlier, for a caller holding only its id. Null if unknown. */
-  getCommand(cmdId: string): Promise<CommandHandle | null>
-
-  writeFiles(files: Array<{ path: string; content: string | Uint8Array }>, opts?: { signal?: AbortSignal }): Promise<void>
-  /** Null when the file does not exist. */
-  readFileToBuffer(file: { path: string }): Promise<Buffer | null>
-
-  /**
-   * The run channel's address: the app opens a WebSocket here and reads a run's events from it instead of receiving callbacks.
-   * Absent on providers without one (Vercel Sandbox). Credentials are minted per call, so call it for each connection attempt.
-   */
-  runChannel?(): Promise<RunChannelEndpoint>
-
-  /**
-   * Make sure a managed PostgreSQL is running in the sandbox and that its saved contents are loaded. Idempotent; safe every turn.
-   * Absent on providers without a sandbox agent (Vercel Sandbox). Rejects when the image cannot run one or the server will not start.
-   */
-  ensureDatabase?(opts: { maxDumpBytes: number; signal?: AbortSignal; artifact?: { getUrl: string } }): Promise<ManagedDatabaseStatus>
-
-  /** Artifact mode: what this sandbox holds of the stored database (the ETag the next write must be conditional on). */
-  artifactDatabaseState?(opts?: { signal?: AbortSignal }): Promise<ArtifactDatabaseState>
-  /**
-   * Artifact mode: dump the database if it changed and upload it to `putUrl`, which the caller signed with exactly one write condition
-   * (`ifMatch` = the ETag from artifactDatabaseState, or `ifNoneMatch: "*"` when it has none). Never throws for a refusal; see ArtifactDatabaseSave.
-   */
-  saveArtifactDatabase?(opts: { putUrl: string; ifMatch?: string; ifNoneMatch?: "*"; signal?: AbortSignal }): Promise<ArtifactDatabaseSave>
-
-  /** Add to the platform lifetime. */
-  extendTimeout(durationMs: number): Promise<void>
-  updateNetworkPolicy(policy: NetworkPolicy): Promise<void>
-
-  /**
-   * Stop it and save its state as a new image, returning the image id. Ends the session, so do not
-   * stop() afterwards. Only providers whose images are made by snapshotting a built sandbox support
-   * this (Vercel). Providers that build images from a recipe throw.
-   */
-  snapshot(): Promise<{ imageId: string; sizeBytes: number }>
-
-  /** Stop it (for a persistent sandbox: pause, keeping the disk). */
-  stop(opts?: { signal?: AbortSignal }): Promise<void>
-  /** Remove it and its saved state. */
-  delete(): Promise<void>
-}
 
 export type BootSandboxOptions = {
   /** Source image: a golden image id. */
