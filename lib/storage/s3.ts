@@ -1,4 +1,5 @@
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
   PutObjectCommand,
@@ -9,6 +10,7 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner"
 import type { PresignedUploadTarget } from "@/lib/storage/direct-upload-client"
 import { s3Config } from "@/lib/storage/config"
+import { insideGuardedRelease } from "@/lib/storage/delete-guard"
 import { s3CredentialsProvider } from "@/lib/storage/s3-credentials"
 import { isNotFound, redactS3Error, S3StorageError, withS3Errors } from "@/lib/storage/s3-errors"
 
@@ -276,4 +278,15 @@ export async function getPublicObject(key: string, options: { range?: string; if
       throw error
     }
   })
+}
+
+/**
+ * Delete one feedback attachment from the public store. Narrower than anything else here on purpose: only inside the guarded
+ * release (`delete-guard.ts`), only a `feedback/` key, only the public prefix. Everything else stays `deletion-disabled`.
+ */
+export async function deleteGuardedFeedbackObject(key: string): Promise<void> {
+  if (!insideGuardedRelease() || !key.startsWith("feedback/")) throw new S3StorageError("delete", "deletion-disabled")
+  const { client, bucket } = getS3Client()
+  const Key = s3ObjectKey("public", key)
+  await withS3Errors("delete", () => client.send(new DeleteObjectCommand({ Bucket: bucket, Key })))
 }

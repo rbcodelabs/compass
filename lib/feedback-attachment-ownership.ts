@@ -6,6 +6,7 @@ import { PUBLIC_FILE_ROUTE_PREFIX, parsePublicFileUrl, publicFileUrl } from "@/l
 import { compassEnv } from "@/lib/runtime-env"
 import { getActiveSchema } from "@/lib/schema"
 import { s3BackendSelected } from "@/lib/storage/config"
+import { runGuardedRelease } from "@/lib/storage/delete-guard"
 import { getPublicFileStore } from "@/lib/storage/public-store"
 
 /**
@@ -255,7 +256,7 @@ async function releaseNow(prisma: AppPrismaClient, workspaceId: string, urls: re
         const timeout = new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error("delete timed out")), Math.max(1, deadline - now()))
         })
-        await Promise.race([store.delete([url]), timeout])
+        await Promise.race([runGuardedRelease(() => store.delete([url])), timeout])
         result.deleted++
       } catch {
         leaked.push(key)

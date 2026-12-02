@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import { GetObjectCommand } from "@aws-sdk/client-s3"
 import { isPublicFileKey, parsePublicFileUrl, publicFileUrl } from "@/lib/public-file-keys"
 import type { PublicFileStore } from "@/lib/storage/public-store"
-import { getS3Client, putObjectIfAbsent, s3ObjectKey, SAFE_CONTENT_DISPOSITION } from "@/lib/storage/s3"
+import { deleteGuardedFeedbackObject, getS3Client, putObjectIfAbsent, s3ObjectKey, SAFE_CONTENT_DISPOSITION } from "@/lib/storage/s3"
+import { insideGuardedRelease } from "@/lib/storage/delete-guard"
 import { isNotFound, S3StorageError, withS3Errors } from "@/lib/storage/s3-errors"
 
 /**
@@ -18,8 +19,7 @@ import { isNotFound, S3StorageError, withS3Errors } from "@/lib/storage/s3-error
  * A pathname that cannot become a valid key throws instead of storing an object nothing could serve.
  *
  * Writes are create-only (`If-None-Match: *`): an existing object is never replaced. Delete is not enabled here: it
- * throws without contacting S3, so the guarded release in `lib/feedback-attachment-ownership.ts` counts those files as
- * leaked, not deleted.
+ * is possible only inside the guarded release in `lib/feedback-attachment-ownership.ts` (see `delete-guard.ts`).
  */
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -67,8 +67,16 @@ export const s3PublicFileStore: PublicFileStore = {
     if (!created) throw new Error("Public file already exists")
     return { url: publicFileUrl(key) }
   },
-  async delete() {
-    throw new S3StorageError("delete", "deletion-disabled")
+  /**
+   * Refuses unless called from the guarded release in lib/feedback-attachment-ownership.ts, and then only for the exact
+   * app-route form of a `feedback/` key. Anything else (including a foreign or malformed URL) is refused, not skipped.
+   */
+  async delete(urls) {
+    const keys = urls.map((url) => parsePublicFileUrl(url))
+    if (!insideGuardedRelease() || keys.some((key) => key === null || !key.startsWith("feedback/"))) {
+      throw new S3StorageError("delete", "deletion-disabled")
+    }
+    for (const key of keys) await deleteGuardedFeedbackObject(key as string)
   },
   async fetch(url) {
     // Only the exact app-route form is read. An absolute or foreign URL is never fetched by the server.

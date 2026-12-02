@@ -156,7 +156,7 @@ describe("findReferencedFeedbackKeys: S3 route rows", () => {
   })
 })
 
-describe("release on the S3 backend adds no delete behavior", () => {
+describe("release on the S3 backend (the delete itself is covered in s3-guarded-delete.test.ts)", () => {
   function production() {
     vi.stubEnv("COMPASS_ENV", "production")
     vi.stubEnv("VERCEL_ENV", "")
@@ -172,19 +172,6 @@ describe("release on the S3 backend adds no delete behavior", () => {
     const result = await releaseOwnedFeedbackBlobs(prisma, WS, urls)
     expect(result).toEqual({ deleted: 0, kept: 2, dryRun: 1, failed: 0 })
     expect(JSON.stringify(info.mock.calls)).toContain(`feedback/${WS}/0f8fad5b-d9cb-469f-a165-70867728950e-a.png`)
-    expect(s3.calls()).toHaveLength(0)
-  })
-
-  it("with the flag ON the real S3 store refuses: the file is counted as leaked, and no S3 command of any kind is sent", async () => {
-    production()
-    vi.stubEnv("FEEDBACK_ATTACHMENT_BLOB_DELETE_ENABLED", "1")
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    s3.on(DeleteObjectCommand).resolves({})
-    s3.on(PutObjectCommand).resolves({})
-    const { prisma } = prismaWith([])
-    const result = await releaseOwnedFeedbackBlobs(prisma, WS, urls)
-    expect(result).toEqual({ deleted: 0, kept: 2, dryRun: 0, failed: 1 })
-    expect(warn.mock.calls.some((call) => String(call[1]).includes("leaked"))).toBe(true)
     expect(s3.calls()).toHaveLength(0)
   })
 
