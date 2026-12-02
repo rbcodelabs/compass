@@ -58,7 +58,7 @@ importers:
         version: 7.8.0(prisma@7.8.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(magicast@0.5.3)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)(typescript@5.9.3))(typescript@5.9.3)
       '@rbcodelabs/geode-headless':
         specifier: 0.1.0
-        version: 0.1.0(@aws-sdk/credential-provider-web-identity@3.972.90)
+        version: 0.1.0(@aws-sdk/credential-provider-web-identity@3.972.90)(ws@8.22.1)
       '@simplewebauthn/browser':
         specifier: ^9.0.1
         version: 9.0.1
@@ -106,7 +106,7 @@ importers:
         version: 2.5.3(@modelcontextprotocol/sdk@1.26.0(zod@4.4.3))(ai@7.0.128(zod@4.4.3))
       '@vercel/functions':
         specifier: ^3.4.3
-        version: 3.7.2(@aws-sdk/credential-provider-web-identity@3.972.90)
+        version: 3.7.2(@aws-sdk/credential-provider-web-identity@3.972.90)(ws@8.22.1)
       '@vercel/sandbox':
         specifier: 2.9.2
         version: 2.9.2
@@ -218,6 +218,9 @@ importers:
       unified:
         specifier: ^11.0.5
         version: 11.0.5
+      ws:
+        specifier: 8.22.1
+        version: 8.22.1
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -261,6 +264,9 @@ importers:
       '@types/react-dom':
         specifier: ^19
         version: 19.2.3(@types/react@19.2.17)
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       '@vitejs/plugin-react':
         specifier: ^6.0.2
         version: 6.0.2(vite@8.0.16(@types/node@20.19.43)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
@@ -2330,6 +2336,9 @@ packages:
 
   '@types/validate-npm-package-name@4.0.2':
     resolution: {integrity: sha512-lrpDziQipxCEeK5kWxvljWYhUvOiB2A9izZd9B2AFarYAkqZshb4lPbRs7zKEic6eGtH8V/2qJW+dPp9OtF6bw==}
+
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
   '@typescript-eslint/eslint-plugin@8.61.1':
     resolution: {integrity: sha512-ZPlVl3PB3et/59Ne0fv/sci6ZXz4T4Hp4nTJ56i/Y0gR89ARb+KphojTq6j+56E5PIezmOIOOWyY+aWQFd+IkQ==}
@@ -6154,6 +6163,18 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  ws@8.22.1:
+    resolution: {integrity: sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   wsl-utils@0.3.1:
     resolution: {integrity: sha512-g/eziiSUNBSsdDJtCLB8bdYEUMj4jR7AGeUo96p/3dTafgjHhpF4RiCFPiRILwjQoDXx5MqkBr4fwWtR3Ky4Wg==}
     engines: {node: '>=20'}
@@ -7825,12 +7846,12 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.17
 
-  '@rbcodelabs/geode-headless@0.1.0(@aws-sdk/credential-provider-web-identity@3.972.90)':
+  '@rbcodelabs/geode-headless@0.1.0(@aws-sdk/credential-provider-web-identity@3.972.90)(ws@8.22.1)':
     dependencies:
       '@aws-sdk/dsql-signer': 3.1136.0
       '@lezer/markdown': 1.6.4
       '@vercel/blob': 2.8.0
-      '@vercel/functions': 3.9.8(@aws-sdk/credential-provider-web-identity@3.972.90)
+      '@vercel/functions': 3.9.8(@aws-sdk/credential-provider-web-identity@3.972.90)(ws@8.22.1)
       pg: 8.23.0
       yaml: 2.9.0
     transitivePeerDependencies:
@@ -8502,6 +8523,10 @@ snapshots:
 
   '@types/validate-npm-package-name@4.0.2': {}
 
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 20.19.43
+
   '@typescript-eslint/eslint-plugin@8.61.1(@typescript-eslint/parser@8.61.1(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3))(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)':
     dependencies:
       '@eslint-community/regexpp': 4.12.2
@@ -8718,17 +8743,19 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.26.0(zod@4.4.3)
       ai: 7.0.128(zod@4.4.3)
 
-  '@vercel/functions@3.7.2(@aws-sdk/credential-provider-web-identity@3.972.90)':
+  '@vercel/functions@3.7.2(@aws-sdk/credential-provider-web-identity@3.972.90)(ws@8.22.1)':
     dependencies:
       '@vercel/oidc': 3.6.2
     optionalDependencies:
       '@aws-sdk/credential-provider-web-identity': 3.972.90
+      ws: 8.22.1
 
-  '@vercel/functions@3.9.8(@aws-sdk/credential-provider-web-identity@3.972.90)':
+  '@vercel/functions@3.9.8(@aws-sdk/credential-provider-web-identity@3.972.90)(ws@8.22.1)':
     dependencies:
       '@vercel/oidc': 3.8.8
     optionalDependencies:
       '@aws-sdk/credential-provider-web-identity': 3.972.90
+      ws: 8.22.1
 
   '@vercel/oidc@3.2.0': {}
 
@@ -12940,6 +12967,8 @@ snapshots:
   word-wrap@1.2.5: {}
 
   wrappy@1.0.2: {}
+
+  ws@8.22.1: {}
 
   wsl-utils@0.3.1:
     dependencies:
