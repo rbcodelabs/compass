@@ -105,6 +105,25 @@ export function verifyLanSigninCode(submitted: unknown, env: Env = process.env):
   return timingSafeEqual(createHash("sha256").update(expected).digest(), createHash("sha256").update(submitted).digest())
 }
 
+/**
+ * - `Sec-Fetch-Site` present: must be `same-origin`. A real Origin must still match the Host (so a forged same-origin claim on a
+ *   mismatched Host is rejected); a missing or literal `null` Origin is accepted because the browser vouched for the request.
+ * - `Sec-Fetch-Site` absent (curl, older clients): require a real Origin that matches the Host. A bare `null` or missing Origin is
+ *   never accepted on its own.
+ */
+export function sameSiteRequest(secFetchSite: string | null, origin: string | null, host: string): boolean {
+  if (secFetchSite !== null && secFetchSite !== "same-origin") return false
+  const hasRealOrigin = origin !== null && origin !== "null"
+  if (hasRealOrigin) {
+    try {
+      return new URL(origin).host === host
+    } catch {
+      return false
+    }
+  }
+  return secFetchSite === "same-origin"
+}
+
 /** Auth.js's session cookie name for the scheme the app is served on. */
 export function lanSessionCookieName(secure: boolean): string {
   return secure ? "__Secure-authjs.session-token" : "authjs.session-token"
