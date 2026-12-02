@@ -1,6 +1,7 @@
 import { signIn } from "@/auth"
 import { auth } from "@/auth"
 import { redirect } from "next/navigation"
+import { cookies, headers } from "next/headers"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { FormField } from "@/components/patterns/form-field"
@@ -9,10 +10,18 @@ import { PasskeyLoginButton } from "@/components/auth/passkey-login-button"
 import { passkeysEnabled } from "@/lib/passkeys"
 import { googleSignInEnabled } from "@/lib/google-signin"
 import { e2eMockAuthEnabled } from "@/lib/e2e-harness"
-import { isLanSigninEnabled } from "@/lib/lan-signin"
+import { LAN_CSRF_COOKIE, LAN_CSRF_FIELD, LAN_CSRF_REQUEST_HEADER, isLanSigninEnabled, isWellFormedLanCsrfToken } from "@/lib/lan-signin"
 
 export const metadata = {
   title: "Sign in",
+}
+
+/** The token proxy.ts issued for this request (header), else the cookie the browser already holds; "" if neither is well formed. */
+async function lanCsrfToken(): Promise<string> {
+  const fromProxy = (await headers()).get(LAN_CSRF_REQUEST_HEADER)
+  if (isWellFormedLanCsrfToken(fromProxy)) return fromProxy
+  const fromCookie = (await cookies()).get(LAN_CSRF_COOKIE)?.value
+  return isWellFormedLanCsrfToken(fromCookie) ? fromCookie : ""
 }
 
 function GoogleIcon() {
@@ -63,6 +72,8 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
   // Self-hosted LAN sign-in (lib/lan-signin.ts): false on Vercel and anywhere the flag or a safety gate is missing. Server-evaluated.
   const lanSignin = isLanSigninEnabled()
   const lanError = params["lan-error"]
+  // proxy.ts issues the CSRF cookie and forwards the same value in a header for this render (see lib/lan-signin.ts).
+  const lanCsrf = lanSignin ? await lanCsrfToken() : ""
   const showMagicLink = !lanSignin || !!process.env.AUTH_RESEND_KEY
   // Server-evaluated, so only the rendered button reaches the client. Inline build literal: see lib/e2e-harness.ts.
   const isDev = process.env.NODE_ENV === "development" || (process.env.COMPASS_E2E_MOCK_AUTH_BUILD === "1" && e2eMockAuthEnabled())
@@ -161,6 +172,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
             {lanSignin && (
               <form method="POST" action="/api/lan-signin" className="space-y-4" data-testid="lan-signin-form">
                 <input type="hidden" name="callbackUrl" value={callbackUrl} />
+                <input type="hidden" name={LAN_CSRF_FIELD} value={lanCsrf} />
                 <FormField id="lan-email" label="Email address" required>
                   <Input id="lan-email" name="email" type="email" required autoComplete="email" autoFocus className="h-11" />
                 </FormField>

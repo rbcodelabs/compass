@@ -105,23 +105,51 @@ export function verifyLanSigninCode(submitted: unknown, env: Env = process.env):
   return timingSafeEqual(createHash("sha256").update(expected).digest(), createHash("sha256").update(submitted).digest())
 }
 
+/** Double-submit CSRF token for the LAN sign-in form. Browsers omit Sec-Fetch-* on plain-HTTP LAN origins and Compass sends
+ * `Referrer-Policy: no-referrer` (so `Origin: null`), so request headers alone cannot tell a same-site form post from a forged one. */
+export const LAN_CSRF_COOKIE = "compass-lan-csrf"
+export const LAN_CSRF_FIELD = "csrf"
+/** Header the proxy uses to hand a freshly issued token to the /login render (it cannot read the cookie it is setting). */
+export const LAN_CSRF_REQUEST_HEADER = "x-compass-lan-csrf"
+export const LAN_CSRF_MAX_AGE_SECONDS = 2 * 60 * 60
+const CSRF_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
+
+export function newLanCsrfToken(): string {
+  return randomBytes(32).toString("base64url")
+}
+
+export function isWellFormedLanCsrfToken(value: unknown): value is string {
+  return typeof value === "string" && CSRF_TOKEN_PATTERN.test(value)
+}
+
+export function readCookie(header: string | null, name: string): string | null {
+  for (const part of (header ?? "").split(";")) {
+    const eq = part.indexOf("=")
+    if (eq > 0 && part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim()
+  }
+  return null
+}
+
+/** Constant-time compare of the cookie and the form field; a missing, malformed or mismatched pair fails. */
+export function lanCsrfPairValid(cookieValue: unknown, fieldValue: unknown): boolean {
+  if (!isWellFormedLanCsrfToken(cookieValue) || !isWellFormedLanCsrfToken(fieldValue)) return false
+  return timingSafeEqual(createHash("sha256").update(cookieValue).digest(), createHash("sha256").update(fieldValue).digest())
+}
+
 /**
- * - `Sec-Fetch-Site` present: must be `same-origin`. A real Origin must still match the Host (so a forged same-origin claim on a
- *   mismatched Host is rejected); a missing or literal `null` Origin is accepted because the browser vouched for the request.
- * - `Sec-Fetch-Site` absent (curl, older clients): require a real Origin that matches the Host. A bare `null` or missing Origin is
- *   never accepted on its own.
+ * Additional signal on top of the CSRF token: when the browser sends fetch metadata it must say `same-origin`, and a real Origin
+ * must match the Host. A missing or literal `null` Origin is NOT accepted as proof on its own; the token is what authorises.
  */
 export function sameSiteRequest(secFetchSite: string | null, origin: string | null, host: string): boolean {
   if (secFetchSite !== null && secFetchSite !== "same-origin") return false
-  const hasRealOrigin = origin !== null && origin !== "null"
-  if (hasRealOrigin) {
+  if (origin !== null && origin !== "null") {
     try {
       return new URL(origin).host === host
     } catch {
       return false
     }
   }
-  return secFetchSite === "same-origin"
+  return true
 }
 
 /** Auth.js's session cookie name for the scheme the app is served on. */

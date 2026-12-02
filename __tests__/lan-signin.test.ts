@@ -12,7 +12,10 @@ import { isPublicPath } from "@/lib/route-access"
 import {
   assertLanSigninConfigured,
   isLanSigninEnabled,
+  LAN_CSRF_COOKIE,
+  LAN_CSRF_FIELD,
   isPrivateHost,
+  lanCsrfPairValid,
   lanSigninStatus,
   resetLanSigninRateLimit,
   sameSiteRequest,
@@ -32,11 +35,27 @@ function enable(extra: Record<string, string> = {}) {
   for (const [k, v] of Object.entries({ ...base, ...extra })) vi.stubEnv(k, v)
 }
 
-function request(fields: Record<string, string>, headers: Record<string, string> = {}) {
+const TOKEN = "A".repeat(43)
+const OTHER_TOKEN = "B".repeat(43)
+
+/** Defaults to a well-formed double-submit pair (cookie + form field); pass `cookie: null` / `csrf: null` to drop either half. */
+function request(
+  fields: Record<string, string>,
+  headers: Record<string, string> = {},
+  pair: { cookie?: string | null; csrf?: string | null } = {},
+) {
+  const cookie = pair.cookie === undefined ? TOKEN : pair.cookie
+  const csrf = pair.csrf === undefined ? TOKEN : pair.csrf
   return new Request("https://compass.lan/api/lan-signin", {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", host: "compass.lan", origin: "https://compass.lan", ...headers },
-    body: new URLSearchParams(fields).toString(),
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      host: "compass.lan",
+      origin: "https://compass.lan",
+      ...(cookie ? { cookie: `other=1; ${LAN_CSRF_COOKIE}=${cookie}` } : {}),
+      ...headers,
+    },
+    body: new URLSearchParams({ ...fields, ...(csrf ? { [LAN_CSRF_FIELD]: csrf } : {}) }).toString(),
   })
 }
 
@@ -228,10 +247,8 @@ describe("POST /api/lan-signin", () => {
 
 describe("CSRF check (Sec-Fetch-Site / Origin)", () => {
   const H = "compass.lan"
-  it("accepts a browser form POST under no-referrer: Origin null vouched for by Sec-Fetch-Site same-origin", () => {
+  it("accepts same-origin (with null, matching or no Origin) as an additional signal", () => {
     expect(sameSiteRequest("same-origin", "null", H)).toBe(true)
-  })
-  it("accepts same-origin with a matching real Origin, and with no Origin header at all", () => {
     expect(sameSiteRequest("same-origin", "https://compass.lan", H)).toBe(true)
     expect(sameSiteRequest("same-origin", null, H)).toBe(true)
   })
@@ -239,19 +256,25 @@ describe("CSRF check (Sec-Fetch-Site / Origin)", () => {
     expect(sameSiteRequest(site, "https://compass.lan", H)).toBe(false)
     expect(sameSiteRequest(site, "null", H)).toBe(false)
   })
-  it("rejects a forged same-origin claim when a real Origin names a different host", () => {
+  it("rejects a real Origin that names a different host, whatever Sec-Fetch-Site says", () => {
     expect(sameSiteRequest("same-origin", "https://evil.example", H)).toBe(false)
     expect(sameSiteRequest("same-origin", "https://compass.lan:8443", H)).toBe(false)
     expect(sameSiteRequest("same-origin", "not a url", H)).toBe(false)
-  })
-  it("without Sec-Fetch-Site (curl, old clients) requires a real Origin matching the Host", () => {
-    expect(sameSiteRequest(null, "https://compass.lan", H)).toBe(true)
-    expect(sameSiteRequest(null, "http://compass.lan", H)).toBe(true)
     expect(sameSiteRequest(null, "https://evil.example", H)).toBe(false)
   })
-  it("never accepts a bare null or missing Origin on its own", () => {
-    expect(sameSiteRequest(null, "null", H)).toBe(false)
-    expect(sameSiteRequest(null, null, H)).toBe(false)
+  it("the header check alone is not proof: it passes a bare null Origin, so the token must be what authorises", () => {
+    expect(sameSiteRequest(null, "null", H)).toBe(true)
+  })
+
+  describe("double-submit token", () => {
+    it("requires a well-formed, matching pair", () => {
+      expect(lanCsrfPairValid(TOKEN, TOKEN)).toBe(true)
+      expect(lanCsrfPairValid(TOKEN, OTHER_TOKEN)).toBe(false)
+      expect(lanCsrfPairValid(null, TOKEN)).toBe(false)
+      expect(lanCsrfPairValid(TOKEN, null)).toBe(false)
+      expect(lanCsrfPairValid("", "")).toBe(false)
+      expect(lanCsrfPairValid("short", "short")).toBe(false)
+    })
   })
 
   describe("POST /api/lan-signin", () => {
@@ -275,19 +298,61 @@ describe("CSRF check (Sec-Fetch-Site / Origin)", () => {
       }
       expect(initialize).not.toHaveBeenCalled()
     })
-    it("rejects a curl client that sends neither header, or only Origin: null", async () => {
+    const creds = { email: "rick@example.com", code: CODE }
+    const denied = "https://compass.lan/login?lan-error=denied"
+    const plainHttpBrowser = { origin: "null" } // no Sec-Fetch-* on a plain-HTTP LAN origin, Origin null under no-referrer
+    it("signs in the plain-HTTP browser profile (no Sec-Fetch headers, Origin null) with a matching pair", async () => {
       enable()
-      for (const headers of [{ origin: "" }, { origin: "null" }]) {
-        const req = request({ email: "rick@example.com", code: CODE }, headers)
-        if (headers.origin === "") req.headers.delete("origin")
-        const response = await POST(req)
-        expect(response.headers.get("location")).toBe("https://compass.lan/login?lan-error=denied")
+      const response = await POST(request(creds, plainHttpBrowser))
+      expect(response.headers.get("location")).toBe("https://compass.lan/dashboard")
+      expect(response.headers.get("set-cookie")).toMatch(/lansignin_/)
+    })
+    it("signs in with a matching pair and no Origin at all", async () => {
+      enable()
+      const req = request(creds)
+      req.headers.delete("origin")
+      expect((await POST(req)).headers.get("set-cookie")).toMatch(/lansignin_/)
+    })
+    it("rejects a missing CSRF cookie, even with the right credentials and browser headers", async () => {
+      enable()
+      for (const headers of [plainHttpBrowser, browser, {}]) {
+        const response = await POST(request(creds, headers, { cookie: null }))
+        expect(response.headers.get("location")).toBe(denied)
+        expect(response.headers.get("set-cookie")).toBeNull()
       }
       expect(initialize).not.toHaveBeenCalled()
     })
-    it("accepts a curl client that sends a matching Origin and no Sec-Fetch-Site", async () => {
+    it("rejects a missing CSRF form field", async () => {
       enable()
-      const response = await POST(request({ email: "rick@example.com", code: CODE }))
+      const response = await POST(request(creds, plainHttpBrowser, { csrf: null }))
+      expect(response.headers.get("location")).toBe(denied)
+      expect(initialize).not.toHaveBeenCalled()
+    })
+    it("rejects a form field that does not match the cookie", async () => {
+      enable()
+      const response = await POST(request(creds, plainHttpBrowser, { csrf: OTHER_TOKEN }))
+      expect(response.headers.get("location")).toBe(denied)
+      expect(response.headers.get("set-cookie")).toBeNull()
+      expect(initialize).not.toHaveBeenCalled()
+    })
+    it("rejects a malformed token pair even when both halves are equal", async () => {
+      enable()
+      const response = await POST(request(creds, plainHttpBrowser, { cookie: "x", csrf: "x" }))
+      expect(response.headers.get("location")).toBe(denied)
+    })
+    it("rejects a cross-site POST without the cookie (the attacker cannot read or set the victim's token)", async () => {
+      enable()
+      for (const headers of [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site", origin: "https://evil.example" }]) {
+        const response = await POST(request(creds, headers, { cookie: null }))
+        expect(response.headers.get("location")).toBe(denied)
+        expect(response.headers.get("set-cookie")).toBeNull()
+      }
+      expect(initialize).not.toHaveBeenCalled()
+    })
+    it("does not count a missing-token post toward the lockout", async () => {
+      enable()
+      for (let i = 0; i < 6; i++) await POST(request(creds, { "x-forwarded-for": "10.0.0.8" }, { cookie: null }))
+      const response = await POST(request(creds, { "x-forwarded-for": "10.0.0.8" }))
       expect(response.headers.get("set-cookie")).toMatch(/lansignin_/)
     })
     it("rejects a spoofed same-origin value when the Origin names a mismatched Host", async () => {
