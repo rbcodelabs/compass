@@ -7,6 +7,7 @@ import {
   completeUiCommand,
   endUiSession,
   enqueueUiCommand,
+  keepConversationPanelOpen,
   resolveNavigationPath,
   startUiSession,
   UiControlError,
@@ -138,5 +139,23 @@ describe("command lifecycle", () => {
     await endUiSession({ prisma, sessionId: session.id, userId: ids.userId })
     expect(commands[0].status).toBe("EXPIRED")
     await expect(enqueueUiCommand({ prisma, ...ids, kind: "get_state" })).rejects.toMatchObject({ code: "NO_SESSION" })
+  })
+})
+
+describe("keepConversationPanelOpen", () => {
+  it("carries an open conversation panel to the target", () => {
+    expect(keepConversationPanelOpen("/o/w/roadmap", "?detail=conversation:abc")).toBe("/o/w/roadmap?detail=conversation%3Aabc")
+  })
+  it("keeps the target's own query and hash", () => {
+    expect(keepConversationPanelOpen("/o/w/tasks?view=board#top", "?detail=conversation:abc")).toBe(
+      "/o/w/tasks?view=board&detail=conversation%3Aabc#top",
+    )
+  })
+  it("lets a target that opens its own panel win", () => {
+    expect(keepConversationPanelOpen("/o/w/tasks?detail=task:1", "?detail=conversation:abc")).toBe("/o/w/tasks?detail=task:1")
+  })
+  it("does not carry other panels or an empty URL", () => {
+    expect(keepConversationPanelOpen("/o/w/roadmap", "?detail=task:1")).toBe("/o/w/roadmap")
+    expect(keepConversationPanelOpen("/o/w/roadmap", "")).toBe("/o/w/roadmap")
   })
 })

@@ -76,6 +76,27 @@ export function resolveNavigationPath(requested: string, basePath: string): stri
   return `${url.pathname}${url.search}${url.hash}`
 }
 
+/**
+ * The URL search param that holds the open detail panel (`<type>:<id>`); see components/panels/panel-context.tsx.
+ */
+const PANEL_SEARCH_PARAM = "detail"
+
+/**
+ * While an agent drives the tab the user is usually talking to it in the Conversation panel, and that panel's open state
+ * lives in the URL. A bare navigation would drop it and close the chat mid-conversation, taking "Let agent drive"'s
+ * Stop control and banner context with it. So when the tab currently shows a conversation panel and the target names no
+ * panel of its own, carry the conversation panel over. Any other open panel (a task, an opportunity) is left to close as
+ * before, and a target that opens its own panel wins.
+ */
+export function keepConversationPanelOpen(target: string, currentSearch: string): string {
+  const current = new URLSearchParams(currentSearch).get(PANEL_SEARCH_PARAM)
+  if (!current || !current.startsWith("conversation:")) return target
+  const url = new URL(target, "http://compass.invalid")
+  if (url.searchParams.has(PANEL_SEARCH_PARAM)) return target
+  url.searchParams.set(PANEL_SEARCH_PARAM, current)
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 // ── Sessions (browser side) ──────────────────────────────────────────────
 
 const TAB_ID = /^[A-Za-z0-9_-]{8,64}$/
