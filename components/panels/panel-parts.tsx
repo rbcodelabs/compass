@@ -8,9 +8,10 @@
  */
 import { announceRoadmapSync } from "@/lib/ui/roadmap-sync-toast";
 import { announceAgentRun } from "@/lib/ui/agent-run-toast";
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { MarkdownContent } from "@/components/markdown-content";
 import { MarkdownDescriptionEditor } from "@/components/markdown-description-editor";
 import { Separator } from "@/components/ui/separator";
@@ -338,6 +339,10 @@ export type RelationItem = {
   id: string;
   title: string;
   badge?: { label: string; className?: string };
+  /** Replaces `badge` when a row needs its own status component (e.g. a coloured StatusBadge). */
+  badgeNode?: ReactNode;
+  /** A second, muted line under the title (priority, assignee). Pass separate elements so each stays findable. */
+  meta?: ReactNode;
 };
 
 /**
@@ -348,27 +353,36 @@ export type RelationItem = {
 export function RelationList({
   items,
   empty,
+  onRemove,
+  removeDisabled,
+  listLabel,
 }: {
   items: RelationItem[];
   empty: string;
+  /** Names the list for assistive tech (list and listitem roles). Only applies with `onRemove`, where each row has its own wrapper. */
+  listLabel?: string;
+  /** When given, each row gets an Unlink button beside it (a sibling of the row button, never nested in it). */
+  onRemove?: (item: RelationItem) => void;
+  removeDisabled?: boolean;
 }) {
   const { openPanel } = usePanelContext();
   if (items.length === 0) {
     return <p className="text-sm text-muted-foreground">{empty}</p>;
   }
   return (
-    <div className="flex flex-col gap-1">
-      {items.map((item) => (
+    <div className="flex flex-col gap-1" role={onRemove && listLabel ? "list" : undefined} aria-label={onRemove && listLabel ? listLabel : undefined}>
+      {items.map((item) => {
+        const row = (
         <button
-          key={`${item.type}:${item.id}`}
+          key={onRemove ? undefined : `${item.type}:${item.id}`}
           type="button"
           onClick={() => openPanel(item.type, item.id)}
           /* items-start, not items-center: relation titles routinely wrap to
              two or three lines at panel width, and centering left the badge
              and chevron floating against the middle of the text block. */
-          className="group flex items-start gap-2 rounded-md -mx-2 px-2 py-1.5 text-left hover:bg-muted transition-colors"
+          className={`group flex items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted transition-colors ${onRemove ? "min-w-0 flex-1" : "-mx-2"}`}
         >
-          {item.badge && (
+          {item.badgeNode ? <span className="shrink-0">{item.badgeNode}</span> : item.badge && (
             <Badge
               className={`${item.badge.className ?? "bg-surface-inset text-text-secondary"} shrink-0 text-xs`}
             >
@@ -377,10 +391,27 @@ export function RelationList({
           )}
           {/* min-w-0 so a long title wraps inside the flex row instead of
               forcing the row wider than the panel. */}
-          <span className="min-w-0 flex-1 text-sm leading-snug">{item.title}</span>
+          {item.meta ? (
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm leading-snug">{item.title}</span>
+              <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">{item.meta}</span>
+            </span>
+          ) : (
+            <span className="min-w-0 flex-1 text-sm leading-snug">{item.title}</span>
+          )}
           <ChevronRightIcon className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground shrink-0" />
         </button>
-      ))}
+        );
+        if (!onRemove) return row;
+        return (
+          <div key={`${item.type}:${item.id}`} role={listLabel ? "listitem" : undefined} className="-ml-2 flex items-start gap-1">
+            {row}
+            <Button type="button" size="sm" variant="ghost" className="shrink-0 text-muted-foreground max-sm:min-h-11" disabled={removeDisabled} aria-label={`Unlink ${item.title}`} onClick={() => onRemove(item)}>
+              Unlink
+            </Button>
+          </div>
+        );
+      })}
     </div>
   );
 }

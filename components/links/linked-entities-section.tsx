@@ -6,15 +6,10 @@ import { changeEntityLink, readEntityLinks } from "@/app/[orgSlug]/[workspaceSlu
 import type { LinkedEntitiesView } from "@/lib/links/read-models"
 import { entityPath } from "@/lib/links/entity-routes"
 import { Button } from "@/components/ui/button"
-import { Label } from "@/components/ui/label"
 import { StatusBadge } from "@/components/patterns/status-badge"
-import { Combobox, ComboboxContent, ComboboxTrigger, ComboboxValue } from "@/components/ui/combobox"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { LinkExistingDialog, TOUCH, capitalize } from "./link-existing-dialog"
 
 const statusLabel = (status: string) => status.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase())
-/** At least 44px tall on a phone; the compact 28px size only from the sm breakpoint up. */
-const TOUCH = "max-sm:min-h-11"
-const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 export type LinkedEntitiesTarget = { linkType: string; entityType: string; entityId: string }
 
@@ -131,24 +126,8 @@ export function LinkedEntitiesSection({ orgSlug, workspaceSlug, target, title, r
     </>}
     {/* One error, in one place: inside the dialog while it is open, otherwise here. */}
     {error && !open && <div><p role="alert" className="text-sm text-destructive">{error}</p><Button className={TOUCH} size="sm" variant="ghost" onClick={() => void load(search)}>Retry</Button></div>}
-    <Dialog open={open} onOpenChange={(next) => { if (!pending) setOpen(next) }}>
-      <DialogContent>
-        <form className="flex min-w-0 flex-col gap-4" onSubmit={(event) => { event.preventDefault(); if (selected) mutate(selected, "link") }}>
-          <DialogHeader><DialogTitle>Link existing {noun}</DialogTitle></DialogHeader>
-          <Label htmlFor={idBase}>{capitalize(noun)}</Label>
-          <Combobox items={(view?.candidates ?? []).map((item) => ({ value: item.id, label: `${item.title}${item.status ? ` · ${statusLabel(item.status)}` : ""} · ${item.id}`, render: <span className="block min-w-0 whitespace-normal break-words"><span className="block">{item.title}</span><span className="block text-xs text-muted-foreground">{item.status ? `${statusLabel(item.status)} · ` : ""}{item.id}</span></span> }))} value={selected} onValueChange={setSelected} inputValue={search} onInputValueChange={(value, details) => {
-            // Base UI emits input-clear when the popup unmounts after a choice.
-            // Only a user edit should invalidate that choice and launch a search.
-            if (details.reason === "input-change") { setSearch(value); setSearching(true); setSelected(null) }
-          }} filter={null} disabled={pending}>
-            <ComboboxTrigger id={idBase} className="w-full min-w-0"><ComboboxValue placeholder={`Select ${noun}…`} /></ComboboxTrigger>
-            <ComboboxContent className="max-w-[calc(100vw-3rem)]" inputPlaceholder={`Search ${plural}…`} emptyMessage={searching ? "Searching…" : "No available matches."} />
-          </Combobox>
-          <p className="text-xs text-muted-foreground">Search by name. Up to 50 matches are shown; records that are already linked or cannot take a new link are excluded.</p>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <DialogFooter><Button className={TOUCH} type="submit" size="sm" disabled={pending || !selected || searching}>{pending ? "Linking…" : `Link ${noun}`}</Button></DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <LinkExistingDialog open={open} onOpenChange={setOpen} idBase={idBase} noun={noun} plural={plural} selected={selected} onSelectedChange={setSelected} search={search} searching={searching} pending={pending} error={error} onSubmit={(id) => mutate(id, "link")}
+      candidates={(view?.candidates ?? []).map((item) => ({ id: item.id, title: item.title, detail: `${item.status ? `${statusLabel(item.status)} · ` : ""}${item.id}` }))}
+      onSearchChange={(value) => { setSearch(value); setSearching(true); setSelected(null) }} />
   </section>
 }

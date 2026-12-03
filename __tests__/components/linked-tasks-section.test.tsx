@@ -12,9 +12,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
-const { mockAddLinkedTask, mockLinkExistingTask, mockNotifyEntityMutated } = vi.hoisted(() => ({
+const { mockAddLinkedTask, mockLinkExistingTask, mockUnlinkTaskFromEntity, mockNotifyEntityMutated } = vi.hoisted(() => ({
   mockAddLinkedTask: vi.fn(),
   mockLinkExistingTask: vi.fn(),
+  mockUnlinkTaskFromEntity: vi.fn(),
   mockNotifyEntityMutated: vi.fn(),
 }));
 
@@ -30,6 +31,7 @@ vi.mock("@/components/panels/panel-context", () => ({
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/tasks/actions", () => ({
   addLinkedTask: mockAddLinkedTask,
   linkExistingTask: mockLinkExistingTask,
+  unlinkTaskFromEntity: mockUnlinkTaskFromEntity,
 }));
 
 // TaskAssigneePicker itself fetches workspace assignee options over the
@@ -214,5 +216,55 @@ describe("LinkedTasksSection — assignee display fallback chain", () => {
       />
     );
     expect(screen.getByText("External Stakeholder")).toBeInTheDocument();
+  });
+});
+
+describe("LinkedTasksSection — shared row, Unlink and Link existing dialog", () => {
+  const props = {
+    linkedType: "ROADMAP_ITEM" as const,
+    linkedId: "ri-1",
+    orgSlug: "acme",
+    workspaceSlug: "product",
+    revalidatePathStr: "/acme/product/roadmap",
+    members,
+  };
+
+  it("unlinks a task from this entity and refreshes", async () => {
+    mockUnlinkTaskFromEntity.mockResolvedValue(undefined);
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    render(<LinkedTasksSection {...props} tasks={[baseTask({ id: "task-9", title: "Ship it" })]} linkableTasks={[]} onChanged={onChanged} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Ship it" }));
+
+    await vi.waitFor(() => expect(mockUnlinkTaskFromEntity).toHaveBeenCalledWith("acme", "product", "ROADMAP_ITEM", "ri-1", "task-9", "/acme/product/roadmap"));
+    await vi.waitFor(() => expect(onChanged).toHaveBeenCalled());
+    expect(mockNotifyEntityMutated).toHaveBeenCalledWith("roadmapItem", "ri-1");
+  });
+
+  it("shows an error and does not refresh when the unlink fails", async () => {
+    mockUnlinkTaskFromEntity.mockRejectedValue(new Error("nope"));
+    const onChanged = vi.fn();
+    render(<LinkedTasksSection {...props} tasks={[baseTask({})]} linkableTasks={[]} onChanged={onChanged} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Ship it" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not unlink the task");
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("keeps the coloured status badge and the priority on the row", () => {
+    render(<LinkedTasksSection {...props} tasks={[baseTask({ status: "BLOCKED", priority: "HIGH" })]} linkableTasks={[]} onChanged={vi.fn()} />);
+    expect(screen.getByText("Blocked")).toBeInTheDocument();
+    expect(screen.getByText("high")).toBeInTheDocument();
+  });
+
+  it("opens the shared dialog for Link existing task and disables the trigger with nothing to link", () => {
+    const { rerender } = render(<LinkedTasksSection {...props} tasks={[]} linkableTasks={[]} onChanged={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Link existing task" })).toBeDisabled();
+
+    rerender(<LinkedTasksSection {...props} tasks={[]} linkableTasks={[{ id: "t-2", title: "Write docs" }]} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Link existing task" }));
+    expect(screen.getByRole("heading", { name: "Link existing task" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Link task" })).toBeDisabled();
   });
 });

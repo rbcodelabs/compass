@@ -97,17 +97,19 @@ test.describe.serial("Link authoring (Phase 4B)", () => {
     expect(await count("SOLUTION_TARGETS_KEY_RESULT", "from_id = $2 AND to_id = $3 AND source = 'UI'", [ids.solution, ids.kr])).toBe(1);
   });
 
-  test("TORRES_OST: the Success metric panel lists the linked solution, read-only", async ({ page }) => {
+  test("TORRES_OST: the Success metric panel lists the linked solution with an Unlink and a Link existing control", async ({ page }) => {
     await setModel("TORRES_OST");
     await page.goto(`${base}/discovery?detail=keyResult:${ids.kr}`);
     await page.waitForLoadState("networkidle");
     const list = page.getByTestId("linked-solutions");
     await expect(list).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Linked Solutions")).toBeVisible();
-    await expect(list.getByRole("button", { name: new RegExp(`${tag} solution`) })).toBeVisible();
-    await expect(list.getByRole("combobox")).toHaveCount(0);
-    // It opens the solution's panel, where the link can be changed.
-    await list.getByRole("button", { name: new RegExp(`${tag} solution`) }).click();
+    const row = list.getByRole("button", { name: `${tag} solution`, exact: true });
+    await expect(row).toBeVisible();
+    await expect(list.getByRole("button", { name: `Unlink ${tag} solution` })).toBeVisible();
+    await expect(list.getByRole("button", { name: /Link existing/ })).toBeVisible();
+    // The title opens the solution’s panel.
+    await row.click();
     await expect(page.getByTestId("solution-key-result-picker")).toBeVisible({ timeout: 30_000 });
   });
 

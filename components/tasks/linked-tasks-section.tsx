@@ -2,14 +2,14 @@
 
 import { useState, useTransition } from "react";
 import { LinkIcon, PlusIcon } from "lucide-react";
-import { addLinkedTask, linkExistingTask } from "@/app/[orgSlug]/[workspaceSlug]/tasks/actions";
+import { addLinkedTask, linkExistingTask, unlinkTaskFromEntity } from "@/app/[orgSlug]/[workspaceSlug]/tasks/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusBadge } from "@/components/patterns/status-badge";
-import { Combobox, ComboboxContent, ComboboxTrigger, ComboboxValue } from "@/components/ui/combobox";
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { LinkExistingDialog } from "@/components/links/link-existing-dialog";
 import { usePanelContext, type EntityPanelType } from "@/components/panels/panel-context";
+import { RelationList } from "@/components/panels/panel-parts";
 import type { MemberData, TaskLinkedType, TaskPriority, TaskStatus } from "@/lib/types";
 import { TaskAssigneePicker } from "@/components/tasks/task-assignee-picker";
 import type { ResolvedTaskAssignee, TaskAssignee } from "@/lib/task-assignment";
@@ -73,10 +73,11 @@ type Props = {
  * without duplicating the form and dialog markup.
  */
 export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlug, revalidatePathStr, tasks, linkableTasks, members, onChanged }: Props) {
-  const { notifyEntityMutated, openPanel } = usePanelContext();
+  const { notifyEntityMutated } = usePanelContext();
   const [addOpen, setAddOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkTaskId, setLinkTaskId] = useState<string | null>(null);
+  const [linkSearch, setLinkSearch] = useState("");
   const [assignee, setAssignee] = useState<TaskAssignee>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -108,8 +109,7 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
     });
   }
 
-  function handleLink(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function handleLink() {
     if (!linkTaskId) return;
     setError(null);
     startTransition(async () => {
@@ -117,12 +117,28 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
         await linkExistingTask(orgSlug, workspaceSlug, linkedType, linkedId, linkTaskId, revalidatePathStr);
         await finishMutation();
         setLinkTaskId(null);
+        setLinkSearch("");
         setLinkOpen(false);
       } catch {
         setError("Could not link the task. Please try again.");
       }
     });
   }
+
+  function handleUnlink(taskId: string) {
+    setError(null);
+    startTransition(async () => {
+      try {
+        await unlinkTaskFromEntity(orgSlug, workspaceSlug, linkedType, linkedId, taskId, revalidatePathStr);
+        await finishMutation();
+      } catch {
+        setError("Could not unlink the task. Please try again.");
+      }
+    });
+  }
+
+  const needle = linkSearch.trim().toLowerCase();
+  const linkCandidates = linkableTasks.filter((task) => !needle || task.title.toLowerCase().includes(needle)).slice(0, 50).map((task) => ({ id: task.id, title: task.title }));
 
   const memberName = (task: LinkedTaskData) => {
     const member = task.assigneeUserId ? members.find((candidate) => candidate.userId === task.assigneeUserId) : null;
@@ -133,33 +149,29 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
 
   return (
     <div className="flex flex-col gap-2">
-      {tasks.length === 0 ? (
-        <p className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">No active delivery tasks are linked yet.</p>
-      ) : (
-        <ul className="flex flex-col gap-1" aria-label="Delivery tasks">
-          {tasks.map((task) => {
-            const assignee = memberName(task);
-            return (
-              <li key={task.id}>
-                <button
-                  type="button"
-                  onClick={() => openPanel("task", task.id)}
-                  className="block w-full rounded-lg border p-2.5 text-left hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  <span className="block truncate text-sm font-medium">{task.title}</span>
-                  <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <StatusBadge status={STATUS[task.status].variant}>{STATUS[task.status].label}</StatusBadge>
-                    <span className="text-[11px] capitalize text-muted-foreground">{(task.priority ?? "MEDIUM").toLowerCase()}</span>
-                    {assignee && <span className="max-w-32 truncate text-[11px] text-muted-foreground">{assignee}</span>}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <RelationList
+        items={tasks.map((task) => {
+          const assigneeName = memberName(task);
+          return {
+            type: "task" as const,
+            id: task.id,
+            title: task.title,
+            badgeNode: <StatusBadge status={STATUS[task.status].variant}>{STATUS[task.status].label}</StatusBadge>,
+            meta: (
+              <>
+                <span className="capitalize">{(task.priority ?? "MEDIUM").toLowerCase()}</span>
+                {assigneeName && <span className="max-w-32 truncate">{assigneeName}</span>}
+              </>
+            ),
+          };
+        })}
+        empty="No active delivery tasks are linked yet."
+        listLabel="Delivery tasks"
+        removeDisabled={isPending}
+        onRemove={(item) => handleUnlink(item.id)}
+      />
 
-      {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+      {error && !linkOpen && <p role="alert" className="text-xs text-destructive">{error}</p>}
       {addOpen ? (
         <form onSubmit={handleAdd} className="flex flex-col gap-2 rounded-lg border p-2.5">
           <Label htmlFor={`linked-task-title-${linkedId}`}>Task title</Label>
@@ -172,24 +184,27 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
       ) : (
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" onClick={() => setAddOpen(true)}><PlusIcon className="size-3.5" />Add task</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setLinkOpen(true)} disabled={linkableTasks.length === 0}><LinkIcon className="size-3.5" />Link existing</Button>
+          <Button type="button" size="sm" variant="ghost" aria-label="Link existing task" onClick={() => setLinkOpen(true)} disabled={linkableTasks.length === 0}><LinkIcon className="size-3.5" />Link existing</Button>
         </div>
       )}
 
-      <Dialog open={linkOpen} onOpenChange={setLinkOpen}>
-        <DialogContent>
-          <form onSubmit={handleLink} className="flex flex-col gap-4">
-            <DialogHeader><DialogTitle>Link existing task</DialogTitle></DialogHeader>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`linked-task-link-${linkedId}`}>Task</Label>
-              <Combobox items={linkableTasks.map((task) => ({ value: task.id, label: task.title }))} value={linkTaskId} onValueChange={setLinkTaskId} disabled={isPending}>
-                <ComboboxTrigger id={`linked-task-link-${linkedId}`}><ComboboxValue placeholder="Select a task…" /></ComboboxTrigger><ComboboxContent />
-              </Combobox>
-            </div>
-            <DialogFooter><Button type="submit" size="sm" disabled={isPending || !linkTaskId}>{isPending ? "Linking…" : "Link task"}</Button></DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <LinkExistingDialog
+        open={linkOpen}
+        onOpenChange={(next) => { setLinkOpen(next); if (!next) { setLinkSearch(""); setLinkTaskId(null); } }}
+        idBase={`linked-task-link-${linkedId}`}
+        noun="task"
+        plural="tasks"
+        candidates={linkCandidates}
+        selected={linkTaskId}
+        onSelectedChange={setLinkTaskId}
+        search={linkSearch}
+        onSearchChange={(value) => { setLinkSearch(value); setLinkTaskId(null); }}
+        searching={false}
+        pending={isPending}
+        error={linkOpen ? error : null}
+        onSubmit={() => handleLink()}
+        help="Search by title. Tasks already linked here, and cancelled tasks, are not listed."
+      />
     </div>
   );
 }

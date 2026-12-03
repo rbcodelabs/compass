@@ -11,7 +11,7 @@ import { assignmentUpdate, resolveTaskAssignees, updateTaskWithDateGuard, valida
 import type { TaskStatus, TaskPriority, TaskLinkedType } from "@/lib/types";
 import { allocateOneSeq } from "@/lib/work-item-sequence"
 import { createWorkspaceTask } from "@/lib/task-create"
-import { createTaskLink, createTaskLinks, deleteTaskLink, getTaskLinkById, taskOriginTargetType } from "@/lib/task-link-writes"
+import { createTaskLink, createTaskLinks, deleteTaskLink, deleteTaskLinkByPair, getTaskLinkById, taskOriginTargetType } from "@/lib/task-link-writes"
 import { startRunForAssignedTask, type AgentRunOutcome } from "@/lib/agent-task-trigger"
 
 /** Only an outcome worth telling the person about; "skipped" (not an agent, nothing changed) is dropped. */
@@ -251,8 +251,8 @@ async function requireLinkedEntityWorkspace(
   if (!session?.user?.id) throw new Error("Unauthorized");
   const workspace = await getWorkspace(orgSlug, workspaceSlug, session.user.id);
   if (!workspace) throw new Error("Not found");
-  // Both callers of this helper (addLinkedTask, linkExistingTask) create or
-  // attach a Task -- always a write.
+  // Every caller of this helper (addLinkedTask, linkExistingTask,
+  // unlinkTaskFromEntity) creates, attaches or detaches a Task -- always a write.
   assertWorkspaceWritable(workspace);
   await validateTaskLink(workspace.id, linkedType, linkedId);
   return workspace;
@@ -294,6 +294,27 @@ export async function addLinkedTask(
   const agentRun: { agentRun?: AgentRunOutcome } = task.assigneeAgentId && actingUserId ? reportableRun(await startRunForAssignedTask({ taskId: task.id, actingUserId })) : {};
   revalidatePath(revalidatePathStr);
   return { ...task, ...agentRun };
+}
+
+/**
+ * Detach a task from one linked entity (the section's Unlink), leaving the task itself in place. Looks the link up by
+ * (task, entity) so callers do not need the link row id, then removes the entity link the same way unlinkTask does.
+ */
+export async function unlinkTaskFromEntity(
+  orgSlug: string,
+  workspaceSlug: string,
+  linkedType: TaskLinkedType,
+  linkedId: string,
+  taskId: string,
+  revalidatePathStr: string
+) {
+  const workspace = await requireLinkedEntityWorkspace(orgSlug, workspaceSlug, linkedType, linkedId);
+  const prisma = getPrisma();
+  const task = await prisma.task.findFirst({ where: { id: taskId, workspaceId: workspace.id }, select: { id: true } });
+  if (!task) throw new Error("Not found");
+  // A missing link is a no-op (the pair may already have been removed).
+  await deleteTaskLinkByPair(prisma, { taskId, linkedType, linkedId, workspaceId: workspace.id });
+  revalidatePath(revalidatePathStr);
 }
 
 export async function linkExistingTask(

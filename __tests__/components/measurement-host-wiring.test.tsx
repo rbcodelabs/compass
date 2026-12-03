@@ -27,6 +27,9 @@ vi.mock("@/components/panels/launch-checklist", () => ({ LaunchChecklist: () => 
 vi.mock("@/components/panels/positioning-brief-row", () => ({ PositioningBriefRow: () => null }));
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/links/actions", () => ({ changeEntityLink: vi.fn(), readEntityLinks: vi.fn() }));
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/roadmap/actions", () => ({ archiveItem: vi.fn() }));
+vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/actions", () => ({ linkOpportunityToKeyResult: vi.fn() }));
+vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/key-result-link-actions", () => ({ listKeyResultLinkCandidates: vi.fn() }));
+vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/solution-link-actions", () => ({ linkSolutionToKeyResultAction: vi.fn(), unlinkSolutionFromKeyResultAction: vi.fn() }));
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/okrs/actions", () => ({ listKeyResultMoveTargets: vi.fn(), moveKeyResult: vi.fn() }));
 vi.mock("@/components/custom-fields/custom-fields-panel", () => ({ CustomFieldsPanel: () => null }));
 
