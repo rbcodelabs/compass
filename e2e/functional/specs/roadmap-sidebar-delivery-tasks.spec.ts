@@ -81,6 +81,9 @@ async function seedJourney(): Promise<SeededJourney> {
   }
 }
 
+/** A task row's open button, not its "Unlink <title>" sibling (the title alone matches both). */
+const rowName = (title: string) => new RegExp(`^(?!Unlink ).*${title}`);
+
 test.describe("Roadmap sidebar delivery tasks", () => {
   // QUARANTINE(prod-e2e): strict mode violation - 'Dev User' option resolves to 2 elements from earlier spec workspace member leak (job 01M7C5MDZS5DWAS1BS9YAH2KA1; fix in fix/e2e-dev-user-leaks). See e2e/functional/QUARANTINE.md.
   test.fixme("shows ordered task evidence and supports add, link, persistence, and navigation", async ({ page, base }) => {
@@ -120,26 +123,26 @@ test.describe("Roadmap sidebar delivery tasks", () => {
     await panel.getByRole("button", { name: "Add task", exact: true }).click();
     // Delivery-task rows are buttons that open the shared task panel now, not
     // links to /tasks/<id> — same click target, same row, same evidence.
-    await expect(list.getByRole("button", { name: new RegExp(addedTitle) })).toBeVisible({ timeout: 15_000 });
+    await expect(list.getByRole("button", { name: rowName(addedTitle) })).toBeVisible({ timeout: 15_000 });
     await expect(card.getByLabel("Delivery status: Blocked")).toBeVisible();
 
-    await panel.getByRole("button", { name: "Link existing" }).click();
-    await page.getByRole("dialog").getByRole("combobox").click();
-    await page.getByRole("option", { name: seeded.existingTaskTitle }).waitFor({ state: "visible" });
-    await page.keyboard.type(seeded.existingTaskTitle);
-    await page.keyboard.press("Enter");
-    await page.getByRole("dialog").getByRole("button", { name: "Link task" }).click();
-    await expect(list.getByRole("button", { name: new RegExp(seeded.existingTaskTitle) })).toBeVisible({ timeout: 15_000 });
+    await panel.getByRole("button", { name: "Link existing task" }).click();
+    const dialog = page.locator('[data-slot="dialog-content"]');
+    await dialog.getByRole("combobox").click();
+    await page.getByPlaceholder(/Search tasks/).fill(seeded.existingTaskTitle);
+    await page.getByRole("option", { name: seeded.existingTaskTitle }).click();
+    await dialog.getByRole("button", { name: "Link task" }).click();
+    await expect(list.getByRole("button", { name: rowName(seeded.existingTaskTitle) })).toBeVisible({ timeout: 15_000 });
 
     await page.reload();
     await page.waitForLoadState("networkidle");
     const reloadedPanel = page.locator('[data-slot="sheet-content"]');
-    await expect(reloadedPanel.getByRole("button", { name: new RegExp(addedTitle) })).toBeVisible({ timeout: 15_000 });
-    await expect(reloadedPanel.getByRole("button", { name: new RegExp(seeded.existingTaskTitle) })).toBeVisible();
+    await expect(reloadedPanel.getByRole("button", { name: rowName(addedTitle) })).toBeVisible({ timeout: 15_000 });
+    await expect(reloadedPanel.getByRole("button", { name: rowName(seeded.existingTaskTitle) })).toBeVisible();
 
     // Navigating from the sidebar row now swaps the panel to that task's own
     // detail; "Open full page" still reaches the /tasks/<id> route.
-    await reloadedPanel.getByRole("button", { name: new RegExp(addedTitle) }).click();
+    await reloadedPanel.getByRole("button", { name: rowName(addedTitle) }).click();
     await expect(page).toHaveURL(/detail=task/, { timeout: 15_000 });
     await expect(reloadedPanel.getByRole("button", { name: addedTitle })).toBeVisible({ timeout: 15_000 });
     await reloadedPanel.getByRole("link", { name: "Open full page" }).click();

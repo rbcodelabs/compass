@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockAuth, mockGetWorkspace, mockRevalidatePath, mockCreateTaskLink, mockCreateTaskLinks, prisma } = vi.hoisted(() => ({
+const { mockAuth, mockGetWorkspace, mockRevalidatePath, mockCreateTaskLink, mockCreateTaskLinks, mockDeleteTaskLinkByPair, prisma } = vi.hoisted(() => ({
   mockCreateTaskLink: vi.fn(),
   mockCreateTaskLinks: vi.fn(),
+  mockDeleteTaskLinkByPair: vi.fn(),
   mockAuth: vi.fn(),
   mockGetWorkspace: vi.fn(),
   mockRevalidatePath: vi.fn(),
@@ -16,13 +17,13 @@ const { mockAuth, mockGetWorkspace, mockRevalidatePath, mockCreateTaskLink, mock
 }));
 
 // The link writer (lib/task-link-writes.ts, entity_links) has its own tests; this file pins what the actions ask of it against hand-written fakes.
-vi.mock("@/lib/task-link-writes", () => ({ createTaskLink: mockCreateTaskLink, createTaskLinks: mockCreateTaskLinks, deleteTaskLink: vi.fn(), getTaskLinkById: vi.fn() }));
+vi.mock("@/lib/task-link-writes", () => ({ createTaskLink: mockCreateTaskLink, createTaskLinks: mockCreateTaskLinks, deleteTaskLink: vi.fn(), deleteTaskLinkByPair: mockDeleteTaskLinkByPair, getTaskLinkById: vi.fn() }));
 vi.mock("@/auth", () => ({ auth: mockAuth }));
 vi.mock("@/lib/workspace", () => ({ getWorkspace: mockGetWorkspace }));
 vi.mock("@/lib/db", () => ({ default: () => prisma }));
 vi.mock("next/cache", () => ({ revalidatePath: mockRevalidatePath }));
 
-import { addLinkedTask, linkExistingTask } from "@/app/[orgSlug]/[workspaceSlug]/tasks/actions";
+import { addLinkedTask, linkExistingTask, unlinkTaskFromEntity } from "@/app/[orgSlug]/[workspaceSlug]/tasks/actions";
 
 vi.mock("@/lib/work-item-sequence", async () => (await import("../helpers/work-item-sequence-mock")).workItemSequenceMock())
 
@@ -115,5 +116,36 @@ describe("linkExistingTask", () => {
     ).rejects.toThrow("Not found");
     expect(prisma.roadmapItem.findFirst).not.toHaveBeenCalled();
     expect(prisma.task.findFirst).not.toHaveBeenCalled();
+  });
+});
+
+describe("unlinkTaskFromEntity", () => {
+  it("removes the entity link for the task and target inside the authorized workspace", async () => {
+    prisma.task.findFirst.mockResolvedValue({ id: "task-1" });
+    mockDeleteTaskLinkByPair.mockResolvedValue(true);
+    await unlinkTaskFromEntity("acme", "product", "ROADMAP_ITEM", "roadmap-1", "task-1", "/acme/product/roadmap");
+    expect(prisma.task.findFirst).toHaveBeenCalledWith({ where: { id: "task-1", workspaceId: "ws-1" }, select: { id: true } });
+    expect(mockDeleteTaskLinkByPair).toHaveBeenCalledWith(prisma, { taskId: "task-1", linkedType: "ROADMAP_ITEM", linkedId: "roadmap-1", workspaceId: "ws-1" });
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/acme/product/roadmap");
+  });
+
+  it("is a no-op that still revalidates when the link is already gone", async () => {
+    prisma.task.findFirst.mockResolvedValue({ id: "task-1" });
+    mockDeleteTaskLinkByPair.mockResolvedValue(false);
+    await expect(unlinkTaskFromEntity("acme", "product", "ROADMAP_ITEM", "roadmap-1", "task-1", "/p")).resolves.toBeUndefined();
+    expect(mockRevalidatePath).toHaveBeenCalledWith("/p");
+  });
+
+  it("rejects a task from another workspace without touching any link", async () => {
+    prisma.task.findFirst.mockResolvedValue(null);
+    await expect(unlinkTaskFromEntity("acme", "product", "ROADMAP_ITEM", "roadmap-1", "foreign-task", "/p")).rejects.toThrow("Not found");
+    expect(mockDeleteTaskLinkByPair).not.toHaveBeenCalled();
+  });
+
+  it("rejects without workspace membership before reading tasks", async () => {
+    mockGetWorkspace.mockResolvedValue(null);
+    await expect(unlinkTaskFromEntity("acme", "product", "ROADMAP_ITEM", "roadmap-1", "task-1", "/p")).rejects.toThrow("Not found");
+    expect(prisma.task.findFirst).not.toHaveBeenCalled();
+    expect(mockDeleteTaskLinkByPair).not.toHaveBeenCalled();
   });
 });

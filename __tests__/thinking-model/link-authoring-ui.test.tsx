@@ -44,6 +44,7 @@ vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/actions", () => ({
   createOpportunityFromComposer,
   loadOpportunityComposerOptions,
 }))
+vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/key-result-link-actions", () => ({ listKeyResultLinkCandidates: vi.fn(async () => ({ opportunities: [], solutions: [] })) }))
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/roadmap/actions", () => ({ promoteToRoadmap: vi.fn() }))
 vi.mock("@/components/comments/discussion", () => ({ Discussion: () => null }))
 vi.mock("@/components/decisions/request-decision-link", () => ({ RequestDecisionLink: () => null }))
@@ -240,15 +241,23 @@ describe("SolutionKeyResultPicker", () => {
 })
 
 describe("Key Result panel: Linked solutions", () => {
-  it("TORRES_OST and OPPORTUNITY_FIRST_OKR: a read-only list whose rows open the solution's panel", () => {
+  it("unlinks a linked solution from the Key Result side", async () => {
+    detail.data = keyResultData({ linkedSolutions: [{ id: "sol-1", title: "Self-serve export" }] })
+    render(withModel(TORRES, <KeyResultPanel id="kr-1" {...common} />))
+    fireEvent.click(within(screen.getByTestId("linked-solutions")).getByRole("button", { name: "Unlink Self-serve export" }))
+    await waitFor(() => expect(unlink).toHaveBeenCalledWith("sol-1", "kr-1"))
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+  it("TORRES_OST and OPPORTUNITY_FIRST_OKR: a list whose rows open the solution's panel and can be unlinked from this end", () => {
     for (const source of [TORRES, OFO]) {
       detail.data = keyResultData({ linkedSolutions: [{ id: "sol-1", title: "Self-serve export" }] })
       render(withModel(source, <KeyResultPanel id="kr-1" {...common} />))
       const section = screen.getByTestId("linked-solutions")
       expect(screen.getByText("Linked Solutions")).toBeInTheDocument()
-      fireEvent.click(within(section).getByRole("button", { name: /Self-serve export/ }))
+      fireEvent.click(within(section).getByRole("button", { name: /^Self-serve export$/ }))
       expect(openPanel).toHaveBeenCalledWith("solution", "sol-1")
       expect(within(section).queryByRole("combobox")).toBeNull()
+      expect(within(section).getByRole("button", { name: "Link existing solution" })).toBeInTheDocument()
       cleanup()
     }
   })

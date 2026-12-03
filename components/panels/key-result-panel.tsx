@@ -17,6 +17,9 @@ import { LinkedTasksSection, type LinkedTaskData } from "@/components/tasks/link
 import type { MemberData } from "@/lib/types";
 import { useLabels, useThinkingModel } from "@/components/thinking-model/thinking-model-provider";
 import { LinkedSolutionsSection } from "./linked-solutions-section";
+import { LinkedRelations } from "./linked-relations";
+import { listKeyResultLinkCandidates } from "@/app/[orgSlug]/[workspaceSlug]/discovery/key-result-link-actions";
+import { linkOpportunityToKeyResult } from "@/app/[orgSlug]/[workspaceSlug]/discovery/actions";
 import { cycleRouteSegment, noCycleLabel } from "@/lib/okr-cycle-scope";
 import { MeasurementsPanel } from "@/components/analytics/measurements-panel";
 import { CheckInForm } from "@/components/okrs/check-in-form";
@@ -191,11 +194,15 @@ export function KeyResultPanel({
   const objectiveItems: RelationItem[] = data.objective
     ? [{ type: "objective", id: data.objective.id, title: data.objective.title }]
     : [];
-  const oppItems: RelationItem[] = data.opportunities.map((o) => ({
-    type: "opportunity",
-    id: o.id,
-    title: o.title,
-  }));
+  const okrPath = data.objective ? `/${orgSlug}/${workspaceSlug}/okrs/${cycleRouteSegment(data.objective.cycleId)}` : `/${orgSlug}/${workspaceSlug}/okrs`;
+  const setOpportunityKr = async (oppId: string, krId: string | null) => {
+    try {
+      await linkOpportunityToKeyResult(oppId, krId, okrPath);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : "Could not update the link." };
+    }
+  };
   const roadmapItems: RelationItem[] = data.roadmapItems.map((r) => ({
     type: "roadmapItem",
     id: r.id,
@@ -260,12 +267,28 @@ export function KeyResultPanel({
       </Section>
 
       <Section label={`Linked ${labels.opportunity.plural}`} count={data.opportunities.length}>
-        <RelationList items={oppItems} empty={`No ${labels.opportunity.lowerPlural} linked.`} />
+        <LinkedRelations
+          type="opportunity"
+          linked={data.opportunities}
+          noun={labels.opportunity.lower}
+          plural={labels.opportunity.lowerPlural}
+          empty={`No ${labels.opportunity.lowerPlural} linked.`}
+          loadCandidates={async () =>
+            (await listKeyResultLinkCandidates(id)).opportunities.map((o) => ({
+              id: o.id,
+              title: o.title,
+              hint: o.otherKeyResultTitle ? `Currently under ${o.otherKeyResultTitle}; adding moves it here` : null,
+            }))
+          }
+          onAdd={(oppId) => setOpportunityKr(oppId, id)}
+          onRemove={(oppId) => setOpportunityKr(oppId, null)}
+          onChanged={refresh}
+        />
       </Section>
 
       {/* Phase 4B: present only for presets that offer the Solution <-> Key Result link (the fetcher omits it for CLASSIC). */}
       {showLinkedSolutions && (
-        <LinkedSolutionsSection solutions={data.linkedSolutions ?? []} />
+        <LinkedSolutionsSection keyResultId={data.id} solutions={data.linkedSolutions ?? []} onChanged={refresh} />
       )}
 
       <Section label="Roadmap" count={data.roadmapItems.length}>
