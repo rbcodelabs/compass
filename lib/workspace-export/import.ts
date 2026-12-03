@@ -411,12 +411,8 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
     }
     if (opts.journal && (model === "Doc" || model === "DocVersion") && typeof row.content === "string") {
       for (const [, workspace, filename] of row.content.matchAll(DOC_IMAGE_URL)) {
-        const assetKey = "artifact/" + docImagePathname(workspace, filename)
-        if (workspace.toLowerCase() === newWorkspaceId && !verifiedAssets.has(assetKey)) {
-          if (declaredPrivateBlobs.has(assetKey)) {
-            throw new WorkspaceImportError("Missing verified private asset for document image")
-          }
-          warnOnce(`Document image ${filename} was not included in the bundle`)
+        if (workspace.toLowerCase() === newWorkspaceId && !verifiedAssets.has("artifact/" + docImagePathname(workspace, filename))) {
+          throw new WorkspaceImportError("Missing verified private asset for document image")
         }
       }
     }

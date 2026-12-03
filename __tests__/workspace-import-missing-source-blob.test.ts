@@ -9,7 +9,6 @@ const SRC_WS_ID = "33333333-3333-4333-8333-333333333333"
 const ARTIFACT_ID = "44444444-4444-4444-8444-444444444444"
 const REV_PRESENT_ID = "55555555-5555-4555-8555-555555555555"
 const REV_MISSING_ID = "66666666-6666-4666-8666-666666666666"
-const DOC_ID = "77777777-7777-4777-8777-777777777777"
 
 function buildBundle(opts: {
   revisions: Record<string, unknown>[]
@@ -137,7 +136,7 @@ function makeMemoryBlobs(opts?: { corruptReadback?: boolean }): BlobAdapters {
 }
 
 describe("workspace import handling of missing-from-bundle vs unverified private assets", () => {
-  it("drops unbacked ArtifactRevision.blobPathname, clears missing thumbnailPathname, warns on missing Doc image, and still imports", async () => {
+  it("drops unbacked ArtifactRevision.blobPathname, clears missing thumbnailPathname, and still imports", async () => {
     const presentKey = `artifacts/${SRC_WS_ID}/present.html`
     const missingBlobKey = `artifacts/${SRC_WS_ID}/missing.html`
     const missingThumbKey = `artifacts/${SRC_WS_ID}/missing-thumb.png`
@@ -156,14 +155,6 @@ describe("workspace import handling of missing-from-bundle vs unverified private
           artifactId: ARTIFACT_ID,
           revisionNumber: 2,
           blobPathname: missingBlobKey,
-        },
-      ],
-      docs: [
-        {
-          id: DOC_ID,
-          workspaceId: SRC_WS_ID,
-          title: "Spec",
-          content: `![missing](/api/docs/images/${SRC_WS_ID}/gone.png)`,
         },
       ],
       manifestBlobs: [{ store: "artifact", key: presentKey, contentType: "text/html; charset=utf-8" }],
@@ -185,12 +176,10 @@ describe("workspace import handling of missing-from-bundle vs unverified private
     expect(inserted.artifactRevision).toHaveLength(1)
     expect(inserted.artifactRevision[0].revisionNumber).toBe(1)
     expect(inserted.artifactRevision[0].thumbnailPathname).toBeNull()
-    expect(inserted.doc).toHaveLength(1)
     expect(report.warnings).toEqual(
       expect.arrayContaining([
         expect.stringContaining("Cleared ArtifactRevision.thumbnailPathname"),
         expect.stringContaining("Skipped ArtifactRevision row because its blobPathname"),
-        expect.stringContaining("Document image gone.png was not included in the bundle"),
       ]),
     )
   })
