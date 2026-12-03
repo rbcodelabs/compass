@@ -1,0 +1,81 @@
+2026-12-03T03:01:07Z WOULD REMOVE 828M /home/rick/.cache/agent-threads-screenshots/feat_orchestrator-chip-popover
+2026-12-03T03:01:08Z WOULD REMOVE 826M /home/rick/.cache/agent-threads-screenshots/chore_v0.81.0-release
+2026-12-03T03:01:08Z WOULD REMOVE 825M /home/rick/.cache/agent-threads-screenshots/feat_charter-portfolio-one-click
+2026-12-03T03:01:08Z WOULD REMOVE 824M /home/rick/.cache/agent-threads-screenshots/qa_orchestrator-chip-971-retest
+2026-12-03T03:01:09Z WOULD REMOVE 1733M /home/rick/.cache/at-codex-freshness-qa
+2026-12-03T03:01:10Z SKIP 867M /home/rick/.cache/agent-threads-harness-browser.DyTDZF (a git worktree/repo references it)
+2026-12-03T03:01:10Z WOULD REMOVE 238M /home/rick/.cache/electron
+2026-12-03T03:01:10Z SKIP 65M /home/rick/.cache/prisma (file modified in the last 3 hours)
+2026-12-03T03:01:10Z WOULD REMOVE 67M /home/rick/.cache/next-swc
+2026-12-03T03:01:10Z WOULD REMOVE 106M /home/rick/.cache/node
+2026-12-03T03:01:10Z WOULD REMOVE 47M /home/rick/compass-toolapproval
+2026-12-03T03:01:10Z WOULD REMOVE 4M /home/rick/wd-red
+2026-12-03T03:01:10Z WOULD REMOVE 129M /home/rick/qa-g2
+2026-12-03T03:01:10Z WOULD REMOVE 45M /home/rick/qa-main
+2026-12-03T03:01:10Z WOULD REMOVE 47M /home/rick/compass-el
+2026-12-03T03:01:11Z WOULD REMOVE 43M /home/rick/ghc-build
+2026-12-03T03:01:11Z WOULD REMOVE 47M /home/rick/compass-rdqa
+2026-12-03T03:01:11Z WOULD REMOVE 45M /home/rick/qa-rm19m-dev
+2026-12-03T03:01:11Z WOULD REMOVE 43M /home/rick/qa-label-branch
+2026-12-03T03:01:11Z WOULD REMOVE 39M /home/rick/qa-artifact-storage
+2026-12-03T03:01:11Z WOULD REMOVE 128M /home/rick/work-p2a
+2026-12-03T03:01:11Z SKIP 126M /home/rick/geode-gate (a symlink points into it)
+2026-12-03T03:01:11Z WOULD REMOVE 44M /home/rick/compass-pr
+2026-12-03T03:01:11Z WOULD REMOVE 3M /home/rick/verify-threads-design
+2026-12-03T03:01:11Z WOULD REMOVE 1M /home/rick/tci
+2026-12-03T03:01:12Z WOULD REMOVE 46M /home/rick/bpc
+2026-12-03T03:01:12Z WOULD REMOVE 43M /home/rick/pr451
+2026-12-03T03:01:12Z WOULD REMOVE 43M /home/rick/qa-label-main
+2026-12-03T03:01:12Z WOULD REMOVE 47M /home/rick/gw-asset-phase1
+2026-12-03T03:01:12Z WOULD REMOVE 44M /home/rick/cf-agent-tools
+2026-12-03T03:01:12Z WOULD REMOVE 128M /home/rick/work-g2
+2026-12-03T03:01:12Z WOULD REMOVE 129M /home/rick/qa-g3
+2026-12-03T03:01:12Z WOULD REMOVE 20M /home/rick/qa-live-build
+2026-12-03T03:01:12Z WOULD REMOVE 46M /home/rick/qa-rm19m
+2026-12-03T03:01:12Z SKIP 241M /tmp/to-build (contains a git repo/worktree)
+2026-12-03T03:01:14Z WOULD REMOVE 604M /home/rick/android-sdk
+2026-12-03T03:01:17Z WOULD REMOVE 1296M /home/rick/.gradle
+2026-12-03T03:01:17Z disk: 62G used, 15G free (82%)
+2026-12-03T03:01:29Z REMOVED 828M /home/rick/.cache/agent-threads-screenshots/feat_orchestrator-chip-popover
+2026-12-03T03:01:30Z REMOVED 826M /home/rick/.cache/agent-threads-screenshots/chore_v0.81.0-release
+2026-12-03T03:01:30Z REMOVED 825M /home/rick/.cache/agent-threads-screenshots/feat_charter-portfolio-one-click
+2026-12-03T03:01:31Z REMOVED 824M /home/rick/.cache/agent-threads-screenshots/qa_orchestrator-chip-971-retest
+2026-12-03T03:01:32Z REMOVED 1733M /home/rick/.cache/at-codex-freshness-qa
+2026-12-03T03:01:33Z SKIP 867M /home/rick/.cache/agent-threads-harness-browser.DyTDZF (a git worktree/repo references it)
+2026-12-03T03:01:33Z REMOVED 238M /home/rick/.cache/electron
+2026-12-03T03:01:33Z SKIP 65M /home/rick/.cache/prisma (file modified in the last 3 hours)
+2026-12-03T03:01:33Z REMOVED 67M /home/rick/.cache/next-swc
+2026-12-03T03:01:33Z REMOVED 106M /home/rick/.cache/node
+2026-12-03T03:01:33Z REMOVED 47M /home/rick/compass-toolapproval
+2026-12-03T03:01:33Z REMOVED 4M /home/rick/wd-red
+2026-12-03T03:01:33Z REMOVED 129M /home/rick/qa-g2
+2026-12-03T03:01:33Z REMOVED 45M /home/rick/qa-main
+2026-12-03T03:01:34Z REMOVED 47M /home/rick/compass-el
+2026-12-03T03:01:34Z REMOVED 43M /home/rick/ghc-build
+2026-12-03T03:01:34Z REMOVED 47M /home/rick/compass-rdqa
+2026-12-03T03:01:34Z REMOVED 45M /home/rick/qa-rm19m-dev
+2026-12-03T03:01:34Z REMOVED 43M /home/rick/qa-label-branch
+2026-12-03T03:01:35Z REMOVED 39M /home/rick/qa-artifact-storage
+2026-12-03T03:01:35Z REMOVED 128M /home/rick/work-p2a
+2026-12-03T03:01:35Z SKIP 126M /home/rick/geode-gate (a symlink points into it)
+2026-12-03T03:01:35Z REMOVED 44M /home/rick/compass-pr
+2026-12-03T03:01:35Z REMOVED 3M /home/rick/verify-threads-design
+2026-12-03T03:01:35Z REMOVED 1M /home/rick/tci
+2026-12-03T03:01:35Z REMOVED 46M /home/rick/bpc
+2026-12-03T03:01:35Z REMOVED 43M /home/rick/pr451
+2026-12-03T03:01:35Z REMOVED 43M /home/rick/qa-label-main
+2026-12-03T03:01:36Z REMOVED 47M /home/rick/gw-asset-phase1
+2026-12-03T03:01:36Z REMOVED 44M /home/rick/cf-agent-tools
+2026-12-03T03:01:36Z REMOVED 128M /home/rick/work-g2
+2026-12-03T03:01:36Z REMOVED 129M /home/rick/qa-g3
+2026-12-03T03:01:36Z REMOVED 20M /home/rick/qa-live-build
+2026-12-03T03:01:36Z REMOVED 46M /home/rick/qa-rm19m
+2026-12-03T03:01:36Z SKIP 241M /tmp/to-build (contains a git repo/worktree)
+2026-12-03T03:01:38Z REMOVED 604M /home/rick/android-sdk
+2026-12-03T03:01:42Z REMOVED 1296M /home/rick/.gradle
+2026-12-03T03:01:42Z disk: 54G used, 23G free (71%)
+2026-12-03T03:08:39Z SKIP 0M /var/tmp/buildah-cache-1000 (missing)
+2026-12-03T03:08:39Z disk: 55G used, 22G free (72%)
+2026-12-03T03:09:13Z REMOVED container compass-lan-test-app-old
+2026-12-03T03:09:13Z REMOVED container compass-lan-test-pg-old
+2026-12-03T03:09:13Z REMOVED 70M volume 6b08afb4efd0e01768ecdac1b7c5bb9609d8d78b1c1262e71154fa10b7938cdb (old pg data; live copy in compass-pgdata verified by row counts)

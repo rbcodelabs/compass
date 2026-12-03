@@ -1,0 +1,31 @@
+2026-12-03T03:58:50Z == retirement of the dev-builder Compass instance (approved by Rick 2026-12-03); final dump + data are on VM 206
+disk before: 55G used, 22G free (72%)
+2026-12-03T03:58:50Z STOPPED unit compass-backup.timer
+2026-12-03T03:58:50Z STOPPED unit compass-lan-test-app
+2026-12-03T03:58:50Z STOPPED unit compass-lan-test-pg
+2026-12-03T03:58:50Z STOPPED unit compass-sbx-podman
+2026-12-03T03:58:50Z DISABLED compass-sbx-podman.service, compass-backup.timer
+2026-12-03T03:58:50Z container compass-lan-test-app already gone (removed with its unit)
+2026-12-03T03:58:50Z container compass-lan-test-pg already gone (removed with its unit)
+2026-12-03T03:58:50Z REMOVED container compass-lan-test-previous-pin
+2026-12-03T03:58:51Z REMOVED volume compass-pgdata (70M)
+2026-12-03T03:58:51Z REMOVED network compass-lan-test
+2026-12-03T03:58:51Z REMOVED image tag localhost/compass-lan-test:current (image 38ff89fccc6c, 2.67 GB shared layers)
+2026-12-03T03:58:56Z REMOVED image tag localhost/compass-lan-test:183d5e3f3ce6 (image 38ff89fccc6c, 2.67 GB shared layers)
+2026-12-03T03:58:56Z REMOVED image tag localhost/compass-lan-test:previous (image 8aae9872e892, 2.67 GB shared layers)
+2026-12-03T03:59:05Z REMOVED image tag localhost/compass-lan-test:d8810e870eb6 (image 8aae9872e892, 2.67 GB shared layers)
+2026-12-03T03:59:17Z REMOVED sandbox Podman store /home/rick/compass-lan-test/sbx/root (golden image 2.97 GB, base 1.17 GB, node:24 base; 2938M on disk)
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/containers/systemd/compass-lan-test-app.container
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/containers/systemd/compass-lan-test-pg.container
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/containers/systemd/compass-pgdata.volume
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/containers/systemd/compass.network
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/systemd/user/compass-backup.service
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/systemd/user/compass-backup.timer
+2026-12-03T03:59:17Z REMOVED /home/rick/.config/systemd/user/compass-sbx-podman.service
+2026-12-03T03:59:17Z systemd user units reloaded; compass units known now: 2
+2026-12-03T03:59:17Z REMOVED /run/user/1000/compass-sbx
+2026-12-03T03:59:17Z REMOVED /run/user/1000/compass-sbx-api
+2026-12-03T03:59:17Z REMOVED /tmp/compass-sbx-copy
+2026-12-03T03:59:17Z listing before removing /home/rick/compass-lan-test: RUNBOOK.md app.conf.env app.env backups bin build-sbx.sh build.log cleanup-20261203.log e2e-turn.sh enable-agents.sh enable-agents.sh.pre-wrapper generated.env healthcheck.js homelab-src migrate-all.log migrate-all.sh pg.env rebuild-snapshot.sh reclaim-20261203.sh redeploy-sbx-norebuild.sh redeploy-sbx.sh restart-app-sbx.sh restart-app-sbx.sh.bak restart-app-sbx.sh.pre-systemd restart-app.sh restart-app.sh.pre-systemd sbx sbx-client secrets.env secrets.env.last-backup set-secrets.sh src start.sh stop.sh 
+2026-12-03T03:59:17Z REMOVED /home/rick/compass-lan-test (151M, 34 top-level entries)
+disk after: 42G used, 35G free (55%)

@@ -1,0 +1,78 @@
+
+== 0. Preflight
+SRC: dev-builder | podman 5.7.0 | Ubuntu 26.04.1 LTS
+SRC database: ready (data-only: the source app may be stopped)
+curl: (7) Failed to connect to 127.0.0.1 port 3180 after 0 ms: Could not connect to server
+DST: compass-selfhost | podman 5.7.0 | Ubuntu 26.04.1 LTS | 4 vCPU | 7936 MiB
+DST free disk: 80G
+DST has 192.168.68.247
+DST port check skipped (data-only: the VM app is expected to be running)
+
+== 5. Database: consistent row counts on SRC, fresh pg_dump, restore on DST, counts after
+SRC: 165 tables; key tables: agent_messages=20 agent_runs=10 organization_members=1 organizations=1 users=1 workspace_members=1 workspaces=1 
+dump: 401570 bytes, source counts stable during the dump
+ROW COUNTS MATCH on all 165 tables. Key tables on the VM: agent_messages=20 agent_runs=10 organization_members=1 organizations=1 users=1 workspace_members=1 workspaces=1 
+
+== 6. Start the app on the VM, health, migrations, golden image
+curl: (56) Recv failure: Connection reset by peer
+ok    unit compass-lan-test-pg active
+ok    unit compass-lan-test-app active
+ok    unit compass-sbx-podman active
+ok    postgres accepts connections
+ok    app /api/health
+ok    login page
+ok    sandbox API answers
+ok    disk free 80G
+image: localhost/compass-lan-test:current 183d5e3f3ce6fdada5022cd1e8fe701cdc9f69aa
+{"schema":"compass_prod","schemaEnvironment":"production","appliedMigrations":["001_init","002_custom_fields","003_fix_custom_field_tables","004_squads","005_cross_links","006_api_keys","007_sort_order","008_roadmap_experiment_link","009_feedback_voting","010_feedback_indexes","011_docs","012_doc_mecurl: (23) Failure writing output to destination, passed 16384 returned 7
+
+golden image: {"goldenSnapshotId":"compass-agent-golden:1796261518554","depsFingerprint":"6b46c1bc7bf90b460310147e157cf8cf523701a0bd1e908b0cb350629281331c","snapshotBuiltAt":"2026-12-03T01:32:33.980Z","currentDepsFingerprint":"6b46c1bc7bf90b460310147e157cf8cf5
+from here on the VM is a working copy at http://192.168.68.247:3180; dev-builder is untouched and still live
+
+== 7. Restart test on the VM
+curl: (56) Recv failure: Connection reset by peer
+restart app unit: healthy
+restart sandbox service: app still reaches the sandbox API
+kill -9: recovered by systemd
+ok    unit compass-lan-test-pg active
+ok    unit compass-lan-test-app active
+ok    unit compass-sbx-podman active
+ok    postgres accepts connections
+ok    app /api/health
+ok    login page
+ok    sandbox API answers
+ok    disk free 80G
+image: localhost/compass-lan-test:current 183d5e3f3ce6fdada5022cd1e8fe701cdc9f69aa
+
+== 8. Sign-in and one real agent turn on the VM
+base: https://compass-selfhost.taila7fd11.ts.net
+sign-in: 303 https://compass-selfhost.taila7fd11.ts.net/dashboard
+HTTP 202
+SUCCEEDED |  |  | 6 | claude-sonnet-5 | 4.3s
+assistant reply: ok
+-- second turn: Compass tools through the in-app MCP endpoint
+base: https://compass-selfhost.taila7fd11.ts.net
+sign-in: 303 https://compass-selfhost.taila7fd11.ts.net/dashboard
+HTTP 202
+SUCCEEDED |  |  | 9 | claude-sonnet-5 | 16.8s
+assistant reply: The tool call returned:
+
+```json
+{"ok":false,"message":"No opportunities found.","data":null}
+```
+
+So `ok: false`, with message `"No opportunities found."` and `data: null` — no error text beyond that
+MCP/OAuth errors in the app log during the turn: 0
+expectation /opportunit/ met
+
+== 8b. Backup and restore check on the VM (the daily timer is enabled above)
+backup ok: /home/rick/compass-lan-test/backups/compass-20261203T035716Z.dump (404851 bytes)
+NOTICE:  database "compass_restore_check" does not exist, skipping
+tables restored: 165
+users=1 organizations=1 workspaces=1
+verify ok (scratch database dropped)
+Fri 2026-12-04 03:18:25 UTC  23h -                                   - compass-backup.timer                   
+
+== 9. Report
+VM is up and verified at http://192.168.68.247:3180. report: rick@192.168.68.247:~/compass-lan-test/migration-report-20261203T035620Z.txt
+dev-builder dev-builder is untouched and still live. Retire it only after you approve: see homelab/RUNBOOK.md 'Retire dev-builder'.

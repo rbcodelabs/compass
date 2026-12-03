@@ -47,13 +47,20 @@ need() { "$@" || rollback "step failed: $*"; }
 # ---------------------------------------------------------------------------------------------------------------------------------
 say "0. Preflight"
 src 'echo "SRC: $(hostname) | podman $(podman --version | cut -d" " -f3) | $(. /etc/os-release; echo $PRETTY_NAME)"' || rollback "cannot ssh to $SRC"
-src '~/compass-lan-test/bin/health.sh >/dev/null' && echo "SRC health: ok" || rollback "the live instance on $SRC is not healthy; fix it first"
+if [ "$DATA_ONLY" = 1 ]; then
+  # Final sync: the source app is stopped on purpose (no more writes); only its database has to be up.
+  src 'podman exec compass-lan-test-pg pg_isready -U compass -d compass >/dev/null' && echo "SRC database: ready (data-only: the source app may be stopped)" || rollback "the source database on $SRC is not ready"
+  src 'curl -fsS -o /dev/null -m5 http://127.0.0.1:3180/api/health' && echo "NOTE: the source app is still running; writes can still happen (stop it first for a final sync)"
+else
+  src '~/compass-lan-test/bin/health.sh >/dev/null' && echo "SRC health: ok" || rollback "the live instance on $SRC is not healthy; fix it first"
+fi
 SRC_PODMAN=$(src 'podman --version | cut -d" " -f3')
 if dst true 2>/dev/null; then
   echo "DST: $(dst 'echo "$(hostname) | podman $(podman --version 2>/dev/null | cut -d" " -f3) | $(. /etc/os-release; echo $PRETTY_NAME) | $(nproc) vCPU | $(free -m | awk "/Mem:/{print \$2}") MiB"')"
   FREE_GB=$(dst 'df -BG --output=avail / | tail -1 | tr -dc 0-9'); echo "DST free disk: ${FREE_GB}G"; [ "${FREE_GB:-0}" -ge 25 ] || rollback "need >= 25G free on the VM"
   [ "$(dst 'ip -4 -o addr show | grep -c "192.168.68.247/"')" -ge 1 ] && echo "DST has 192.168.68.247" || echo "WARN: the VM does not have 192.168.68.247 (DST_URL=$DST_URL)"
-  dst 'ss -ltn | grep -q ":3180 "' && rollback "port 3180 is already in use on the VM" || echo "DST port 3180 free"
+  if [ "$DATA_ONLY" = 1 ]; then echo "DST port check skipped (data-only: the VM app is expected to be running)"
+  else dst 'ss -ltn | grep -q ":3180 "' && rollback "port 3180 is already in use on the VM" || echo "DST port 3180 free"; fi
   DST_UP=1
 else
   [ "$DRY" = 1 ] && { echo "DST $DST not reachable (VM not created yet?): dry-run continues without it"; DST_UP=0; } || rollback "cannot ssh to $DST"

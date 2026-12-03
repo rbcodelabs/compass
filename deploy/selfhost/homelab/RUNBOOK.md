@@ -1,12 +1,14 @@
-# Compass homelab instance (rootless Podman, dev-builder)
+# Compass homelab instance (rootless Podman, VM 206 `compass-selfhost`)
+
+> **2026-12-03: VM 206 is the home of this instance; the dev-builder copy is retired and removed.** Everything below applies to the VM (`ssh rick@192.168.68.247`, home `~/compass-lan-test`). Where text still says dev-builder it describes history or the move; the retirement log is in `retired/dev-builder-2026-12-03/`.
 
 Single-operator, private-network deployment of Compass with LAN sign-in and the Podman agent sandbox. **Not for a deployment that serves other users or is reachable from the internet** (shared host kernel; the sandbox API socket is root-equivalent for this user; allowlist egress is not enforced).
 
 | | |
 |---|---|
-| URL | `http://192.168.68.251:3180/login` (the host's static LAN address; if the address ever changes edit `AUTH_URL` and `NEXT_PUBLIC_APP_URL` in `app.conf.env`, then `systemctl --user restart compass-lan-test-app`; everyone is signed out) |
+| URL | **`https://compass-selfhost.taila7fd11.ts.net/login`** (tailnet only, see "Tailscale access"). The VM's LAN address `192.168.68.247:3180` answers `/api/health` and `/login` but a browser sign-in only sticks on the .ts.net name. dev-builder (`192.168.68.251:3180`) no longer runs Compass |
 | Home | `~/compass-lan-test` (`$COMPASS_HOME`) |
-| Runs as | user `rick`, rootless; user lingering is enabled so everything starts at boot without a login |
+| Runs as | user `rick` on VM 206, rootless; user lingering is enabled so everything starts at boot without a login |
 | Prerequisite | Podman 5.x (Quadlet), `loginctl enable-linger rick` |
 
 ## Layout
@@ -85,7 +87,8 @@ If the image tag is missing (`podman images | grep compass-lan-test` shows nothi
 1. Hands-on Proxmox steps: `PROXMOX-VM206.md`. 2. From claude-box: `deploy/selfhost/migrate-to-vm.sh --dry-run`, then `deploy/selfhost/migrate-to-vm.sh`.
 It installs rootless Podman and the same units on the VM, copies the secrets files (mode 600, hash-compared, never printed), **copies** the pinned app image and the sandbox images with `podman save | load` (byte-identical to what was verified; no source tree, build toolchain or registry token needed on the VM), restores a fresh `pg_dump`, compares row counts for every table on both sides, starts the app, runs the health check, a restart test (app unit, sandbox service, `kill -9`), and one real agent turn. dev-builder is only ever read from. On any failure it stops what it started on the VM and confirms dev-builder is still healthy.
 `migrate-to-vm.sh --data-only` repeats just the database copy (do it right before switching people over; stop writes on dev-builder yourself first). The VM serves `http://192.168.68.247:3180`; people sign in again there (cookies are per host).
-**Retire dev-builder only after the VM has passed sign-in plus a real agent turn and you have approved:** `systemctl --user disable --now compass-lan-test-app compass-lan-test-pg compass-sbx-podman compass-backup.timer` there, keep its volume and `backups/` for a week, then remove at your discretion.
+**dev-builder was retired on 2026-12-03 (Rick's decision, after a final sync with the dev-builder app stopped: row counts equal on all 165 tables, a last full dump kept on the VM, the VM verified with sign-in, a real agent turn with a Compass tool call, restart tests and a backup/restore).** Removed there: the app, database and previous-image pin containers, the `compass-pgdata` volume, the `compass-lan-test` network, the app images (`current`, `previous` and their sha tags), the sandbox Podman service and its store (golden and base images), the user units and Quadlet files, and `~/compass-lan-test`. Not touched: `hiptrip-main-pg`, other projects' containers and volumes, the postgres/node/playwright images. Log with sizes: `retired/dev-builder-2026-12-03/removal.log`.
+**The last dev-builder database dump (keep it): `~/compass-lan-test/backups/retired-dev-builder/dev-builder-final-20261203T035730Z.dump` on the VM (mode 600, with a `.sha256`).** It is not rotated by the daily backup. Restore-check it any time with `bin/restore-db.sh --verify <file>`.
 
 ## Tailscale access (VM 206, added 2026-12-03)
 

@@ -1,0 +1,110 @@
+
+== 0. Preflight
+SRC: dev-builder | podman 5.7.0 | Ubuntu 26.04.1 LTS
+SRC health: ok
+DST: compass-selfhost | podman  | Ubuntu 26.04.1 LTS | 4 vCPU | 7936 MiB
+DST free disk: 93G
+DST has 192.168.68.247
+DST port 3180 free
+
+== 1. Runtime on the VM (rootless Podman + Quadlet, same as dev-builder 5.7.0)
+Unit /usr/lib/systemd/system/netavark-firewalld-reload.service is added as a dependency to a non-existent unit firewalld.service.
+update-alternatives: using /usr/share/postgresql/18/man/man1/psql.1.gz to provide /usr/share/man/man1/psql.1.gz (psql.1.gz) in auto mode
+
+Restarting services...
+
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart getty@tty1.service
+ systemctl restart networkd-dispatcher.service
+ systemctl restart serial-getty@ttyS0.service
+ systemctl restart systemd-logind.service
+ systemctl restart unattended-upgrades.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Linger=yes
+/swapfile file 4G 0B -1
+DST podman 5.7.0 (SRC 5.7.0)
+
+== 2. Secrets (copied over ssh, mode 600, never printed) and configuration
+secrets.env: copied, hash match, mode 600
+generated.env: copied, hash match, mode 600
+app.conf.env: URLs set to http://192.168.68.247:3180
+
+== 3. Units and helper scripts (deploy/selfhost/homelab via install.sh)
+installed. Units: compass-lan-test-app.container compass-lan-test-pg.container compass-pgdata.volume compass.network 
+
+== 4. Images: COPIED from dev-builder (podman save | load), not rebuilt
+   Why copy: the VM runs byte-identical images to the ones already verified end to end (same git-sha label), it needs no source tree, build
+   toolchain or private registry token, and it takes minutes instead of a ~10 minute build plus the ~2 minute golden image build and ~6 GB of
+   scratch space. A rebuild is only for a NEW version (bin/upgrade.sh), which the runbook covers.
+app image: current = 38ff89fccc6c (label 183d5e3f3ce6fdada5022cd1e8fe701cdc9f69aa) | golden: localhost/compass-agent-golden:1796261518554 | postgres: docker.io/library/postgres@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
+app image id matches the source: 38ff89fccc6c
+localhost/compass-agent-golden:1796261518554 2.97 GB
+localhost/compass-agent-base:latest 2.97 GB
+postgres image pulled by digest
+
+== 5. Database: consistent row counts on SRC, fresh pg_dump, restore on DST, counts after
+SRC: 165 tables; key tables: agent_messages=20 agent_runs=10 organization_members=1 organizations=1 users=1 workspace_members=1 workspaces=1 
+dump: 401570 bytes, source counts stable during the dump
+ROW COUNTS MATCH on all 165 tables. Key tables on the VM: agent_messages=20 agent_runs=10 organization_members=1 organizations=1 users=1 workspace_members=1 workspaces=1 
+
+== 6. Start the app on the VM, health, migrations, golden image
+Job for compass-lan-test-app.service failed because a timeout was exceeded.
+See "systemctl --user status compass-lan-test-app.service" and "journalctl --user -xeu compass-lan-test-app.service" for details.
+curl: (7) Failed to connect to 127.0.0.1 port 3180 after 0 ms: Could not connect to server
+ok    unit compass-lan-test-pg active
+ok    unit compass-lan-test-app active
+ok    unit compass-sbx-podman active
+ok    postgres accepts connections
+ok    app /api/health
+ok    login page
+ok    sandbox API answers
+ok    disk free 80G
+image: localhost/compass-lan-test:current 183d5e3f3ce6fdada5022cd1e8fe701cdc9f69aa
+{"schema":"compass_prod","schemaEnvironment":"production","appliedMigrations":["001_init","002_custom_fields","003_fix_custom_field_tables","004_squads","005_cross_links","006_api_keys","007_sort_order","008_roadmap_experiment_link","009_feedback_voting","010_feedback_indexes","011_docs","012_doc_mecurl: (23) Failure writing output to destination, passed 16384 returned 7
+
+golden image: {"goldenSnapshotId":"compass-agent-golden:1796261518554","depsFingerprint":"6b46c1bc7bf90b460310147e157cf8cf523701a0bd1e908b0cb350629281331c","snapshotBuiltAt":"2026-12-03T01:32:33.980Z","currentDepsFingerprint":"6b46c1bc7bf90b460310147e157cf8cf5
+from here on the VM is a working copy at http://192.168.68.247:3180; dev-builder is untouched and still live
+
+== 7. Restart test on the VM
+curl: (56) Recv failure: Connection reset by peer
+restart app unit: healthy
+restart sandbox service: app still reaches the sandbox API
+kill -9: recovered by systemd
+ok    unit compass-lan-test-pg active
+ok    unit compass-lan-test-app active
+ok    unit compass-sbx-podman active
+ok    postgres accepts connections
+ok    app /api/health
+ok    login page
+ok    sandbox API answers
+ok    disk free 80G
+image: localhost/compass-lan-test:current 183d5e3f3ce6fdada5022cd1e8fe701cdc9f69aa
+
+== 8. Sign-in and one real agent turn on the VM
+sign-in: 303 http://192.168.68.247:3180/dashboard
+HTTP 202
+SUCCEEDED |  |  | 6 | claude-sonnet-5 | 6.2s
+assistant reply: ok
+-- second turn: Compass tools through the in-app MCP endpoint
+sign-in: 303 http://192.168.68.247:3180/dashboard
+HTTP 202
+SUCCEEDED |  |  | 9 | claude-sonnet-5 | 8.8s
+assistant reply: The tool returned exactly this:
+
+```json
+{"ok":false,"message":"No opportunities found.","data":null}
+```
+
+So `ok` is `false`, with the message `"No opportunities found."` and `data` is `null`. There'
+MCP/OAuth errors in the app log during the turn: 0
+expectation /opportunit/ met
+
+== 9. Report
+VM is up and verified at http://192.168.68.247:3180. report: rick@192.168.68.247:~/compass-lan-test/migration-report-20261203T033540Z.txt
+dev-builder dev-builder is untouched and still live. Retire it only after you approve: see homelab/RUNBOOK.md 'Retire dev-builder'.
