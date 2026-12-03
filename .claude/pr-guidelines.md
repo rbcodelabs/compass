@@ -4,7 +4,7 @@
 
 | Task | Command |
 |---|---|
-| Type-check | `pnpm tsc --noEmit` |
+| Type-check | `pnpm typecheck` |
 | Unit tests | `pnpm test` |
 | E2E screenshots | `pnpm test:e2e` |
 | E2E functional | `pnpm build:e2e && pnpm test:e2e:functional` |
@@ -20,7 +20,7 @@ ssh -o ConnectTimeout=3 -o BatchMode=yes dev-builder 'true' && echo REACHABLE ||
 
 | Step | Where (homelab reachable) | Command |
 |---|---|---|
-| Type-check | `tq-check` | `pnpm tsc --noEmit` (profile runs typecheck) |
+| Type-check | `tq-check` | `pnpm typecheck` (profile runs typecheck) |
 | Unit tests | `tq-check` | `pnpm test` |
 | Real-Postgres integration tests | `dev-builder` (throwaway `postgres:16`; CI runs them too) | `INTEGRATION_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:<port>/compass_e2e pnpm exec vitest run <file>` (see below) |
 | E2E functional | `tq` custom spec (`scripts/tq-e2e-prod-spec.mjs`) or `dev-builder` | `pnpm build:e2e && pnpm test:e2e:functional` |
@@ -49,6 +49,15 @@ pnpm exec vitest run --maxWorkers=2 $(node scripts/integration-tests.mjs list)  
 ```
 
 CI runs the same thing in the **Integration tests** workflow (`.github/workflows/integration-tests.yml`: `postgres:16` service, `--maxWorkers=2`). Its final step (`node scripts/integration-tests.mjs check`) fails the job if any opted-in file ran zero tests, so a misspelled variable cannot turn the job into a silent all-skipped green. The normal unit job leaves the variable unset, so these suites skip there. Remove the container when done (`podman rm -fv <name>`).
+
+## Gate heap and exit codes (one source of truth)
+
+The Node heap for typecheck, lint, build, `build:e2e` and unit tests lives in exactly one place: `GATE_HEAP_MB` in `scripts/run-gate.mjs`, which every one of those `package.json` scripts runs through. It replaces whatever `--max-old-space-size` the runner exported (tq injects 4096; GitHub CI used to set 6144), so GitHub CI, `tq` profiles/specs and local runs behave identically. Rules:
+
+- Always run gates through the pnpm scripts (`pnpm typecheck`, `pnpm lint`, `pnpm build`, `pnpm build:e2e`, `pnpm test`). Never call `tsc`, `next build` or `vitest` directly (or `pnpm exec tsc`) from a CI job, tq profile or spec, and never set `NODE_OPTIONS` heap in a workflow or spec; that bypasses the single source and reintroduces the 4 GB OOM.
+- The wrapper propagates the gate's exit status unchanged (signal death is `128+n`), so a V8 out-of-memory abort fails the step.
+- tq runs each step as `bash -c "<run>"` with no `-e`: a multi-line step reports only its last command. Every multi-line step must start with `set -euo pipefail` (`scripts/tq-e2e-prod-spec.mjs` does this via `STRICT`).
+- The `compass-unit` tq profile lives in the testq repo and still runs `pnpm exec tsc --noEmit` with a 4096 step env; it should run `corepack pnpm run typecheck` and drop its `NODE_OPTIONS` override so it picks up the repo's value.
 
 ## Branch Naming
 

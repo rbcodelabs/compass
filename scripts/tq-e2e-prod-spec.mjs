@@ -31,6 +31,15 @@ const ENV = {
   AUTH_SECRET: "testq-throwaway-e2e-auth-secret-not-a-secret",
 }
 
+/**
+ * tq runs every step as `bash -c "<run>"` with no `-e`, so a multi-line step reports only its LAST command's status: a failing
+ * `pnpm build` followed by `rm -rf .next` is a passing step. Every multi-line step therefore starts with this.
+ * Heap sizing is deliberately absent here: pnpm scripts own it (scripts/run-gate.mjs), whatever NODE_OPTIONS tq injects.
+ */
+export const STRICT = "set -euo pipefail"
+/** @param {string} body */
+const strict = (body) => `${STRICT}\n${body}`
+
 const COUNT_FAKES = `for s in 'compass-e2e-mock-auth-v1' 'e2e-no-provider' 'Test analysis: participant described' 'x-e2e-pm-fail-receipt-finalization'; do
   echo "$s: non-map files=$(find .next/server .next/static -type f ! -name '*.map' -print0 | xargs -0 grep -l -- "$s" | wc -l)"
 done`
@@ -67,27 +76,27 @@ export function buildTqSpec({ specs = [], unflaggedAssert = false, control = fal
       steps.push({
         name: "build-unflagged-assert",
         // The default build command, exactly as Vercel runs it: it ends with scripts/assert-no-mock-auth.mjs and fails on a leak.
-        run: `export CI=1\ncorepack pnpm build\necho UNFLAGGED artifact:\n${COUNT_FAKES}\nrm -rf .next`,
+        run: strict(`export CI=1\ncorepack pnpm build\necho UNFLAGGED artifact:\n${COUNT_FAKES}\nrm -rf .next`),
       })
     }
     steps.push(
-      { name: "build", run: "export CI=1\n/usr/bin/time -v corepack pnpm build:e2e" },
+      { name: "build", run: strict("export CI=1\n/usr/bin/time -v corepack pnpm build:e2e") },
       {
         name: "assert",
         // The flagged artifact must contain the marker; otherwise the unflagged assert above would prove nothing.
-        run: `test -f .next/BUILD_ID
-n=$(find .next/server .next/static -type f ! -name '*.map' -print0 | xargs -0 grep -l 'compass-e2e-mock-auth-v1' | wc -l)
+        run: strict(`test -f .next/BUILD_ID
+n=$(find .next/server .next/static -type f ! -name '*.map' -print0 | xargs -0 grep -l 'compass-e2e-mock-auth-v1' | wc -l) || true
 echo "flagged artifact: marker in $n deployable files"
 ${COUNT_FAKES}
-test "$n" -gt 0`,
+test "$n" -gt 0`),
       },
     )
   }
   steps.push({
     name: "e2e",
-    run: `export DATABASE_URL="\${DATABASE_URL%/*}/compass_e2e"
+    run: strict(`export DATABASE_URL="\${DATABASE_URL%/*}/compass_e2e"
 mkdir -p diag
-${control ? "" : 'export COMPASS_ENV="${COMPASS_ENV:-development}"\n'}${e2eEnv ? `export ${e2eEnv}\n` : ""}${e2eServer}corepack pnpm run test:e2e:functional${specArgs}`,
+${control ? "" : 'export COMPASS_ENV="${COMPASS_ENV:-development}"\n'}${e2eEnv ? `export ${e2eEnv}\n` : ""}${e2eServer}corepack pnpm run test:e2e:functional${specArgs}`),
   })
   return { reserve_mb: 8192, timeout_s: 2700, database: true, node: "22", env: ENV, steps, artifacts: ["test-results", "playwright-report"] }
 }
