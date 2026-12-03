@@ -89,4 +89,18 @@ describe("subagent summary cards", () => {
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(|text-(red|green|blue|gray|slate)-\d|bg-(red|green|blue|gray|slate|white|black)\b/)
     expect(screen.getByTestId("subagent-summary-text").className).toContain("break-words")
   })
+
+  it("never reads Running once the card itself has settled, even if the final report was missed", () => {
+    render(<AgentActivity subagents={[agent({ status: "done", report: { status: "running", durationMs: 100, summary: "" } })]} running={false} />)
+    const card = screen.getByTestId("subagent-summary-card")
+    expect(within(card).getByText("Done")).toBeInTheDocument()
+    expect(within(card).queryByText("Running")).toBeNull()
+  })
+
+  it("lets the title shrink no further than a readable width and wraps the status row on narrow screens", () => {
+    render(<AgentActivity subagents={[agent()]} running={false} />)
+    const toggle = screen.getByRole("button", { name: /Check the roadmap/ })
+    expect(toggle.className).toContain("flex-wrap")
+    expect(within(toggle).getByText("Check the roadmap").className).toContain("min-w-[8rem]")
+  })
 })

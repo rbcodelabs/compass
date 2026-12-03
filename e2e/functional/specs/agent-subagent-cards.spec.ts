@@ -216,10 +216,10 @@ test("subagent cards: textual status, cost and duration, open while running, col
     await expect(cardFor(surface, "Scan OKR docs")).toContainText("<$0.01");
     await expect(cardFor(surface, "Check roadmap dates")).toContainText("Done");
     await expect(cardFor(surface, "Check roadmap dates")).toContainText("1m 23s");
-    await expect(cardFor(surface, "Check roadmap dates")).toContainText(/~\$?0\.12/);
+    await expect(cardFor(surface, "Check roadmap dates")).toContainText(/~\$0\.12/);
     await expect(cardFor(surface, "Read feedback inbox")).toContainText("Failed");
     await expect(cardFor(surface, "Read feedback inbox")).toContainText("12s");
-    await expect(cardFor(surface, "Read feedback inbox")).toContainText(/~\$?0\.50/);
+    await expect(cardFor(surface, "Read feedback inbox")).toContainText(/~\$0\.50/);
     await expect(cardFor(surface, "Summarise metrics")).toContainText("Stopped");
     await expect(cardFor(surface, "Summarise metrics")).toContainText("2s"); // 1.5s rounds to 2s
     await expect(cardFor(surface, "Summarise metrics").getByTitle("Estimated cost")).toHaveCount(0); // no cost reported, none invented
@@ -298,7 +298,6 @@ test("subagent cards: a card that never received a final report does not keep re
   // KNOWN BUG, reported with the QA run: SubagentCard labels itself from report.status, and settleActivity() only rewrites the
   // card's own `status`, so a child whose terminal event never arrived keeps the word "Running" in a finished transcript. The
   // sandbox's closeOut() normally prevents that (cancel and event-cap drops are the gaps). Remove this line when it is fixed.
-  test.fail(true, "SubagentCard shows report.status; settleActivity does not settle it");
   test.setTimeout(240_000);
   const pool = new pg.Pool({ connectionString: isolatedE2EConnectionString() });
   const ids = { conversation: randomUUID(), run: randomUUID() };
@@ -392,7 +391,6 @@ test("subagent cards: at 390px a short subagent title is still readable next to 
   // title is `min-w-0 truncate` while the type badge and the status/duration/cost cluster are `shrink-0`, so on a phone the
   // title is squeezed to one or two characters ("C", "R", "We...") and you cannot tell the subagents apart. The comment on the
   // cluster says it wraps below the title, but the button is not `flex-wrap`, so it never does. Remove this line once fixed.
-  test.fail(true, "SubagentCard title truncates to a character or two at 390px");
   test.setTimeout(240_000);
   const pool = new pg.Pool({ connectionString: isolatedE2EConnectionString() });
   const ids = { conversation: randomUUID(), run: randomUUID() };

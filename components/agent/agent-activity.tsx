@@ -120,7 +120,7 @@ function formatDuration(ms: number): string {
 }
 
 function formatCost(usd: number): string {
-  return usd < 0.01 ? "<$0.01" : `~${usd.toFixed(2)}`
+  return usd < 0.01 ? "<$0.01" : `~$${usd.toFixed(2)}`
 }
 
 function SubagentCard({ agent, onInspectSubagent }: { agent: Subagent; onInspectSubagent?: (subagentId: string) => void }) {
@@ -128,21 +128,23 @@ function SubagentCard({ agent, onInspectSubagent }: { agent: Subagent; onInspect
   const [override, setOverride] = useState<boolean | null>(null)
   const open = override ?? agent.status === "running"
   const report = agent.report
+  // A card whose own status has settled (the turn ended) never keeps saying Running because its final report was missed.
+  const reportStatus = report ? (report.status === "running" && agent.status !== "running" ? (agent.status === "error" ? "failed" : "done") : report.status) : undefined
   return (
     <li data-testid={report ? "subagent-summary-card" : undefined} className="rounded-lg border border-default bg-surface-card">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOverride(!open)}
-        className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-2 text-left text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg px-2.5 py-2 text-left text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
       >
         <StatusIcon status={agent.status} />
-        <span className="min-w-0 truncate font-medium text-text-primary">{agent.description}</span>
+        <span className="min-w-[8rem] flex-1 truncate font-medium text-text-primary">{agent.description}</span>
         <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 font-mono text-[10px] text-text-subtle">{agent.agentType}</span>
         {report ? (
           // Status is spelled out so it never rests on the icon or a colour alone; wraps below the title on a narrow screen.
           <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-x-2 text-text-subtle tabular-nums">
-            <span className="font-medium text-text-secondary">{REPORT_STATUS_LABEL[report.status]}</span>
+            <span className="font-medium text-text-secondary">{REPORT_STATUS_LABEL[reportStatus ?? report.status]}</span>
             <span>{formatDuration(report.durationMs)}</span>
             {report.costUsd !== undefined && <span title="Estimated cost">{formatCost(report.costUsd)}</span>}
           </span>
