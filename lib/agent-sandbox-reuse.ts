@@ -20,11 +20,11 @@ export const AGENT_SANDBOX_IDLE_MS = 5 * 60_000
 
 /**
  * Kill switch. Reuse is ON unless AGENT_SANDBOX_REUSE is "0" (or "false"/"off"), which restores
- * the one-sandbox-per-run behaviour exactly.
+ * the one-sandbox-per-run behaviour exactly. It applies to every provider: the docker provider keeps a
+ * conversation's container (stopped, not removed) between turns, so its disk survives the way a Vercel
+ * persistent sandbox's snapshot does (its pause confirmation lives in lib/sandbox-provider-docker.ts).
  */
 export function agentSandboxReuseEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  // Reuse relies on the Vercel provider's persistent-stop confirmation (lib/agent-runs.ts); the docker provider runs one sandbox per run.
-  if (env.AGENT_SANDBOX_PROVIDER?.trim().toLowerCase() === "docker") return false
   const value = env.AGENT_SANDBOX_REUSE?.trim().toLowerCase()
   return !(value === "0" || value === "false" || value === "off")
 }
