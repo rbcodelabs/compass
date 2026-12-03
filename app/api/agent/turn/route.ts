@@ -400,7 +400,7 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Rate + cost guardrail (Phase 5): cap turns/spend per user per day ───────
-  const limit = await checkAgentUsageLimit(userId).catch(async error => {
+  const limit = await checkAgentUsageLimit(userId, { workspaceId }).catch(async error => {
     if (typeof conversationId === "string") await failPendingInterviewProcessing(conversationId, userId, workspaceId)
     throw error
   })
@@ -554,7 +554,7 @@ export async function POST(request: NextRequest) {
   // the deployment cap limited by what this user may still spend today; if that cannot be read, the run simply has no subagents.
   const subagentPlan =
     detached && subagentsEnabled(process.env, harness)
-      ? planSubagentRun({ env: process.env, harness, remainingUserUsd: await remainingAgentSpendUsd(userId).catch(() => undefined), runBudgetMs: budgetMs })
+      ? planSubagentRun({ env: process.env, harness, remainingUserUsd: await remainingAgentSpendUsd(userId, { workspaceId }).catch(() => undefined), runBudgetMs: budgetMs })
       : undefined
 
   let interviewClaim: Awaited<ReturnType<typeof claimInterviewProcessing>> = null
