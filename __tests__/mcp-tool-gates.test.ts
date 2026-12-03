@@ -183,6 +183,38 @@ describe("Decision Artifact mutation boundaries", () => {
   }
 })
 
+describe("Agent thread tool boundaries", () => {
+  const agentActor = { userId: "user-1", purpose: "AGENT" as const, agentId: "agent" }
+  it("classifies the readers as READ/mcp:read and start_agent_thread as WRITE/mcp:write", () => {
+    for (const tool of ["list_agent_threads", "read_agent_thread"]) {
+      expect(AGENT_TOOL_POLICY[tool]).toBe("READ")
+      expect(TOOL_SCOPES[tool]).toBe("mcp:read")
+    }
+    expect(AGENT_TOOL_POLICY.start_agent_thread).toBe("WRITE")
+    expect(TOOL_SCOPES.start_agent_thread).toBe("mcp:write")
+  })
+  for (const tool of ["list_agent_threads", "read_agent_thread", "start_agent_thread"]) {
+    it(`${tool} denies a non-member of the workspace`, async () => {
+      mockPrisma.workspace.findFirst.mockResolvedValue(null)
+      await expect(applyToolGate(tool, MEMBER, { workspaceId: "ws-1" })).rejects.toThrow(/not found or access denied/)
+    })
+  }
+  it("start_agent_thread needs a live WRITE grant: a read-only agent grant is excluded", async () => {
+    mockPrisma.agent.findFirst.mockResolvedValue({ id: "agent", ownerUserId: "user-1", status: "ACTIVE" })
+    mockPrisma.agentWorkspaceGrant.findMany.mockResolvedValue([])
+    mockPrisma.workspace.findFirst.mockResolvedValue(null)
+    await expect(applyToolGate("start_agent_thread", agentActor, { workspaceId: "ws-1" })).rejects.toThrow(/not found or access denied/)
+    expect(mockPrisma.agentWorkspaceGrant.findMany).toHaveBeenCalledWith({ where: { agentId: "agent", revokedAt: null, access: "WRITE" }, select: { workspaceId: true, grantedByUserId: true } })
+  })
+  it("the readers accept a READ grant", async () => {
+    mockPrisma.agent.findFirst.mockResolvedValue({ id: "agent", ownerUserId: "user-1", status: "ACTIVE" })
+    mockPrisma.agentWorkspaceGrant.findMany.mockResolvedValue([])
+    mockPrisma.workspace.findFirst.mockResolvedValue(null)
+    await expect(applyToolGate("read_agent_thread", agentActor, { workspaceId: "ws-1" })).rejects.toThrow(/not found or access denied/)
+    expect(mockPrisma.agentWorkspaceGrant.findMany).toHaveBeenCalledWith({ where: { agentId: "agent", revokedAt: null, access: { in: ["READ", "WRITE"] } }, select: { workspaceId: true, grantedByUserId: true } })
+  })
+})
+
 describe("Experiment Artifact mutation boundaries", () => {
   for (const tool of ["link_artifact_to_experiment", "unlink_artifact_from_experiment"]) {
     const args = { workspaceId: "ws-1", artifactId: "art_1", experimentId: "exp-1" }
