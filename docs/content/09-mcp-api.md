@@ -1070,7 +1070,7 @@ These tools let a caller read in-app agent chat threads, and let a running named
 |---|---|
 | `list_agent_threads` | List the threads visible to the caller (see above), most recently active first; supports `limit` and `cursor` |
 | `read_agent_thread` | Read the messages of one such thread, oldest first; supports `limit` and `cursor`. Very long messages are truncated and marked |
-| `start_agent_thread` | Start a new background thread linked to the calling thread; returns its id. Only a running **named** cloud agent can call it (not the built-in assistant). The new thread belongs to the same person, runs as the chosen agent (default: the caller) and counts against their usage limits. Limits: depth 2, 3 threads per run, 5 per tree. `read_agent_thread` and `list_agent_threads` also show `parent`, `children` and spawn counts |
+| `start_agent_thread` | Start a new background thread linked to the calling thread; returns its id. **Off unless the deployment sets `AGENT_THREAD_SPAWN_ENABLED`**, and only for agents listed in `AGENT_THREAD_SPAWN_AGENT_IDS`. Only a running **named** cloud agent can call it (not the built-in assistant). The new thread belongs to the same person, runs as the chosen agent (default: the caller; another agent must also be allowlisted and no more privileged than the caller) and counts against a fraction of their daily usage limits. A started thread cannot start threads unless the deployment raises `AGENT_THREAD_SPAWN_MAX_DEPTH`. Defaults: 3 threads per run, 5 per tree, 20 per person per workspace per day. `read_agent_thread` and `list_agent_threads` also show `parent`, `children` and spawn counts |
 
 ### Scoring
 

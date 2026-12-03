@@ -4315,8 +4315,9 @@ const _handler = createMcpHandler(
         title: "Start Agent Thread",
         description:
           "Starts a new agent chat thread that runs in the background, linked to the thread making this call, and returns its id. " +
-          "Only a running named cloud agent can use it (not the built-in assistant). The new thread belongs to the same person, runs as the " +
-          "named agent (default: the calling agent) and counts against their usage limits. Limits: spawn depth 2, 3 threads per run, 5 per tree. " +
+          "Off unless the deployment enables it, and only for agents an administrator allowlisted. Only a running named cloud agent can use it (not the built-in assistant). " +
+          "The new thread belongs to the same person, runs as the named agent (default: the calling agent; another agent must be allowlisted and no more privileged than you) " +
+          "and counts against their usage limits. A thread that was itself started by another thread cannot start threads. Limits per deployment: 3 threads per run, 5 per tree, 20 per person per day. " +
           "Write a self-contained prompt: the new thread sees only that prompt, not this conversation. Read the result later with read_agent_thread.",
         inputSchema: {
           workspaceId: z.string().uuid().describe("UUID of the workspace"),
