@@ -274,6 +274,18 @@ Once a send is confirmed, the composer clears. A subsequent list-refresh failure
 
 Conversations are linked only by what the agent's tools actually did or by the object a thread was started on; Compass does not read chat text to guess at links.
 
+## Threads that start threads
+
+When enabled by an operator (`AGENT_THREAD_SPAWN_ENABLED=1` and allowlisted via `AGENT_THREAD_SPAWN_AGENT_IDS`; off by default — see **Agents starting threads** below), a running **named cloud agent** can start another thread with the `start_agent_thread` tool when part of a job is better split off, for example auditing one area while it drafts another. The new thread is an ordinary conversation that belongs to you. It runs in the background as the same agent (or another allowlisted agent that is no more privileged and that you are allowed to run), and it counts against your daily agent limit and the agent's run limits, like any other run.
+
+- **In the chat**, a thread that another thread started shows a "Spawned from" line linking to its parent. A thread that started others lists them under "Spawned threads" with their status (queued, running, done, failed). A running one refreshes by itself.
+- **In the chat list**, a spawned thread sits under its parent, indented with an arrow, when both are visible in the same group. If the parent is somewhere else or not visible to you, the spawned thread stays where it is as an ordinary row so nothing is hidden or leaked.
+- **Limits.** By default, started threads cannot start further threads (`AGENT_THREAD_SPAWN_MAX_DEPTH=1`, configurable up to 3), a single run can start at most 3, one tree of threads can hold at most 5, and one person in one workspace can have at most 20 agent-started threads in 24 hours. When a limit is reached the agent gets a message naming it and nothing starts.
+- **Who sees what.** You see a parent or a spawned thread only if you can open it yourself. A teammate's private thread is never named or exposed in the list.
+- **Named agents only.** The built-in assistant cannot start threads. This is the one case where an agent starts a run on its own; assigning tasks through the MCP tools still starts nothing (above).
+
+Compass records the link from what the tool did, not from chat text. Deleting a conversation removes its links.
+
 ## MCP discovery
 
 Use `get_current_identity` to inspect the authenticated identity and accessible
@@ -303,6 +315,23 @@ A workspace administrator can make the in-app agent run on their own Anthropic a
 For operators: every agent run writes one server log line, `agent-run credential source=<label> runId=<id> workspaceId=<id>`, where the label is `platform-api-key`, `workspace-api-key`, `claude-subscription`, `bedrock` or `gateway`. Search the Vercel runtime logs for `agent-run credential source`. The line never contains the key or token, its length or any part of it, and nothing is stored in the database or shown in the app.
 
 For operators: the per-user daily limits are `AGENT_MAX_TURNS_PER_DAY` (default 100) and `AGENT_MAX_COST_USD_PER_DAY` (default 10). A self-hosted deployment running on a Claude subscription (`AGENT_MODEL_PROVIDER=claude-subscription`) has no per-token bill, so set `AGENT_SPEND_CAP_MODE=api-key-only` to stop the dollar cap from applying to subscription turns; turns billed through an API key (the platform key, a workspace's own key, Bedrock or the AI Gateway) keep the cap. `AGENT_SPEND_CAP_MODE=off` never applies the dollar cap; unset (or any other value) keeps it always on. The turn-count cap is not affected by this setting.
+
+### Agents starting threads (off by default)
+
+A running named agent can start a new background thread with the `start_agent_thread` MCP tool and read the result later. It is **off** until an operator sets `AGENT_THREAD_SPAWN_ENABLED=1`, and even then **only agents listed by id in `AGENT_THREAD_SPAWN_AGENT_IDS`** can start threads or be started by one (an empty list allows nobody). The new thread belongs to the same person, runs as the same agent unless another allowlisted agent that is no more privileged is named (never one with a bigger sandbox, the person's connected accounts, write access the caller lacks, or an organization admin grant the caller lacks), and is billed like any other turn: it spends the person's daily allowance, through the same credential, whether that is the platform API key, a workspace's own key, or an operator subscription. Agent-started work additionally stops at a fraction of that allowance so it never uses the last of a person's day.
+
+| Variable | Default | Ceiling | Meaning |
+| --- | --- | --- | --- |
+| `AGENT_THREAD_SPAWN_ENABLED` | off | | `1` or `true` turns the tool on |
+| `AGENT_THREAD_SPAWN_AGENT_IDS` | none | | Comma-separated agent ids that may call it and be started by it |
+| `AGENT_THREAD_SPAWN_MAX_DEPTH` | 1 | 3 | A thread at this depth cannot start threads. 1 means started threads cannot start threads |
+| `AGENT_THREAD_SPAWN_MAX_PER_RUN` | 3 | 10 | Threads one run may start |
+| `AGENT_THREAD_SPAWN_MAX_PER_TREE` | 5 | 25 | Threads in one tree, under its root |
+| `AGENT_THREAD_SPAWN_MAX_PER_DAY` | 20 | 200 | Threads started for one person in one workspace per 24 hours |
+| `AGENT_THREAD_SPAWN_USAGE_FRACTION` | 0.8 | 1 | Share of `AGENT_MAX_TURNS_PER_DAY` and `AGENT_MAX_COST_USD_PER_DAY` (subject to `AGENT_SPEND_CAP_MODE`) under which agent-started threads may begin |
+
+A value that is blank, not a whole number or not positive falls back to the default; one above the ceiling is clamped to it. The per-agent run caps (concurrent and daily) and the per-user caps still apply to every started thread. The link between parent and child records the person, the calling agent and run, and the agent the thread runs as, and each start or refusal is logged with ids only.
+
 
 ## GitHub access
 

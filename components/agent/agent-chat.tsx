@@ -22,7 +22,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Archive, ArchiveRestore, CheckCircle2, Clock, FileText, GitPullRequest, Loader2, RotateCcw, Search, Sparkles, X as XIcon } from "lucide-react"
+import { Archive, ArchiveRestore, CheckCircle2, CornerDownRightIcon, Clock, FileText, GitPullRequest, Loader2, RotateCcw, Search, Sparkles, X as XIcon } from "lucide-react"
 import { fetchArchivedConversations, setConversationArchived, type ArchivedConversation } from "@/lib/agent-archive-client"
 import { Button } from "@/components/ui/button"
 import {
@@ -92,6 +92,8 @@ import {
   type BoardGroupBy,
 } from "@/lib/agent-board"
 import { formatPrBadge } from "@/lib/agent-card-derive"
+import { nestSpawnedThreads } from "@/lib/agent-thread-list"
+import { AgentThreadLineage } from "@/components/agent/agent-thread-lineage"
 import { cn } from "@/lib/utils"
 
 type Role = "user" | "assistant"
@@ -1424,10 +1426,11 @@ export function AgentChat({
                       <span>{group.items.length}</span>
                     </p>
                     <ul className="flex flex-col gap-1">
-                      {group.items.map((c) => (
+                      {nestSpawnedThreads(group.items).map((c) => (
                         <ConversationRow
                           key={c.id}
                           c={c}
+                          depth={c.depth}
                           status={group.id}
                           active={c.id === activeConversationId}
                           basePath={basePath}
@@ -1453,10 +1456,11 @@ export function AgentChat({
                         <span>{group.items.length}</span>
                       </p>
                       <ul className="flex flex-col gap-1">
-                        {group.items.map((c) => (
+                        {nestSpawnedThreads(group.items).map((c) => (
                           <ConversationRow
                             key={c.id}
                             c={c}
+                            depth={c.depth}
                             status={
                               c.lastActivityAt
                                 ? classifyBoardCard({
@@ -1483,10 +1487,11 @@ export function AgentChat({
                       </ul>
                     </li>
                   ))
-                : (showArchived ? archivedChats : effectiveConversations).map((c) => (
+                : nestSpawnedThreads(showArchived ? archivedChats : effectiveConversations).map((c) => (
                     <ConversationRow
                       key={c.id}
                       c={c}
+                      depth={c.depth}
                       status={null}
                       active={c.id === activeConversationId}
                       basePath={basePath}
@@ -1613,6 +1618,16 @@ export function AgentChat({
           data-testid="main-conversation-pane"
           className={cn("flex min-h-0 flex-1 flex-col", selectedChildRun && "hidden")}
         >
+        {activeConversationId && !accessLost && (
+          <AgentThreadLineage
+            conversationId={activeConversationId}
+            workspaceId={workspaceId}
+            basePath={basePath}
+            routeSegment={routeSegment}
+            refreshKey={isStreaming}
+            compact={isRail}
+          />
+        )}
         <ScrollArea className="min-h-0 flex-1">
           {/* `sm:p-6` is dropped in the rail: the breakpoint tracks the
               viewport, not this column, so a 360px rail on a wide screen would
@@ -2134,6 +2149,9 @@ function MessageRow({
   )
 }
 
+/** Left padding of a chat-list row by spawn depth. Written out so Tailwind sees every class. */
+const ROW_INDENT = ["pl-3", "pl-6", "pl-9"]
+
 const STATUS_STYLE: Record<BoardColumnId, { label: string; dot: string; badge: string }> = {
   needs_you: { label: "Needs you", dot: "bg-status-warning animate-pulse", badge: "bg-status-warning-surface text-status-warning" },
   working: { label: "Working", dot: "bg-status-info animate-pulse", badge: "bg-status-info-surface text-status-info" },
@@ -2148,6 +2166,7 @@ const STATUS_STYLE: Record<BoardColumnId, { label: string; dot: string; badge: s
 /** One chat-list row. With rich fields it renders a 2-line preview, subtask fraction, PR badge, child-agent count, and relative age. */
 function ConversationRow({
   c,
+  depth = 0,
   status,
   active,
   basePath,
@@ -2157,6 +2176,8 @@ function ConversationRow({
   onOpenTeam,
 }: {
   c: AgentListConversation
+  /** 0 for an ordinary chat; 1-2 for a thread started by another thread, shown under its parent. */
+  depth?: number
   status: BoardColumnId | null
   active: boolean
   basePath: string
@@ -2195,7 +2216,8 @@ function ConversationRow({
     <li className="group relative">
       <div
         className={cn(
-          "rounded-lg py-2 pl-3 pr-9 text-sm transition-colors has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring/40",
+          "rounded-lg py-2 pr-9 text-sm transition-colors has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring/40",
+          ROW_INDENT[Math.min(depth, 2)],
           active
             ? "bg-surface-interactive text-text-primary"
             : "text-text-secondary hover:bg-surface-interactive-hover hover:text-text-primary",
@@ -2203,6 +2225,7 @@ function ConversationRow({
       >
         <span className="flex items-center gap-2">
           {style && <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", style.dot)} />}
+          {depth > 0 && <CornerDownRightIcon aria-label="Spawned by another thread" className="size-3 shrink-0 text-text-subtle" />}
           <Link
             href={`${basePath}/${routeSegment}?c=${c.id}`}
             aria-current={active ? "page" : undefined}

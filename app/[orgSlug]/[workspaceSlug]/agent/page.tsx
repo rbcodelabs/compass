@@ -9,6 +9,7 @@ import { AgentPageShell } from "@/components/agent/agent-page-shell"
 import { listAgentConversations, getAgentConversationMessages } from "@/lib/agent-conversations"
 import { resolveAgentHandoffContext } from "@/lib/agent-context"
 import { initialsOf } from "@/lib/user-initials"
+import { parentIdsOf } from "@/lib/links/thread-links"
 
 export const metadata = { title: "Agent" }
 
@@ -98,6 +99,8 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
   ])
   const initialBoardCards = initialView === "board" ? boardCards : null
   const statusById = new Map((boardCards ?? []).map((card) => [card.id, card]))
+  // Threads started by another thread (start_agent_thread) sit under their parent in the list. A failed lookup just means a flat list.
+  const parentById = await parentIdsOf(prisma, workspace.id, conversations.map((c) => c.id)).catch(() => ({}) as Record<string, string>)
 
   return (
     <AgentPageShell
@@ -108,6 +111,7 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
         return {
           id: c.id,
           title: c.title,
+          parentId: parentById[c.id] ?? null,
           ...(card
             ? {
                 messageCount: card.messageCount,
