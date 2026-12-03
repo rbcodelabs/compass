@@ -71,6 +71,9 @@ describe("golden image build on the docker provider", () => {
     const deps = state.steps.find((step) => step.args.includes("install-deps"))
     expect(deps).toEqual({ cmd: "npx", args: ["--no-install", "playwright-core", "install-deps", "chromium"], sudo: true })
     expect(state.steps.findIndex((step) => step.cmd === "npm")).toBeLessThan(state.steps.indexOf(deps!))
+    const trim = state.steps.find((step) => step.cmd === "sh" && step.args[1]?.includes("apt-get clean"))
+    expect(trim).toMatchObject({ sudo: true })
+    expect(state.steps.indexOf(trim!)).toBeGreaterThan(state.steps.indexOf(deps!))
     expect(state.writes).toContain("package.json")
     expect(state.snapshots).toBe(1)
     // The verify step boots the new image, not the base.

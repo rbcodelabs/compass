@@ -83,6 +83,8 @@ export function dockerBaseImage(env: NodeJS.ProcessEnv = process.env): string {
  * its own dependency list, so it is asked for it once playwright-core has been installed.
  */
 const DOCKER_SYSTEM_DEPS_ARGS = ["playwright-core", "install-deps", "chromium"]
+/** Package-manager caches only; nothing the agent runtime reads. */
+const DOCKER_IMAGE_TRIM_SCRIPT = "apt-get clean && rm -rf /var/lib/apt/lists/* /root/.npm /home/*/.npm"
 
 const SANDBOX_TIMEOUT_MS = 5 * 60_000
 
@@ -378,6 +380,8 @@ export async function buildGoldenSnapshot(opts?: {
       await runStep(sandbox, "install-deps", { cmd: "npx", args: ["--no-install", ...DOCKER_SYSTEM_DEPS_ARGS], sudo: true }, emit)
       systemDepsMs = Date.now() - systemDepsStart
       emit(`system libraries installed (${systemDepsMs}ms)`)
+      // A committed image keeps every byte the build wrote, unlike a Vercel snapshot of a squashed filesystem; drop the package caches.
+      await runStep(sandbox, "trim", { cmd: "sh", args: ["-c", DOCKER_IMAGE_TRIM_SCRIPT], sudo: true }, emit)
     }
 
     emit("smoke-checking Chromium before snapshotting...")
