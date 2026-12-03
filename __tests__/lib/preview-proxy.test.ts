@@ -8,7 +8,7 @@
  * browser-facing side (the proxy is driven exactly as a host would, with `fetch` and a `ws` client).
  */
 import http from "node:http"
-import type net from "node:net"
+import net from "node:net"
 import { EventEmitter } from "node:events"
 import { Duplex } from "node:stream"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -120,6 +120,7 @@ beforeEach(async () => {
       res.writeHead(200, { "content-type": "text/html" })
       return res.end("<h1>app</h1>")
     }
+    if (req.url === "/hang") return // never answers: the request stays open until someone tears the tunnel down
     if (req.url === "/redirect") {
       res.writeHead(302, { location: "/landed" })
       return res.end()
@@ -363,6 +364,126 @@ describe("WebSocket upgrades through the preview proxy (hot reload)", () => {
     const status = await new Promise<number>((resolve) => ws.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0)))
     expect(status).toBe(404)
   })
+})
+
+/** A proxy of its own on an ephemeral port; `sockets` records every tunnel it opened. */
+async function serve(options: Partial<Parameters<typeof createPreviewProxy>[0]> = {}) {
+  const sockets: FakeTunnelWs[] = []
+  const tracking: OpenChannelSocket = () => {
+    const ws = new FakeTunnelWs(app)
+    sockets.push(ws)
+    setTimeout(() => ws.ready(), 60)
+    return ws as unknown as WebSocket
+  }
+  const p = createPreviewProxy({ resolve: async () => resolved, frameAncestors: ["https://compass.example"], openSocket: tracking, ...options })
+  const server = http.createServer((req, res) => void p.handleRequest(req, res))
+  server.on("upgrade", (req, socket, head) => void p.handleUpgrade(req, socket, head))
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()))
+  return {
+    sockets,
+    port: (server.address() as net.AddressInfo).port,
+    stop: async () => {
+      server.closeAllConnections?.()
+      await new Promise((r) => server.close(r))
+    },
+  }
+}
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+describe("lifecycle: a browser that leaves leaves nothing behind", () => {
+  it("destroys the tunnel when the browser disconnects while the tunnel is still opening", async () => {
+    const p = await serve()
+    try {
+      const req = http.get({ host: "127.0.0.1", port: p.port, path: "/hang", agent: false })
+      req.on("error", () => {})
+      await sleep(20) // the tunnel is opening (ready comes after 60 ms)
+      req.destroy()
+      await sleep(250)
+      expect(p.sockets).toHaveLength(1)
+      expect(p.sockets[0]!.readyState).toBe(WebSocket.CLOSED)
+    } finally {
+      await p.stop()
+    }
+  })
+
+  it("destroys the tunnel when the browser disconnects mid-request on an open tunnel", async () => {
+    const p = await serve()
+    try {
+      const req = http.get({ host: "127.0.0.1", port: p.port, path: "/hang", agent: false })
+      req.on("error", () => {})
+      await sleep(150)
+      expect(p.sockets[0]!.readyState).toBe(WebSocket.OPEN)
+      req.destroy()
+      await sleep(150)
+      expect(p.sockets[0]!.readyState).toBe(WebSocket.CLOSED)
+    } finally {
+      await p.stop()
+    }
+  })
+
+  it("survives a browser socket reset while an upgrade is still being resolved, and opens no tunnel for it", async () => {
+    const p = await serve({ resolve: async () => { await sleep(80); return resolved } })
+    try {
+      const client = net.connect(p.port, "127.0.0.1")
+      client.on("error", () => {})
+      await new Promise<void>((r) => client.once("connect", () => r()))
+      client.write(`GET /hmr HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.from("0123456789abcdef").toString("base64")}\r\n\r\n`)
+      await sleep(20)
+      client.resetAndDestroy() // ECONNRESET on the proxy's side while resolve() is pending: an uncaught exception without a listener
+      await sleep(300)
+      expect(p.sockets).toHaveLength(0)
+    } finally {
+      await p.stop()
+    }
+  })
+
+  it("does not cut off a request that is still being sent because of the response-headers timeout", async () => {
+    const p = await serve({ headersTimeoutMs: 80 })
+    try {
+      const body = new Promise<string>((resolve, reject) => {
+        const req = http.request({ host: "127.0.0.1", port: p.port, path: "/upload", method: "POST", agent: false }, (res) => {
+          let out = ""
+          res.on("data", (c) => (out += c))
+          res.on("end", () => resolve(out))
+        })
+        req.on("error", reject)
+        req.write("a")
+        setTimeout(() => req.end("b"), 250) // slower than headersTimeoutMs, but the app has not been asked to answer yet
+      })
+      expect(JSON.parse(await body).body).toBe("ab")
+    } finally {
+      await p.stop()
+    }
+  })
+})
+
+describe("framing policy when the host configures no frame-ancestors", () => {
+  it("keeps the app's own X-Frame-Options instead of silently removing the only framing protection", async () => {
+    const p = await serve({ frameAncestors: [] })
+    try {
+      await sleep(0)
+      const res = await fetch(`http://127.0.0.1:${p.port}/x`)
+      expect(res.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+      expect(res.headers.get("content-security-policy")).toBeNull()
+    } finally {
+      await p.stop()
+    }
+  })
+})
+
+describe("openTunnel target validation", () => {
+  const good = { url: RUN_URL, headers: { "x-sandbox-secret": SECRET } }
+  it.each([0, -1, 65536, 3000.5, Number.NaN])("refuses port %s without opening a socket", async (port) => {
+    await expect(openTunnel({ endpoint: good, port }, { openSocket })).rejects.toMatchObject({ code: TUNNEL_CLOSE.BAD_PORT })
+    expect(opened).toHaveLength(0)
+  })
+  it.each(["wss://sandbox.example/other", "wss://sandbox.example/run/", "file:///run", "ftp://sandbox.example/run", "wss://u:p@sandbox.example/run", "not a url"])(
+    "refuses the endpoint %s without sending its credential anywhere",
+    async (endpointUrl) => {
+      await expect(openTunnel({ endpoint: { url: endpointUrl, headers: good.headers }, port: APP_PORT }, { openSocket })).rejects.toBeInstanceOf(TunnelOpenError)
+      expect(opened).toHaveLength(0)
+    }
+  )
 })
 
 describe("openTunnel", () => {

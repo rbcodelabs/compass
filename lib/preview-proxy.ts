@@ -74,7 +74,18 @@ export class TunnelOpenError extends Error {
 
 /** Opens a tunnel to `port` in the sandbox behind `endpoint` and resolves once the sandbox says it is connected. */
 export function openTunnel(target: PreviewTarget, opts: { openSocket?: OpenChannelSocket; timeoutMs?: number } = {}): Promise<TunnelSocket> {
-  const url = new URL(target.endpoint.url)
+  // Defence in depth: the sandbox refuses a bad port too (TUNNEL_CLOSE.BAD_PORT), but this module must not send the endpoint's credential headers anywhere,
+  // or ask for anything, that the contract above does not describe. Same rules as PortTunnelTarget (lib/sandbox-port-tunnel.ts).
+  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) return Promise.reject(new TunnelOpenError("invalid port", TUNNEL_CLOSE.BAD_PORT))
+  let url: URL
+  try {
+    url = new URL(target.endpoint.url)
+  } catch {
+    return Promise.reject(new TunnelOpenError("invalid sandbox endpoint", "error"))
+  }
+  if (!["ws:", "wss:", "http:", "https:"].includes(url.protocol) || !/\/run$/.test(url.pathname) || url.username || url.password) {
+    return Promise.reject(new TunnelOpenError("invalid sandbox endpoint", "error"))
+  }
   url.pathname = url.pathname.replace(/\/run$/, "/tunnel")
   url.search = ""
   url.searchParams.set("port", String(target.port))
@@ -202,6 +213,19 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
   const publicProtocol = opts.publicProtocol ?? "https"
 
   async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    // Watch the browser from the first moment: it can leave while we resolve or open the tunnel, and a tunnel opened for a request nobody waits for
+    // would otherwise live until the app closes it (for a long-poll or event stream, never).
+    let clientGone = false
+    let tunnel: TunnelSocket | undefined
+    let headersTimer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      clearTimeout(headersTimer)
+      tunnel?.destroy()
+    }
+    res.once("close", () => {
+      clientGone = true
+      cleanup()
+    })
     let resolved: PreviewTarget | PreviewNotice | null
     try {
       resolved = await opts.resolve(req)
@@ -212,19 +236,26 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
     if (!resolved) return errorPage(res, 404, "Not found", "This preview link is not valid or has expired.")
     if ("notice" in resolved) return errorPage(res, resolved.notice.status, resolved.notice.title, resolved.notice.detail)
     const target = resolved
+    if (clientGone) return
 
-    let tunnel: TunnelSocket
+    let opening: TunnelSocket
     try {
-      tunnel = await openTunnel(target, { openSocket: opts.openSocket })
+      opening = await openTunnel(target, { openSocket: opts.openSocket })
     } catch (error) {
       const f = describeFailure(error)
       log("tunnel_failed", { port: target.port, reason: error instanceof Error ? error.message : String(error) })
       return errorPage(res, f.status, f.title, f.detail)
     }
+    if (clientGone) {
+      opening.destroy()
+      return
+    }
+    tunnel = opening
+    const socketForApp = opening
 
     // One tunnel per request. `agent: false` would ignore createConnection, so give the request an agent that hands out the tunnel.
     const agent = new http.Agent({ keepAlive: false, maxSockets: 1 })
-    agent.createConnection = () => tunnel as unknown as Socket
+    agent.createConnection = () => socketForApp as unknown as Socket
     const upstream = http.request({
       agent,
       method: req.method,
@@ -232,18 +263,20 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
       headers: upstreamHeaders(req, target.port),
       setHost: false,
     })
-    const headersTimer = setTimeout(() => upstream.destroy(new Error("headers timeout")), opts.headersTimeoutMs ?? 60_000)
-    const cleanup = () => {
-      clearTimeout(headersTimer)
-      tunnel.destroy()
-    }
-    res.on("close", cleanup)
+    // The wait for response headers starts once the request has been sent in full: a large upload must not be cut off by it.
+    let responded = false
+    upstream.once("finish", () => {
+      if (responded || clientGone) return
+      headersTimer = setTimeout(() => upstream.destroy(new Error("headers timeout")), opts.headersTimeoutMs ?? 60_000)
+    })
     upstream.on("response", (up) => {
+      responded = true
       clearTimeout(headersTimer)
       const headers: Record<string, http.OutgoingHttpHeader | undefined> = {}
       for (const [name, value] of Object.entries(up.headers)) {
         if (HOP_BY_HOP.has(name)) continue
-        if (name === "x-frame-options") continue
+        // Only dropped when we replace it with our own frame-ancestors; with none configured the app's own framing policy stays in force.
+        if (name === "x-frame-options" && frameAncestors.length > 0) continue
         // An address the app wrote for itself (a redirect to http://localhost:3000/x, a CORS allow-origin) must point at what the browser can reach.
         const outside = req.headers.host ?? ""
         headers[name] = outside && (name === "location" || name === "access-control-allow-origin") && typeof value === "string" ? toPublic(value, outside, target.port, publicProtocol) : value
@@ -268,7 +301,19 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
   }
 
   async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
+    // The http server detaches its own 'error' listener from an upgraded socket, so a reset while we are still resolving would be an uncaught
+    // exception in the host process. Listen from the first moment, and do not open a tunnel for a browser that is already gone.
+    let gone = socket.destroyed
+    let tunnel: TunnelSocket | undefined
+    const close = () => {
+      gone = true
+      tunnel?.destroy()
+      socket.destroy()
+    }
+    socket.on("close", close)
+    socket.on("error", close)
     const refuse = (status: number, text: string) => {
+      if (gone) return
       socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`)
     }
     let resolved: PreviewTarget | PreviewNotice | null
@@ -280,12 +325,18 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
     if (!resolved) return refuse(404, "Not Found")
     if ("notice" in resolved) return refuse(resolved.notice.status, "Unavailable")
     const target = resolved
-    let tunnel: TunnelSocket
+    if (gone) return
+    let opened: TunnelSocket
     try {
-      tunnel = await openTunnel(target, { openSocket: opts.openSocket })
+      opened = await openTunnel(target, { openSocket: opts.openSocket })
     } catch (error) {
       return refuse(describeFailure(error).status, "Bad Gateway")
     }
+    if (gone) {
+      opened.destroy()
+      return
+    }
+    tunnel = opened
     // Replay the browser's upgrade request, addressed to the app, then let the two sockets talk directly.
     const headers = upstreamHeaders(req, target.port)
     headers.connection = "Upgrade"
@@ -293,18 +344,12 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
     for (const [name, value] of Object.entries(headers)) {
       for (const v of Array.isArray(value) ? value : [value]) if (v !== undefined) lines.push(`${name}: ${String(v)}`)
     }
-    tunnel.write(`${lines.join("\r\n")}\r\n\r\n`)
-    if (head.length > 0) tunnel.write(head)
-    tunnel.pipe(socket)
-    socket.pipe(tunnel)
-    const close = () => {
-      tunnel.destroy()
-      socket.destroy()
-    }
-    tunnel.on("close", close)
-    tunnel.on("error", close)
-    socket.on("close", close)
-    socket.on("error", close)
+    opened.write(`${lines.join("\r\n")}\r\n\r\n`)
+    if (head.length > 0) opened.write(head)
+    opened.pipe(socket)
+    socket.pipe(opened)
+    opened.on("close", close)
+    opened.on("error", close)
   }
 
   return { handleRequest, handleUpgrade }
