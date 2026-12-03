@@ -1,0 +1,5 @@
+[Unit]
+Description=Compass self-hosted PostgreSQL data
+
+[Volume]
+VolumeName=compass-pgdata

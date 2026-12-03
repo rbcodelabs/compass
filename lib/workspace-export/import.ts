@@ -489,6 +489,16 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
     }
 
     // ---- rows ------------------------------------------------------------------------------------------------------------------
+    let feedbackProviderIdentity: ReturnType<typeof importProviderIdentity> | null | undefined
+    const resolveFeedbackProviderIdentity = () => {
+      if (feedbackProviderIdentity !== undefined) return feedbackProviderIdentity
+      try {
+        feedbackProviderIdentity = importProviderIdentity("feedback")
+      } catch {
+        feedbackProviderIdentity = null
+      }
+      return feedbackProviderIdentity
+    }
     const counts: Record<string, number> = {}
     for (const model of exportOrder()) {
       const delegate = delegateFor(client, model)
@@ -500,6 +510,7 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
       const externalKeysByDigest = new Map<string, string>()
       const expectedExternalKeys = new Map<string, { externalKey: string; externalKeyHash: string }>()
       let total = 0
+      let feedbackSkippedUnconfigured = 0
       const flush = async () => {
         if (!buffer.length) return
         const data = buffer
@@ -543,12 +554,28 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
           }
         }
         if (model === "FeedbackAttachment") {
+          const journal = opts.journal
+          const publicIdentity = journal ? resolveFeedbackProviderIdentity() : null
+          if (journal && !publicIdentity) {
+            dropped.FeedbackAttachment = (dropped.FeedbackAttachment ?? 0) + 1
+            if (typeof row.id === "string") droppedIds.add(row.id.toLowerCase())
+            feedbackSkippedUnconfigured++
+            continue
+          }
           // A source URL is never kept: that would share one file between two workspaces, and deleting either workspace's feedback would then
           // delete the other's attachment. The bytes come from the bundle, else are COPIED from the bundle's own source workspace namespace.
           let data = typeof raw.id === "string" ? reader.read(blobEntry("feedback", raw.id)) : null
           let contentType = String(raw.fileType ?? "application/octet-stream")
           let copiedFromSource = false
-          if (!data && typeof raw.id === "string" && parseOwnedFeedbackKey(raw.url, sourceWorkspaceId.toLowerCase()) !== null) {
+          let ownedSourceKey: string | null = null
+          if (!data && typeof raw.id === "string") {
+            try {
+              ownedSourceKey = parseOwnedFeedbackKey(raw.url, sourceWorkspaceId.toLowerCase())
+            } catch {
+              ownedSourceKey = null
+            }
+          }
+          if (!data && typeof raw.id === "string" && ownedSourceKey !== null) {
             try {
               const fetched = await providerIO(() => opts.blobs.fetchPublic(raw.url as string))
               // The same size cap and type allowlist the upload paths enforce; anything else is dropped like an unreadable file.
@@ -566,9 +593,8 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
           if (data && typeof raw.id === "string") {
             const filename = String(raw.filename ?? "attachment").replace(/[^A-Za-z0-9._-]/g, "_")
             const key = `feedback/${newWorkspaceId}/${deriveId(importKey, `fb:${raw.id}`)}-${filename}`
-            const journal = opts.journal
-            if (journal) {
-              row.url = await copyPublicImportAsset(opts.blobs, journal, key, data, contentType, importProviderIdentity("feedback"), providerIO)
+            if (journal && publicIdentity) {
+              row.url = await copyPublicImportAsset(opts.blobs, journal, key, data, contentType, publicIdentity, providerIO)
             } else {
               row.url = await providerIO(() => opts.blobs.putPublic(key, data, contentType))
               uploaded.push({ store: "feedback", key: row.url as string })
@@ -577,6 +603,7 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
             if (copiedFromSource) warnings.push(`Feedback attachment ${raw.id} bytes were not in the bundle; its file was copied from the source workspace`)
           } else {
             dropped.FeedbackAttachment = (dropped.FeedbackAttachment ?? 0) + 1
+            if (typeof row.id === "string") droppedIds.add(row.id.toLowerCase())
             warnings.push(`Feedback attachment ${raw.id} had no bytes in the bundle and its source file could not be read; it was skipped`)
             continue
           }
@@ -590,6 +617,11 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
         if (buffer.length >= CHUNK) await flush()
       }
       await flush()
+      if (feedbackSkippedUnconfigured > 0) {
+        warnings.push(
+          `Skipped ${feedbackSkippedUnconfigured} feedback attachment${feedbackSkippedUnconfigured === 1 ? "" : "s"} because public file storage (Blob/S3) is not configured on this deployment`,
+        )
+      }
       // createMany(skipDuplicates) swallows unique-constraint conflicts. Prove every row actually landed.
       for (const group of chunks(insertedIds, 500)) {
         if (model === "ExternalLink") {
@@ -704,6 +736,7 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
       throw error
     }
     await rollbackImport(client, reader, importKey, newWorkspaceId, uploaded, opts.blobs, mutation => write("rolling_back", mutation)).catch((rollbackError) => {
+      console.error("[workspace-import] rollback failed", { originalError: error, rollbackError })
       throw new WorkspaceImportRecoveryRequired("Workspace import rollback needs reconciliation", { cause: rollbackError })
     })
     await opts.rollbackComplete?.()
@@ -771,6 +804,26 @@ async function rollbackImport(
       for (const row of reader.rows(parent.model)) if (typeof row.id === "string") parentIds.push(deriveId(importKey, row.id))
       for (const group of chunks(parentIds, 500)) await deleteScopedImportRows({ [parent.fk]: { in: group } }, delegate.deleteMany)
     }
+  }
+  // Break mutual onDelete: Restrict cycles before deleting children/parents so Prisma's
+  // relationMode="prisma" delete emulation cannot deadlock on P2014:
+  //   Artifact.currentRevisionId <-> ArtifactRevision.artifactId
+  //   ReviewRequest.currentRevisionId <-> ReviewRevision.requestId
+  //   Objective.parentKeyResultId <-> KeyResult.objectiveId
+  for (const [model, field] of [
+    ["Artifact", "currentRevisionId"],
+    ["ReviewRequest", "currentRevisionId"],
+    ["Objective", "parentKeyResultId"],
+  ] as const) {
+    await write(async tx => {
+      const delegate = delegateFor(tx, model) as unknown as { updateMany?: (args: Row) => Promise<{ count: number }> }
+      if (typeof delegate.updateMany === "function") {
+        await delegate.updateMany({
+          where: { workspaceId: newWorkspaceId, [field]: { not: null } },
+          data: { [field]: null },
+        })
+      }
+    })
   }
   // Prisma emulates required relations (relationMode "prisma"), so a delete can be refused while another model
   // still points at the row (P2014). Repeat passes until everything is gone or no pass makes progress.

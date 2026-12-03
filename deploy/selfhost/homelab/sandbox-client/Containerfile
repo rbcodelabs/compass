@@ -1,0 +1,6 @@
+# The app image plus a podman-remote client named `podman` (AGENT_SANDBOX_DOCKER_BIN=podman). Built by bin/upgrade.sh.
+ARG BASE=localhost/compass-lan-test:current
+FROM ${BASE}
+USER root
+COPY podman /usr/local/bin/podman
+USER node

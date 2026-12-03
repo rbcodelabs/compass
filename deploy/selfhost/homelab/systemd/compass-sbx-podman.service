@@ -1,0 +1,13 @@
+[Unit]
+Description=Compass agent sandbox Podman API (isolated storage)
+Documentation=file://%h/compass-lan-test/RUNBOOK.md
+
+[Service]
+Environment=CONTAINERS_CONF=%h/compass-lan-test/sbx/containers.conf
+ExecStartPre=/usr/bin/mkdir -p %t/compass-sbx %t/compass-sbx-api %h/compass-lan-test/sbx/root /tmp/compass-sbx-copy
+ExecStart=/usr/bin/podman --root %h/compass-lan-test/sbx/root --runroot %t/compass-sbx system service --time=0 unix://%t/compass-sbx-api/podman.sock
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -163,7 +163,7 @@ function statusFromState(state: string | undefined): string {
   }
 }
 
-type Inspected = { name: string; status: string; labels: Record<string, string>; expiresAt: Date | undefined }
+type Inspected = { name: string; status: string; labels: Record<string, string>; expiresAt: Date | undefined; startedAt?: string }
 
 class DockerCommandHandle implements CommandHandle {
   private code: number | null = null
@@ -380,11 +380,11 @@ async function inspect(cli: ContainerCli, container: string, name: string): Prom
   }
   const parsed = JSON.parse(result.stdout.toString("utf8")) as {
     Name?: string
-    State?: { Status?: string }
+    State?: { Status?: string; StartedAt?: string }
     Config?: { Labels?: Record<string, string> | null }
   }
   const labels = parsed.Config?.Labels ?? {}
-  return { name: (parsed.Name ?? container).replace(/^\//, ""), status: statusFromState(parsed.State?.Status), labels, expiresAt: undefined }
+  return { name: (parsed.Name ?? container).replace(/^\//, ""), status: statusFromState(parsed.State?.Status), labels, expiresAt: undefined, startedAt: parsed.State?.StartedAt }
 }
 
 async function readDeadline(cli: ContainerCli, container: string): Promise<Date | undefined> {
@@ -469,5 +469,49 @@ export function createDockerSandboxProvider(opts?: { cli?: ContainerCli; env?: N
     isNotFound: (error) => error instanceof DockerSandboxNotFoundError,
     // A stopped container keeps its layers, so a saved disk cannot go missing underneath it the way a platform snapshot can.
     isSnapshotGone: () => false,
+  }
+}
+
+/**
+ * The sweeper's two persistent-stop hooks (lib/agent-sandbox-fence.ts) for this provider. A conversation sandbox is a container that is stopped,
+ * never removed, so its disk survives to the next turn; the "session" is one run of the container, identified by when it last started. A resume
+ * starts it again and changes that value, so a recorded stop can never be mistaken for a later run of the same container.
+ */
+export function createDockerPersistentStopHooks(opts?: { cli?: ContainerCli; env?: NodeJS.ProcessEnv }) {
+  const env = opts?.env ?? process.env
+  const cli = opts?.cli ?? spawnContainerCli(settings(env).bin)
+
+  async function look(name: string): Promise<Inspected | null> {
+    try {
+      return await inspect(cli, containerNameFor(name), name)
+    } catch (error) {
+      if (error instanceof DockerSandboxNotFoundError) return null
+      throw error
+    }
+  }
+
+  return {
+    /** Reads only. null: nothing to stop (never existed, or already stopped). */
+    async prepareStop(name: string): Promise<{ sessionId: string; stop: () => Promise<void> } | null> {
+      const info = await look(name)
+      if (!info || info.status === "stopped") return null
+      if (info.status !== "running" || !info.startedAt) throw new Error("Sandbox has not settled")
+      const sessionId = info.startedAt
+      return {
+        sessionId,
+        stop: async () => {
+          const result = await cli(["stop", "-t", "5", containerNameFor(name)])
+          if (result.code !== 0 && !isMissingContainer(result)) throw failure("stop sandbox", result)
+          const after = await look(name)
+          if (after && (after.status !== "stopped" || after.startedAt !== sessionId)) throw new Error("Sandbox pause has not been confirmed")
+        },
+      }
+    },
+
+    /** True only when the container that was stopped is still stopped: it exists, is not running, and has not been started since. */
+    async isQuiescent(name: string, sessionId: string): Promise<boolean> {
+      const info = await look(name)
+      return Boolean(info && info.status === "stopped" && info.startedAt === sessionId)
+    },
   }
 }

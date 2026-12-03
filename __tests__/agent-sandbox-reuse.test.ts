@@ -70,9 +70,10 @@ describe("agentSandboxReuseEnabled", () => {
 })
 
 describe("agentSandboxReuseEnabled under the docker provider", () => {
-  it("is OFF: reuse depends on the Vercel provider's persistent-stop confirmation", () => {
-    expect(agentSandboxReuseEnabled({ AGENT_SANDBOX_PROVIDER: "docker" })).toBe(false)
-    expect(agentSandboxReuseEnabled({ AGENT_SANDBOX_PROVIDER: " Docker ", AGENT_SANDBOX_REUSE: "1" })).toBe(false)
+  it("is ON by default (a conversation's container is stopped, not removed, between turns) and the kill switch still works", () => {
+    expect(agentSandboxReuseEnabled({ AGENT_SANDBOX_PROVIDER: "docker" })).toBe(true)
+    expect(agentSandboxReuseEnabled({ AGENT_SANDBOX_PROVIDER: " Docker ", AGENT_SANDBOX_REUSE: "1" })).toBe(true)
+    expect(agentSandboxReuseEnabled({ AGENT_SANDBOX_PROVIDER: "docker", AGENT_SANDBOX_REUSE: "0" })).toBe(false)
     expect(agentSandboxReuseEnabled({ AGENT_SANDBOX_PROVIDER: "vercel" })).toBe(true)
   })
 })
