@@ -76,6 +76,12 @@ async function credentialSourceForCap(prisma: AppPrismaClient, opts: UsageLimitO
   return model.ok ? (model.credentialSource ?? "claude-subscription") : null
 }
 
+/** Is the dollar cap enforced for this turn? Only api-key-only needs the credential, so the other modes never look it up. */
+async function spendCapEnforced(opts: UsageLimitOptions, env: Record<string, string | undefined>): Promise<boolean> {
+  const mode = resolveSpendCapMode(env)
+  return spendCapApplies(mode, mode === "api-key-only" ? await credentialSourceForCap(getPrisma(), opts, env) : null)
+}
+
 export type LimitResult = { allowed: true } | { allowed: false; reason: string }
 
 /** Same trailing-24h aggregate checkAgentUsageLimit reads, shared so the two cannot drift apart. */
@@ -109,16 +115,16 @@ async function trailingUsage(userId: string): Promise<{ turns: number; cost: num
  * Check whether `userId` may start another agent turn. Counts this user's
  * assistant turns and summed cost in the trailing 24h window.
  */
-export async function checkAgentUsageLimit(userId: string): Promise<LimitResult> {
+export async function checkAgentUsageLimit(userId: string, opts: UsageLimitOptions = {}): Promise<LimitResult> {
+  const env = opts.env ?? process.env
   const { turns, cost } = await trailingUsage(userId)
 
   const turnCap = maxTurnsPerWindow()
   if (turns >= turnCap) {
     return { allowed: false, reason: `Daily agent turn limit reached (${turnCap}/day). Try again tomorrow.` }
   }
-  const mode = resolveSpendCapMode(env)
   const costCap = maxCostUsdPerWindow()
-  if (cost >= costCap && spendCapApplies(mode, mode === "api-key-only" ? await credentialSourceForCap(prisma, opts, env) : null)) {
+  if (cost >= costCap && (await spendCapEnforced(opts, env))) {
     return { allowed: false, reason: `Daily agent spend limit reached ($${costCap}/day). Try again tomorrow.` }
   }
   return { allowed: true }
@@ -129,8 +135,11 @@ export async function checkAgentUsageLimit(userId: string): Promise<LimitResult>
  * planSubagentRun) by the same allowance checkAgentUsageLimit enforces. THROWS on a database error: the caller treats that as
  * "unknown" and runs without subagents rather than guessing.
  */
-export async function remainingAgentSpendUsd(userId: string): Promise<number> {
+export async function remainingAgentSpendUsd(userId: string, opts: UsageLimitOptions = {}): Promise<number> {
   const { cost } = await trailingUsage(userId)
+  // Where the dollar cap is not enforced (AGENT_SPEND_CAP_MODE), past spend does not reduce the allowance, or subagents would be
+  // switched off the moment the user crossed a cap that no longer applies to them.
+  if (!(await spendCapEnforced(opts, opts.env ?? process.env))) return maxCostUsdPerWindow()
   return Math.max(0, maxCostUsdPerWindow() - cost)
 }
 
