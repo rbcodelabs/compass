@@ -169,3 +169,44 @@ describe("AGENT_SPEND_CAP_MODE", () => {
     expect(await remainingAgentSpendUsd("u")).toBe(0)
   })
 })
+
+describe("capFraction (work an agent starts on its own stops short of the cap)", () => {
+  it("is the whole cap by default and for out-of-range values", async () => {
+    process.env.AGENT_MAX_TURNS_PER_DAY = "10"
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 9 }, _sum: { costUsd: 0 } })
+    for (const capFraction of [undefined, 1, 0, -1, 2, Number.NaN]) {
+      expect((await checkAgentUsageLimit("u", { capFraction })).allowed, String(capFraction)).toBe(true)
+    }
+  })
+
+  it("blocks on the turn count once the fraction of the cap is used, with a message that says why", async () => {
+    process.env.AGENT_MAX_TURNS_PER_DAY = "10"
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 8 }, _sum: { costUsd: 0 } })
+    expect((await checkAgentUsageLimit("u", { capFraction: 0.9 })).allowed).toBe(true)
+    const result = await checkAgentUsageLimit("u", { capFraction: 0.8 })
+    expect(result.allowed).toBe(false)
+    if (!result.allowed) expect(result.reason).toMatch(/Agent-started work stops at 80% of the daily agent turn limit \(10\/day\)/)
+    expect((await checkAgentUsageLimit("u")).allowed).toBe(true) // the same usage is fine for a person's own turn
+  })
+
+  it("blocks on spend once the fraction of the dollar cap is used, but not when the dollar cap does not apply", async () => {
+    process.env.AGENT_MAX_COST_USD_PER_DAY = "10"
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 1 }, _sum: { costUsd: 8.5 } })
+    const result = await checkAgentUsageLimit("u", { capFraction: 0.8 })
+    expect(result.allowed).toBe(false)
+    if (!result.allowed) expect(result.reason).toMatch(/80% of the daily agent spend limit \(\$10\/day\)/)
+    expect((await checkAgentUsageLimit("u")).allowed).toBe(true)
+    process.env.AGENT_SPEND_CAP_MODE = "off"
+    expect((await checkAgentUsageLimit("u", { capFraction: 0.8 })).allowed).toBe(true)
+  })
+
+  it("under api-key-only a workspace's own API key is still capped (the spawn path passes its workspace)", async () => {
+    process.env.AGENT_SPEND_CAP_MODE = "api-key-only"
+    process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 1 }, _sum: { costUsd: 9 } })
+    mockResolveWorkspaceModel.mockResolvedValue({ ok: true, provider: "anthropic", credentialSource: "workspace-api-key" })
+    expect((await checkAgentUsageLimit("u", { workspaceId: "w", capFraction: 0.8 })).allowed).toBe(false)
+    // Without the workspace the platform subscription is assumed and the dollar cap is skipped: why the spawn path must pass it.
+    expect((await checkAgentUsageLimit("u", { capFraction: 0.8 })).allowed).toBe(true)
+  })
+})
