@@ -26,6 +26,7 @@ import { followAfterCreate, mcpFollowActor } from "@/lib/following-hooks"
 import { isDocumentPilotWorkspace } from "@/lib/document-storage"
 import { documentMcpActor } from "@/lib/document-mcp-actor"
 import { normalizeCanvasContent } from "@/lib/json-canvas"
+import { normalizeBaseSpec } from "@/lib/base-spec"
 import type { DocType } from "@/lib/doc-types"
 import { allocateOneSeq, withSequenceTransaction } from "@/lib/work-item-sequence"
 
@@ -209,7 +210,7 @@ export async function getDoc({ docId }: { docId: string }) {
       ? `Parent: ${doc.parent.title} (${doc.parent.id})`
       : "Parent: (root)",
     `Updated: ${doc.updatedAt.toISOString()}`,
-    doc.docType !== "STANDARD" ? `Doc Type: ${doc.docType}${doc.docType === "CANVAS" ? " (content is a JSON Canvas 1.0 document)" : ""}` : null,
+    doc.docType !== "STANDARD" ? `Doc Type: ${doc.docType}${doc.docType === "CANVAS" ? " (content is a JSON Canvas 1.0 document)" : doc.docType === "BASE" ? " (content is an Obsidian .base YAML document)" : ""}` : null,
     doc.roadmapItemId ? `Linked Roadmap Item: ${doc.roadmapItemId}` : null,
     "",
   ].filter((line): line is string => line !== null)
@@ -325,6 +326,13 @@ export async function createDoc({
     if (!canvas.ok) return fail(canvas.error)
     canvasBody = canvas.content
   }
+  // BASE content is .base YAML, not markdown: a leading `---` is a YAML document
+  // marker, so skip frontmatter parsing. Blank content becomes a valid default Base.
+  if (effectiveDocType === "BASE") {
+    const base = normalizeBaseSpec(effectiveContent ?? "")
+    if (!base.ok) return fail(base.error)
+    canvasBody = base.content
+  }
 
   const { body, metadata } =
     canvasBody !== null
@@ -413,6 +421,11 @@ export async function updateDoc({
     const canvas = normalizeCanvasContent(content, { strictCards: true })
     if (!canvas.ok) return fail(canvas.error)
     canvasBody = canvas.content
+  }
+  if (existing.docType === "BASE" && content !== undefined) {
+    const base = normalizeBaseSpec(content)
+    if (!base.ok) return fail(base.error)
+    canvasBody = base.content
   }
 
   const { body, metadata } =

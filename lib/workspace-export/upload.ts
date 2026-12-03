@@ -1,6 +1,8 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { shouldUseLocalStorage, type ArtifactStorage } from "@/lib/artifact-storage"
+import { resolveStorageBackend } from "@/lib/storage/config"
 import { createDirectUpload, privateDirectUploadConfigured } from "@/lib/storage/direct-upload"
+import { privateUploadReceiptSecret } from "@/lib/storage/receipt-secrets"
 
 /**
  * Direct-to-Blob staging for workspace bundles. A bundle can be far larger than a serverless request body
@@ -18,7 +20,7 @@ const REPLAY_TTL_MS = 24 * 60 * 60 * 1000
 type Payload = { v: 1; uploadId: string; organizationId: string; userId: string; pathname: string; fileSize: number; expiresAt: number; replayExpiresAt?: number }
 
 function secret(): string {
-  const s = process.env.ARTIFACT_UPLOAD_RECEIPT_SECRET?.trim() || process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN?.trim()
+  const s = privateUploadReceiptSecret()
   if (!s) throw new Error("Workspace import uploads are not configured")
   return s
 }
@@ -26,6 +28,8 @@ const sign = (encoded: string) => createHmac("sha256", secret()).update(`workspa
 const stagingPath = (organizationId: string, uploadId: string) => `workspace-import-staging/${organizationId}/${uploadId}.zip`
 
 export function directUploadAvailable(): boolean {
+  // With the S3 backend selected the local disk is never used, so a DATABASE_URL (self-hosted Postgres) does not rule it out.
+  if (resolveStorageBackend() === "s3") return privateDirectUploadConfigured()
   return !shouldUseLocalStorage() && privateDirectUploadConfigured()
 }
 

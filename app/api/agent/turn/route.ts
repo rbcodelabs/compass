@@ -104,6 +104,7 @@ import {
 import { buildResumePrompt, commitAgentSession, isSessionUuid, planAgentSession } from "@/lib/agent-session"
 import { BoundedStderr } from "@/lib/agent-sandbox-stderr"
 import { buildAgentEnv, readEntryModules, readEntryScript, RUN_INFRA_GRACE_MS, workspaceFraming } from "@/lib/agent-run-sandbox"
+import { shouldStartRunChannel, startRunChannel } from "@/lib/agent-run-channel-runtime"
 import { authorColumn, loadConversationAttribution, type ConversationAttribution } from "@/lib/agent-attribution"
 import { labelUserTurn } from "@/lib/agent-author-label"
 import * as docFs from "@/lib/doc-fs"
@@ -917,6 +918,9 @@ export async function POST(request: NextRequest) {
       // QUEUED → RUNNING only now: before this, there was nothing to revoke or
       // stop, and a run that dies short of here is collected off `statusChangedAt`.
       await markAgentRunStarted({ prisma, runId: run.id, apiKeyId, sandboxName: runSandboxName })
+      // Experimental run channel (AGENT_RUN_CHANNEL=1): this container also reads the run's events over a WebSocket it opens to the
+      // sandbox. Needs the flag AND a provider handle that can host a run server; the Vercel handle has none, so nothing starts there.
+      if (shouldStartRunChannel(sandbox)) startRunChannel(run.id)
     } catch (error) {
       if (launchReservation && (!launchMayBeInFlight || (error instanceof Error && error.name === PERSISTENT_SANDBOX_LOOKUP_FAILED))) {
         await releasePersistentSandboxLaunch(prisma, conversationIdResolved, launchReservation).catch((releaseError) => {

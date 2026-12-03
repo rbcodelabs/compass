@@ -55,6 +55,13 @@ export interface CommandHandle {
 /** What the platform reports. Compared as plain strings by the reuse decision (lib/agent-sandbox-reuse.ts). */
 export type SandboxStatus = string
 
+/**
+ * Where and how to open a WebSocket to a run server inside a sandbox.
+ * Everything provider-specific stays behind this value: the URL shape, the port, any header names and the credentials they carry.
+ * Compass opens the socket with exactly these and adds only the query parameters of its own protocol.
+ */
+export type RunChannelEndpoint = { url: string; headers: Record<string, string> }
+
 export interface SandboxHandle {
   readonly name: string
   readonly status: SandboxStatus
@@ -70,6 +77,13 @@ export interface SandboxHandle {
   writeFiles(files: Array<{ path: string; content: string | Uint8Array }>, opts?: { signal?: AbortSignal }): Promise<void>
   /** Null when the file does not exist. */
   readFileToBuffer(file: { path: string }): Promise<Buffer | null>
+
+  /**
+   * The run channel's address: the app opens a WebSocket here and reads the run's events from it. Optional: a provider whose
+   * sandboxes cannot host a run server (Vercel Sandbox) leaves it out, and the run keeps the HTTP-callback model. Credentials
+   * are minted per call, so call it for each connection attempt.
+   */
+  runChannel?(): Promise<RunChannelEndpoint>
 
   /** Add to the platform lifetime. */
   extendTimeout(durationMs: number): Promise<void>

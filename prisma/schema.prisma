@@ -3179,6 +3179,21 @@ model AgentSandboxGeneration {
   @@map("agent_sandbox_generations")
 }
 
+/// Which app container currently reads a run's events over the run channel (experimental, lib/agent-run-channel.ts).
+/// No relation to AgentRun on purpose: the table has no foreign key (Aurora DSQL), run_id is validated in code.
+model AgentRunChannel {
+  runId     String   @id @map("run_id") @db.Uuid
+  ownerId   String   @map("owner_id") @db.VarChar(100)
+  /// Fences the connection: the sandbox's run server honors only the highest epoch it has seen for a run.
+  epoch     Int      @default(1)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @map("updated_at")
+
+  @@index([expiresAt], map: "idx_agent_run_channels_expires")
+  @@map("agent_run_channels")
+}
+
 /// One durable, detachable agent turn. The sandbox owns execution and
 /// reports back over an authenticated callback; this row owns the *lifecycle*
 /// (status, lease, deadline, cleanup handles) so a turn survives the browser

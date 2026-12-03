@@ -1,3 +1,5 @@
+import { isPublicFilePath } from "@/lib/public-file-keys"
+
 /**
  * Paths that are reachable without a signed-in session.
  *
@@ -38,6 +40,8 @@ export function isPublicPath(pathname: string): boolean {
     // entire point of a login page.
     pathname === "/preview-login" ||
     pathname === "/api/preview-login/start" ||
+    // Self-hosted LAN sign-in (lib/lan-signin.ts): 404s before any work unless COMPASS_LAN_SIGNIN=1 passes every safety gate.
+    pathname === "/api/lan-signin" ||
     pathname === "/" ||
     // Public legal pages required for Google OAuth verification. Exact paths,
     // not prefixes, so /privacy/anything and /privacyx stay behind login.
@@ -147,6 +151,10 @@ export function isPublicPath(pathname: string): boolean {
     // unless COMPASS_UI_REGISTRY=1; keeping the route public makes the enabled
     // registry deterministic and independent of session/database fixtures.
     pathname === "/ui" ||
+    // S3-backend stand-in for a public Blob URL (feedback attachments, embed screenshots, branding logo). Exactly the key
+    // shapes the server mints, each with a random UUID -- not a prefix, so /api/files/public/<anything else> and every other
+    // /api/files/* path stay behind login. The handler re-validates, and answers 404 unless COMPASS_STORAGE_BACKEND=s3.
+    isPublicFilePath(pathname) ||
     // Chain graph renderer benchmark: synthetic data only, no database or session. The page itself returns 404 unless
     // NODE_ENV=development or COMPASS_CHAIN_GRAPH_BENCH=1 (same posture as the UI registry above).
     pathname === "/chain-graph-bench" ||

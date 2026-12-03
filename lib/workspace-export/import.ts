@@ -1,5 +1,5 @@
-import { configuredBlobStoreHostname } from "@/lib/feedback-attachments"
 import { copyPublicImportAsset } from "./public-import-asset"
+import { importProviderIdentity } from "./provider-identity"
 import { parseOwnedFeedbackKey } from "@/lib/feedback-attachment-ownership"
 import { FEEDBACK_ATTACHMENT_ALLOWED_MIME_TYPES, FEEDBACK_ATTACHMENT_MAX_FILE_BYTES } from "@/lib/feedback-attachment-rules"
 import { ImportOwnershipChanged } from "./lease"
@@ -313,6 +313,10 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
   const sourceWorkspaceId = manifest.source.workspaceId
 
   const verifiedAssets = new Set<string>()
+  const declaredPrivateBlobs = new Set<string>()
+  const warnOnce = (message: string) => {
+    if (!warnings.includes(message)) warnings.push(message)
+  }
   const dropped: Record<string, number> = {}
   const deduped: Record<string, number> = {}
   const droppedIds = new Set<string>()
@@ -341,7 +345,21 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
             ? capabilityPackArtifactPath(value, row.artifactSha256)
             : confineStoragePath(pathRule.store, value, sourceWorkspaceId, newWorkspaceId, rewriteText)
         if (opts.journal && confined && pathRule.store !== "pack" && !verifiedAssets.has(pathRule.store + "/" + confined)) {
-          throw new WorkspaceImportError("Missing verified private asset for " + model + "." + name)
+          const assetKey = pathRule.store + "/" + confined
+          if (declaredPrivateBlobs.has(assetKey)) {
+            throw new WorkspaceImportError("Missing verified private asset for " + model + "." + name)
+          }
+          // Not declared in manifest.blobs (omitted at export time because the source file was missing):
+          // never persist an unverified private path; apply PATH_COLUMNS.invalid and record a warning.
+          if (pathRule.invalid === "null") {
+            row[name] = null
+            referencesCleared++
+            warnOnce(`Cleared ${model}.${name} because its file was not included in the bundle`)
+          } else {
+            unresolvable = true
+            warnOnce(`Skipped ${model} row because its ${name} file was not included in the bundle`)
+          }
+          continue
         }
         if (confined) row[name] = confined
         else if (pathRule.invalid === "null") {
@@ -442,14 +460,15 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
         warnings.push(`Skipped blob with unknown store ${String(b.store)}`)
         continue
       }
-      const data = reader.read(blobEntry(b.store, b.key))
-      if (!data) {
-        warnings.push(`Bundle is missing blob ${b.store}/${b.key}`)
-        continue
-      }
       const target = confineStoragePath(b.store, b.key, sourceWorkspaceId, newWorkspaceId, rewritePath)
       if (!target) {
         warnings.push(`Skipped blob ${b.store}/${b.key}: it is not under the source workspace's own storage prefix`)
+        continue
+      }
+      declaredPrivateBlobs.add(b.store + "/" + target)
+      const data = reader.read(blobEntry(b.store, b.key))
+      if (!data) {
+        warnings.push(`Bundle is missing blob ${b.store}/${b.key}`)
         continue
       }
       const storage = b.store === "research" ? opts.blobs.research : opts.blobs.artifact
@@ -549,7 +568,7 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
             const key = `feedback/${newWorkspaceId}/${deriveId(importKey, `fb:${raw.id}`)}-${filename}`
             const journal = opts.journal
             if (journal) {
-              row.url = await copyPublicImportAsset(opts.blobs, journal, key, data, contentType, configuredBlobStoreHostname(), providerIO)
+              row.url = await copyPublicImportAsset(opts.blobs, journal, key, data, contentType, importProviderIdentity("feedback"), providerIO)
             } else {
               row.url = await providerIO(() => opts.blobs.putPublic(key, data, contentType))
               uploaded.push({ store: "feedback", key: row.url as string })

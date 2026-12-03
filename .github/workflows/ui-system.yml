@@ -6,6 +6,8 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Node heap for typecheck, lint, build and unit tests is owned by scripts/run-gate.mjs (called from the package.json scripts), not by
+# NODE_OPTIONS here, so GitHub CI, tq and local runs all get the same value. Do not re-add NODE_OPTIONS to these jobs.
 jobs:
   lint:
     runs-on: ubuntu-latest

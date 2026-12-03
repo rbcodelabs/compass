@@ -531,6 +531,14 @@ export async function stopSandboxByName(name: string): Promise<void> {
   await provider.stopByName(name)
 }
 
+/**
+ * Look a sandbox up by name through the active provider, for a caller that holds only the name (a run-event reader,
+ * which may be adopting a run another container started). `resume: false` never starts a stopped sandbox.
+ */
+export async function getSandboxByName(name: string, opts?: { resume?: boolean }): Promise<SandboxHandle> {
+  return provider.getByName(name, opts)
+}
+
 /** The platform-reported state the reuse decision reads. A handle with no session reads as not running. */
 function describeSandbox(sandbox: SandboxHandle): ExistingSandboxState {
   try {

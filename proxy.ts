@@ -2,6 +2,15 @@ import { auth } from "@/auth";
 import { isPublicPath } from "@/lib/route-access";
 import { safeCallbackUrl } from "@/lib/safe-callback-url";
 import { NextResponse } from "next/server";
+import {
+  LAN_CSRF_COOKIE,
+  LAN_CSRF_MAX_AGE_SECONDS,
+  LAN_CSRF_REQUEST_HEADER,
+  isLanSigninEnabled,
+  isWellFormedLanCsrfToken,
+  newLanCsrfToken,
+  readCookie,
+} from "@/lib/lan-signin";
 import { parseTicketPath, previewHost, ticketPrefixFromReferer } from "@/lib/v0-preview-proxy";
 
 // Next.js 16: proxy.ts runs in Node.js (not Edge), so we can use the full
@@ -31,6 +40,26 @@ export const proxy = auth((req) => {
     return new NextResponse("Not found", { status: 404, headers: { "cache-control": "private, no-store" } })
   }
 
+  // Self-hosted LAN sign-in: issue the double-submit CSRF cookie for the /login form (lib/lan-signin.ts). The token is also forwarded to
+  // the render in a request header because the page cannot see a cookie set by this same response. Any client-sent copy is overwritten.
+  if (pathname === "/login" && isLanSigninEnabled()) {
+    const existing = readCookie(req.headers.get("cookie"), LAN_CSRF_COOKIE)
+    const token = isWellFormedLanCsrfToken(existing) ? existing : newLanCsrfToken()
+    const headers = new Headers(req.headers)
+    headers.set(LAN_CSRF_REQUEST_HEADER, token)
+    const response = NextResponse.next({ request: { headers } })
+    const proto = (req.headers.get("x-forwarded-proto") ?? req.nextUrl.protocol).split(",")[0].trim().replace(/:$/, "")
+    response.cookies.set(LAN_CSRF_COOKIE, token, {
+      httpOnly: true,
+      secure: proto === "https",
+      sameSite: "lax",
+      path: "/",
+      maxAge: LAN_CSRF_MAX_AGE_SECONDS,
+    })
+    response.headers.set("Cache-Control", "private, no-store")
+    return response
+  }
+
   if (!isLoggedIn && !isPublicPath(pathname)) {
     const loginUrl = new URL("/login", req.nextUrl)
     // Preserve where the visitor was actually going. /oauth/authorize carries
@@ -47,7 +76,14 @@ export const proxy = auth((req) => {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico).*)",
+    // Workspace import accepts multipart ZIP bundles up to 512 MB on self-hosted
+    // deployments (where direct-to-Blob upload is unavailable). Next.js buffers
+    // matched proxy requests in RAM and silently truncates them at 10 MB by
+    // default (experimental.proxyClientMaxBodySize), breaking req.formData().
+    // Every route under /api/workspace-import/ only exports POST and enforces
+    // resolveOrgAdmin() + auth() directly, so excluding it avoids both truncation
+    // and double-buffering large bundles in memory without weakening auth.
+    "/((?!_next/static|_next/image|favicon.ico|api/workspace-import/).*)",
     // The preview host must also see /_next/static, /favicon.ico etc.: a framed v0
     // app requests them root-relative and they are recovered from the Referer.
     { source: "/:path*", has: [{ type: "host", value: "v0-preview\\..+" }] },
