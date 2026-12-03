@@ -1,0 +1,37 @@
+{
+  // Used ONLY by `next build` (next.config.ts -> typescript.tsconfigPath). It type-checks the deployed app and whatever the app
+  // imports, and leaves out tests, e2e and scripts, which `next build` has no reason to check (measured: TS phase -37%, build
+  // peak process -26%; see the PR that added this file).
+  //
+  // This is NOT the type-check gate. `pnpm typecheck` (tsc --noEmit on tsconfig.json) still checks every file, including all of
+  // the excluded ones, and stays a required gate. Do not point `pnpm typecheck` at this file, and keep this file's exclude list
+  // limited to non-app code so the two never drift apart in the other direction.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // Separate build-info file so this project's incremental cache never collides with tsconfig.json's.
+    "tsBuildInfoFile": "./.next/cache/tsconfig.app.tsbuildinfo"
+  },
+  // `include` and `exclude` replace (not merge with) the base config's.
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    "**/*.mts"
+  ],
+  "exclude": [
+    "node_modules",
+    "demo",
+    "__tests__",
+    "**/__tests__",
+    "e2e",
+    "scripts",
+    "**/*.test.ts",
+    "**/*.test.tsx",
+    "**/*.spec.ts",
+    "**/*.spec.tsx",
+    "vitest.config.ts",
+    "playwright*.config.ts"
+  ]
+}
