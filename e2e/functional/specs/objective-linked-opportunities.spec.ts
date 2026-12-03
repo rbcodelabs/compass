@@ -145,8 +145,10 @@ test("20 linked rows are bounded, scrollable and sorted by raw score with unscor
   const directScored = await createOpportunity(`${TAG} opp direct 250`, 250, seed.modelId);
   const directUnscored = await createOpportunity(`${TAG} opp u-1 direct`, null, seed.modelId);
   const both = await createOpportunity(`${TAG} opp both`, 100, seed.modelId);
-  await pointAt(both.id, keyResult.id, objective.id);
+  // "Both" must be linked directly FIRST: once the Key Result pointer derives the link, the standard dialog (rightly) no longer offers
+  // an objective the opportunity already has, so the direct link would be impossible to add afterwards.
   for (const o of [directScored, directUnscored, both]) await linkViaPicker(page, base, o.id, `${TAG} busy objective`);
+  await pointAt(both.id, keyResult.id, objective.id);
 
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`${base}/okrs?detail=${encodeURIComponent(`objective:${objective.id}`)}`);
