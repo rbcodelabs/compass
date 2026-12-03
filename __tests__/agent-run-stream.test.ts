@@ -268,3 +268,50 @@ describe("plan and subagents", () => {
     ])
   })
 })
+
+describe("subagent summary events", () => {
+  const summary = (overrides: Record<string, unknown> = {}) => ({
+    type: "subagent",
+    subagent: { id: "tool-1", label: "Check roadmap", agentType: "compass-reader", status: "done", durationMs: 4200, costUsd: 0.12, summary: "Found 3 items.", untrusted: true, ...overrides },
+  })
+  const spawn = sdk({ type: "tool_use", id: "tool-1", name: "Agent", input: { description: "Check roadmap", subagent_type: "compass-reader" } })
+
+  it("attaches the report to the subagent the Agent call created and settles its status", () => {
+    const state = fold([spawn, summary({ status: "running", summary: "" }), summary()])
+    expect(state.subagents).toHaveLength(1)
+    expect(state.subagents[0]).toMatchObject({ id: "tool-1", status: "done", report: { status: "done", durationMs: 4200, costUsd: 0.12, summary: "Found 3 items." } })
+  })
+
+  it("creates the card when the report arrives before the tool_use, and the later tool_use does not duplicate it", () => {
+    const state = fold([summary(), spawn])
+    expect(state.subagents).toHaveLength(1)
+    expect(state.subagents[0]).toMatchObject({ description: "Check roadmap", agentType: "compass-reader", report: { status: "done" } })
+  })
+
+  it("maps failed and stopped to the error status", () => {
+    expect(fold([spawn, summary({ status: "failed" })]).subagents[0].status).toBe("error")
+    expect(fold([spawn, summary({ status: "stopped" })]).subagents[0].status).toBe("error")
+  })
+
+  it("is replay-safe: folding the same events twice gives the same state", () => {
+    const events = [spawn, summary({ status: "running", summary: "" }), summary()]
+    expect(fold([...events, ...events])).toEqual(fold(events))
+  })
+
+  it("re-sanitizes the text and ignores malformed events instead of throwing", () => {
+    const state = fold([spawn, summary({ summary: "ok\u001b[31m" + "x".repeat(5000) })])
+    expect(state.subagents[0].report?.summary).not.toContain("\u001b")
+    expect(state.subagents[0].report!.summary.length).toBeLessThan(1600)
+    for (const bad of [{ type: "subagent" }, { type: "subagent", subagent: null }, { type: "subagent", subagent: { id: 5 } }, summary({ id: "" }), summary({ status: "weird" })]) {
+      expect(fold([bad])).toBe(emptyAgentTurnState)
+    }
+    const odd = fold([summary({ durationMs: -5, costUsd: "free" })])
+    expect(odd.subagents[0].report).toMatchObject({ durationMs: 0 })
+    expect(odd.subagents[0].report?.costUsd).toBeUndefined()
+  })
+
+  it("leaves a turn with no subagent events exactly as before", () => {
+    const state = fold([spawn])
+    expect(state.subagents[0].report).toBeUndefined()
+  })
+})

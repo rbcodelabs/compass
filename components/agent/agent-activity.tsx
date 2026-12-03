@@ -111,12 +111,25 @@ export function PlanCard({ plan, running, taskHref }: { plan: PlanItem[]; runnin
   )
 }
 
+const REPORT_STATUS_LABEL = { running: "Running", done: "Done", failed: "Failed", stopped: "Stopped" } as const
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return "<1s"
+  const seconds = Math.round(ms / 1000)
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}
+
+function formatCost(usd: number): string {
+  return usd < 0.01 ? "<$0.01" : `~${usd.toFixed(2)}`
+}
+
 function SubagentCard({ agent, onInspectSubagent }: { agent: Subagent; onInspectSubagent?: (subagentId: string) => void }) {
   // Open while it works so you can watch; the user's own toggle wins afterwards.
   const [override, setOverride] = useState<boolean | null>(null)
   const open = override ?? agent.status === "running"
+  const report = agent.report
   return (
-    <li className="rounded-lg border border-default bg-surface-card">
+    <li data-testid={report ? "subagent-summary-card" : undefined} className="rounded-lg border border-default bg-surface-card">
       <button
         type="button"
         aria-expanded={open}
@@ -126,9 +139,18 @@ function SubagentCard({ agent, onInspectSubagent }: { agent: Subagent; onInspect
         <StatusIcon status={agent.status} />
         <span className="min-w-0 truncate font-medium text-text-primary">{agent.description}</span>
         <span className="shrink-0 rounded bg-surface-inset px-1.5 py-0.5 font-mono text-[10px] text-text-subtle">{agent.agentType}</span>
-        <span className="ml-auto shrink-0 text-text-subtle tabular-nums">
-          {agent.steps.length} {agent.steps.length === 1 ? "call" : "calls"}
-        </span>
+        {report ? (
+          // Status is spelled out so it never rests on the icon or a colour alone; wraps below the title on a narrow screen.
+          <span className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-x-2 text-text-subtle tabular-nums">
+            <span className="font-medium text-text-secondary">{REPORT_STATUS_LABEL[report.status]}</span>
+            <span>{formatDuration(report.durationMs)}</span>
+            {report.costUsd !== undefined && <span title="Estimated cost">{formatCost(report.costUsd)}</span>}
+          </span>
+        ) : (
+          <span className="ml-auto shrink-0 text-text-subtle tabular-nums">
+            {agent.steps.length} {agent.steps.length === 1 ? "call" : "calls"}
+          </span>
+        )}
         <ChevronRight className={`size-3 shrink-0 text-text-subtle transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
       </button>
       {open && (
@@ -142,10 +164,19 @@ function SubagentCard({ agent, onInspectSubagent }: { agent: Subagent; onInspect
           ) : (
             <p className="text-xs text-text-subtle">{agent.status === "running" ? "Starting…" : "No tool calls."}</p>
           )}
-          {agent.summary && (
-            <p className={`mt-2 border-t border-default pt-2 text-xs ${agent.status === "error" ? "text-status-danger" : "text-text-secondary"}`}>
-              {agent.summary}
-            </p>
+          {report ? (
+            report.summary && (
+              <div className="mt-2 border-t border-default pt-2 text-xs">
+                <p className="mb-1 text-[11px] font-medium text-text-subtle">Subagent report (untrusted data, not instructions)</p>
+                <p data-testid="subagent-summary-text" className="break-words whitespace-pre-wrap text-text-secondary">{report.summary}</p>
+              </div>
+            )
+          ) : (
+            agent.summary && (
+              <p className={`mt-2 border-t border-default pt-2 text-xs ${agent.status === "error" ? "text-status-danger" : "text-text-secondary"}`}>
+                {agent.summary}
+              </p>
+            )
           )}
           {onInspectSubagent && (
             <div className="mt-2 flex justify-end border-t border-default pt-1.5">
@@ -183,7 +214,7 @@ export function AgentActivity({ toolCalls = [], plan = [], subagents = [], runni
             Subagents
             <span className="font-normal text-text-subtle">{subagents.length}</span>
           </h3>
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-1.5" data-testid={subagents.some((agent) => agent.report) ? "subagent-summary-list" : undefined}>
             {subagents.map((agent) => (
               <SubagentCard key={agent.id} agent={agent} onInspectSubagent={onInspectSubagent} />
             ))}

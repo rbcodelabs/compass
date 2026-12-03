@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 const mockAgentMessage = { aggregate: vi.fn() }
 vi.mock("@/lib/db", () => ({ default: () => ({ agentMessage: mockAgentMessage }) }))
 
-import { checkAgentUsageLimit } from "@/lib/agent-limits"
+import { checkAgentUsageLimit, remainingAgentSpendUsd } from "@/lib/agent-limits"
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -55,5 +55,26 @@ describe("checkAgentUsageLimit", () => {
   it("treats a null cost sum as zero", async () => {
     mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 0 }, _sum: { costUsd: null } })
     expect(await checkAgentUsageLimit("user-1")).toEqual({ allowed: true })
+  })
+})
+
+describe("remainingAgentSpendUsd", () => {
+  it("is the daily allowance minus the trailing spend, from the same aggregate the limit uses", async () => {
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 3 }, _sum: { costUsd: 4 } })
+    expect(await remainingAgentSpendUsd("user-1")).toBe(6)
+    expect(mockAgentMessage.aggregate.mock.calls[0][0].where.OR).toEqual([{ authorUserId: "user-1" }, { authorUserId: null, conversation: { userId: "user-1" } }])
+  })
+
+  it("honours AGENT_MAX_COST_USD_PER_DAY and never goes negative", async () => {
+    process.env.AGENT_MAX_COST_USD_PER_DAY = "2"
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 3 }, _sum: { costUsd: 5 } })
+    expect(await remainingAgentSpendUsd("user-1")).toBe(0)
+    mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 0 }, _sum: { costUsd: null } })
+    expect(await remainingAgentSpendUsd("user-1")).toBe(2)
+  })
+
+  it("throws on a database error so the caller can fail closed", async () => {
+    mockAgentMessage.aggregate.mockRejectedValue(new Error("connection reset"))
+    await expect(remainingAgentSpendUsd("user-1")).rejects.toThrow("connection reset")
   })
 })
