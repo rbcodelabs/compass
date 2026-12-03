@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
-import type { PrismaClient } from "@prisma/client"
+import type { Prisma, PrismaClient } from "@prisma/client"
 
 const holder = vi.hoisted(() => ({ client: null as unknown }))
 vi.mock("@/lib/db", () => ({ default: () => holder.client }))
@@ -41,9 +41,9 @@ describe.skipIf(!databaseUrl)("write_doc kind and list_docs against a real datab
     await pool.query(`CREATE SCHEMA "${schema}"`)
     const replay = await replayAllMigrations(pool, schema)
     expect(replay.status, JSON.stringify(await replay.json())).toBe(200)
-    const { PrismaClient: Client } = await import("@prisma/client")
+    const { PrismaClient } = await import("@prisma/client")
     const { PrismaPg } = await import("@prisma/adapter-pg")
-    prisma = new Client({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
     holder.client = prisma
     await pool.query(`INSERT INTO "${schema}".organizations (id, name, slug) VALUES ($1, 'Kind Org', 'kind-org')`, [orgId])
     await pool.query(`INSERT INTO "${schema}".workspaces (id, organization_id, name, slug) VALUES ($1, $2, 'Kind Workspace', 'kind-workspace')`, [workspaceId, orgId])

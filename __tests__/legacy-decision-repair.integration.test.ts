@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { PrismaPg } from "@prisma/adapter-pg"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { applyMigrations } from "@/lib/migrations/runner"
@@ -15,7 +15,7 @@ run("legacy decision repair PostgreSQL transaction", () => {
   const schema = `legacy_repair_${randomUUID().replaceAll("-", "")}`
   const sourceFingerprint = "e".repeat(64)
   const pool = new Pool({ connectionString: databaseUrl, max: 2 })
-  const prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+  const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
 
   beforeAll(async () => {
     await pool.query(`CREATE SCHEMA "${schema}"`)

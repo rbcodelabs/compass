@@ -34,6 +34,7 @@ class VercelCommandHandle implements CommandHandle {
 }
 
 /** Vercel Sandbox behind the provider-neutral handle. Behavior is a move of what callers did inline, not a change. */
+/** No `exposePort`: a Vercel sandbox cannot host the tunnel server (it has no run channel either). See SandboxHandle.exposePort. */
 class VercelSandboxHandle implements SandboxHandle {
   constructor(private readonly sandbox: Sandbox) {}
 

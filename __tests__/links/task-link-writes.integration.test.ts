@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AppPrismaClient } from "@/lib/db";
+import type { Prisma } from "@prisma/client"
 
 const holder = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/db", () => ({ default: () => holder.client }));
@@ -64,7 +65,7 @@ describe.skipIf(!databaseUrl)("task link writers against a real Prisma client", 
     await q(`INSERT INTO {S}.agent_conversations (id, workspace_id, user_id, created_at, updated_at) VALUES ($1,$2,$3,now(),now())`, [convA, WS_A, user]);
     const { PrismaClient } = await import("@prisma/client");
     const { PrismaPg } = await import("@prisma/adapter-pg");
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient;
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient;
     holder.client = prisma;
   }, 240_000);
 

@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { Pool } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { getActiveSchema } from "./schema";
@@ -109,7 +109,7 @@ export function createBasePrismaClient(): PrismaClient {
       require("@vercel/functions").attachDatabasePool(pool);
     }
     const adapter = new PrismaPg(pool, { schema });
-    return new PrismaClient({ adapter });
+    return new PrismaClient<Prisma.PrismaClientOptions>({ adapter });
   }
 
   // ── Vercel / Aurora DSQL path ─────────────────────────────────────────────
@@ -152,7 +152,7 @@ export function createBasePrismaClient(): PrismaClient {
   attachDatabasePool(pool);
 
   const adapter = new PrismaPg(pool, { schema });
-  return new PrismaClient({ adapter });
+  return new PrismaClient<Prisma.PrismaClientOptions>({ adapter });
 }
 
 /**
