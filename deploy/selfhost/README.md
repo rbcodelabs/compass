@@ -39,6 +39,17 @@ Take a backup first. Migrations are forward-only; no down path.
 
 `./backup.sh` writes `pg_dump -Fc` files to `/srv/compass/backups` (14 days). Schedule: `0 3 * * * /srv/compass/src/deploy/selfhost/backup.sh`. Restore: `docker compose exec -T db pg_restore -U compass -d compass --clean < file.dump`. Also snapshot the VM in Proxmox before upgrades.
 
+## Agent runs in containers (Phase 2, opt-in)
+
+Set `AGENT_SANDBOX_PROVIDER=docker` to run agent turns in local containers (code: `lib/sandbox-provider-docker.ts`, PR #652, which must merge after #642). Setup is in `docs/content/27-agent-runs.md`; the base image is `deploy/agent-sandbox/Dockerfile`.
+
+> **Warning: single operator, private network only.**
+> - Containers **share the host kernel**; this is not the isolation of a microVM.
+> - The app needs the container runtime. **Giving the app container the Docker socket (or `DOCKER_HOST`) is root-equivalent on this VM.** Anything that can make the app run code can take over the host.
+> - Do not enable it for a deployment that serves other users, or one reachable from the internet.
+
+**Egress is fail-closed.** Agent runs request a hostname allowlist, which Docker cannot enforce, so the provider **refuses to boot** (`DockerEgressUnenforceableError`) until you set `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted`. Setting it is a deliberate decision that agents on this host may reach any destination the VM can reach (including your LAN); the app logs a warning once. Leave it unset until you have accepted that.
+
 ## Not included yet
 
 - Agent runs, background sweeper (`/api/cron/agent-run-sweeper`; will be a systemd timer using `CRON_SECRET`), Vercel Blob features (artifacts, agent sessions, research uploads) need Phase 2 work or stay disabled.
