@@ -3,6 +3,8 @@ import { hostname } from "node:os"
 import { del, get, put } from "@vercel/blob"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { resolveStorageBackend } from "@/lib/storage/config"
+import { createS3Storage, s3ProviderIdentity } from "@/lib/storage/s3"
 
 export interface ArtifactStorage {
   /**
@@ -16,6 +18,12 @@ export interface ArtifactStorage {
     options?: { overwrite?: boolean },
   ): Promise<{ pathname: string; created?: boolean }>
   get(pathname: string): Promise<Uint8Array | null>
+  /**
+   * Streaming read: the object is never buffered here, so a large file is not subject to the memory limits of reading it
+   * whole. `size` is the stored length when the backend knows it. Null when the object does not exist. Optional: only
+   * the S3 backend provides it today, so callers must handle its absence.
+   */
+  getStream?(pathname: string): Promise<{ stream: ReadableStream<Uint8Array>; size: number | null } | null>
   del(pathname: string): Promise<void>
 }
 
@@ -99,6 +107,8 @@ export function shouldUseLocalStorage(): boolean {
 /** Local development uses private filesystem storage; deployed environments
  * use authenticated private Vercel Blob. The interface is injected in tests. */
 function rawArtifactStorage(): ArtifactStorage {
+  // Explicit opt-in only (COMPASS_STORAGE_BACKEND=s3). Unset leaves everything below exactly as it was.
+  if (resolveStorageBackend() === "s3") return createS3Storage("artifacts")
   if (shouldUseLocalStorage()) return localStorage
   // Resolve only for actual I/O, so deleting a workspace without HTML artifacts
   // does not require Blob configuration. Never inherit the public image token.
@@ -119,6 +129,7 @@ export function getCapabilityPackArtifactStorage(): ArtifactStorage {
 }
 
 function rawResearchStorage(): ArtifactStorage {
+  if (resolveStorageBackend() === "s3") return createS3Storage("research")
   if (shouldUseLocalStorage()) return localStorage
   const token = process.env.RESEARCH_BLOB_READ_WRITE_TOKEN?.trim()
   if (!token) throw new Error("Research Blob storage is not configured")
@@ -144,6 +155,7 @@ export function agentSessionStorageConfigured(): boolean {
 
 
 export function privateProviderIdentity(store: "artifact" | "research") {
+  if (resolveStorageBackend() === "s3") return s3ProviderIdentity(store)
   if (shouldUseLocalStorage()) return { provider: "disk", namespace: hostname() + ":" + LOCAL_ROOT }
   const token = store === "artifact" ? process.env.ARTIFACT_BLOB_READ_WRITE_TOKEN : process.env.RESEARCH_BLOB_READ_WRITE_TOKEN
   const id = token?.trim().match(/^vercel_blob_rw_([a-zA-Z0-9-]+)_/i)?.[1]
@@ -176,6 +188,7 @@ function mappedStorage(provider: ArtifactStorage, store: "artifact" | "research"
       return provider.put(path, bytes, contentType, options)
     },
     async get(path) { return provider.get((await resolve(path))?.path ?? path) },
+    ...(provider.getStream ? { async getStream(path: string) { return provider.getStream!((await resolve(path))?.path ?? path) } } : {}),
     async del(path) { await provider.del((await resolve(path))?.path ?? path) },
   }
 }
