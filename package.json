@@ -57,7 +57,7 @@
     "@fontsource-variable/source-serif-4": "^5.3.1",
     "@fontsource-variable/space-grotesk": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",
-    "@modelcontextprotocol/sdk": "1.26.0",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@prisma/adapter-pg": "^7.5.0",
     "@prisma/client": "^7.5.0",
     "@rbcodelabs/geode-headless": "0.1.0",
