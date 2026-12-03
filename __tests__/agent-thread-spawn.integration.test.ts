@@ -66,8 +66,12 @@ describe.skipIf(!databaseUrl)("start_agent_thread guardrails on a real database"
     return { credentialId, runId: run.id }
   }
   const actorFor = (credentialId: string, agentId: string, workspaceId = ids.ws) => ({ purpose: "AGENT_TURN" as const, userId: ids.person, agentId, credentialId, scopeWorkspaceId: workspaceId })
-  const call = (actor: ReturnType<typeof actorFor>, input: { prompt?: string; agentId?: string; workspaceId?: string } = {}, env?: Record<string, string | undefined>) =>
-    runWithMcpActor(actor, () => startAgentThread({ workspaceId: input.workspaceId ?? ids.ws, prompt: input.prompt ?? "Audit the access checks", ...(input.agentId ? { agentId: input.agentId } : {}) }, deps(env)))
+  const call = async (actor: ReturnType<typeof actorFor>, input: { prompt?: string; agentId?: string; workspaceId?: string } = {}, env?: Record<string, string | undefined>) => {
+    const result = await runWithMcpActor(actor, () => startAgentThread({ workspaceId: input.workspaceId ?? ids.ws, prompt: input.prompt ?? "Audit the access checks", ...(input.agentId ? { agentId: input.agentId } : {}) }, deps(env)))
+    // Printed for every refusal so an unexpected one names its reason in the job log (a bare "expected false to be true" does not).
+    if (!result.structuredContent.ok) process.stderr.write("[spawn-integration] refused: " + result.structuredContent.message + "\n")
+    return result
+  }
   const code = (result: { structuredContent: { data?: unknown } }) => (result.structuredContent.data as { code?: string } | null)?.code
   const counts = async () => ({
     conversations: await prisma.agentConversation.count(),
