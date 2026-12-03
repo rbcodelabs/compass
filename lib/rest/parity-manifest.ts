@@ -1,7 +1,7 @@
 /** Auditable MCP → REST ledger. It documents parity but never drives routing. */
 export const MCP_PARITY_CATALOG = {
-  toolCount: 238,
-  sortedToolNamesSha256: "0d4a4a58f6188692e13b475e7020ec5ef3c81db6a4b5a5d65a4844f458004b0f",
+  toolCount: 239,
+  sortedToolNamesSha256: "87e7a17546768cfe8cfdacf1b7a0c3312394d6e5ff2509b59e1aef9ee4a4e634",
 } as const
 
 export type McpRestParityDisposition =
@@ -202,6 +202,7 @@ export const MCP_REST_PARITY_MANIFEST = {
   slack_search_users: slackExcluded,
   list_agent_threads: agentThreadExcluded,
   read_agent_thread: agentThreadExcluded,
+  start_agent_thread: excluded("execution-boundary", "None; start a chat from the Compass app.", "It starts a background agent run from inside a running agent, linked to that run thread and bounded by spawn limits; REST has no run-scoped caller to attribute or limit it to."),
   set_card_sort_round_state: composition(["revealCardSortRound", "closeCardSortRound"], "Use the explicit irreversible reveal or close action; REST has no generic state PATCH or unreveal operation."),
   set_custom_field_value: direct("setCustomFieldValue"),
   set_custom_field_values: composition(["setCustomFieldValue"], "REST sets one value per call; an MCP agent batches one field and value across up to 25 objects (100 for human keys), and a REST client repeats setCustomFieldValue per object."),
