@@ -18,7 +18,6 @@
  * READS apply the conversation access rules: a parent or child is returned only when the viewer may open that conversation.
  */
 import type { AppPrismaClient, AppTransactionClient } from "@/lib/db"
-import { accessibleConversationsWhere } from "@/lib/agent-conversation-access"
 import { AGENT_THREAD_SPAWNED_LINK_TYPE } from "@/lib/links/registry"
 import { linkEntities, deleteLinksForEntity } from "@/lib/links/service"
 import { SPAWN_BOUNDS } from "@/lib/agent-thread-spawn-config"
@@ -177,17 +176,21 @@ async function latestRunStatuses(prisma: AppPrismaClient, ids: string[]): Promis
   return out
 }
 
-/** The parent and children of a conversation that the viewer may open. Anything else is left out, never named. */
+/**
+ * The parent and children of a conversation that the viewer may open. Anything else is left out, never named.
+ * `visibleWhere` is the SAME conversation filter the caller used to find the thread itself (a person's own access rules, or the
+ * narrower workspace-only scope of an agent turn), so lineage can never name a thread the reader could not have opened.
+ */
 export async function visibleLineage(
   prisma: AppPrismaClient,
-  input: { workspaceId: string; userId: string; conversationId: string },
+  input: { workspaceId: string; conversationId: string; visibleWhere: Record<string, unknown> },
 ): Promise<{ parent: ThreadRef | null; children: ThreadRef[] }> {
   const parentId = await parentOf(prisma, input.workspaceId, input.conversationId)
   const childIds = await childrenOf(prisma, input.workspaceId, input.conversationId)
   const ids = [...(parentId ? [parentId] : []), ...childIds]
   if (ids.length === 0) return { parent: null, children: [] }
   const rows = await prisma.agentConversation.findMany({
-    where: { id: { in: ids }, ...accessibleConversationsWhere(input.workspaceId, input.userId), interviewProcessingJson: null },
+    where: { AND: [input.visibleWhere, { id: { in: ids } }] },
     select: { id: true, title: true },
   })
   const statuses = await latestRunStatuses(prisma, rows.map((row) => row.id))
