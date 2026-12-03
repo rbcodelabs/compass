@@ -13,6 +13,8 @@ import {
 } from "@/lib/lan-signin";
 import { parseTicketPath, previewHost, ticketPrefixFromReferer } from "@/lib/v0-preview-proxy";
 
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+
 // Next.js 16: proxy.ts runs in Node.js (not Edge), so we can use the full
 // auth export (with PrismaAdapter). No need for the stripped-down authConfig.
 export const proxy = auth((req) => {
@@ -38,6 +40,15 @@ export const proxy = auth((req) => {
       return redirect
     }
     return new NextResponse("Not found", { status: 404, headers: { "cache-control": "private, no-store" } })
+  }
+
+  // A browser marks every request with where it came from (Sec-Fetch-Site) and page script cannot change it. Compass is only ever written
+  // to from its own origin ("same-origin"). A write from a sibling host on the same registrable domain ("same-site", e.g. a host that
+  // serves untrusted agent-written or third-party app content) would otherwise carry the user's SameSite=Lax session cookie. Non-browser
+  // clients (MCP, API keys, curl, cron) send no such header and are unaffected; cross-site writes never receive Lax cookies; reads are
+  // untouched. This sits after the preview-host branch above: that host's own requests are same-origin to it and never reach Compass APIs.
+  if (UNSAFE_METHODS.has(req.method) && req.headers.get("sec-fetch-site") === "same-site") {
+    return new NextResponse("Forbidden", { status: 403, headers: { "cache-control": "private, no-store" } })
   }
 
   // Self-hosted LAN sign-in: issue the double-submit CSRF cookie for the /login form (lib/lan-signin.ts). The token is also forwarded to
