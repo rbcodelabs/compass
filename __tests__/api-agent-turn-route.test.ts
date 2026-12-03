@@ -96,6 +96,9 @@ vi.mock("@/lib/agent-runs", async (original) => ({
 const identityMocks = vi.hoisted(() => ({ resolve: vi.fn() }))
 vi.mock("@/lib/agent-run-identity", async (original) => ({ ...await original<object>(), resolveRunAgent: identityMocks.resolve }))
 
+const channelMocks = vi.hoisted(() => ({ start: vi.fn() }))
+vi.mock("@/lib/agent-run-channel-runtime", async (original) => ({ ...await original<object>(), startRunChannel: channelMocks.start }))
+
 import { POST } from "@/app/api/agent/turn/route"
 import { AgentRunError, DEFAULT_AGENT_RUN_BUDGET_MS } from "@/lib/agent-runs"
 import { AgentSelectionError } from "@/lib/agent-run-identity"
@@ -796,6 +799,51 @@ describe("agent turn route — detached runs", () => {
     // only <doc>/_doc.md files: no scratch files, and nothing at the docs root
     expect(runCommand.mock.calls[0][0].env.AGENT_SYSTEM_PROMPT).toMatch(/write only .*_doc\.md.* files, never scratch, notes or temp files/)
     expect(runCommand.mock.calls[0][0].env.AGENT_SYSTEM_PROMPT).toContain("nothing at its root")
+  })
+
+  describe("experimental run channel (AGENT_RUN_CHANNEL)", () => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    const withChannel = () => {
+      const handle = sandbox()
+      const runChannel = vi.fn().mockResolvedValue({ url: "wss://sandbox.invalid/run", headers: {} })
+      mockBootSandbox.mockResolvedValue({ ...handle, runChannel })
+      return handle
+    }
+
+    it("does not start the channel by default, even when the sandbox handle could host one", async () => {
+      withChannel()
+      const response = await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      expect(response.status).toBe(202)
+      expect(channelMocks.start).not.toHaveBeenCalled()
+    })
+
+    it("does not start the channel when the flag is on but the handle has no runChannel (the Vercel sandbox)", async () => {
+      sandbox()
+      vi.stubEnv("AGENT_RUN_CHANNEL", "1")
+      const response = await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      expect(response.status).toBe(202)
+      expect(channelMocks.start).not.toHaveBeenCalled()
+    })
+
+    it("starts the channel for the run, after it is marked started, when the flag is on and the handle has runChannel", async () => {
+      withChannel()
+      vi.stubEnv("AGENT_RUN_CHANNEL", "1")
+      const response = await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      expect(response.status).toBe(202)
+      expect(channelMocks.start).toHaveBeenCalledWith(RUN.id)
+      expect(runMocks.started.mock.invocationCallOrder[0]).toBeLessThan(channelMocks.start.mock.invocationCallOrder[0]!)
+    })
+
+    it("leaves the callback env and URL the sandbox receives unchanged", async () => {
+      const off = sandbox()
+      await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      const without = off.runCommand.mock.calls[0]![0].env
+      const on = withChannel()
+      vi.stubEnv("AGENT_RUN_CHANNEL", "1")
+      await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      expect(on.runCommand.mock.calls[0]![0].env).toEqual(without)
+    })
   })
 
   describe("agent shell + GitHub access", () => {

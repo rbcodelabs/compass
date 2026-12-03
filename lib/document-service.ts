@@ -4,6 +4,7 @@ import { Prisma, type Doc } from "@prisma/client"
 import getPrisma, { type AppTransactionClient } from "@/lib/db"
 import { getDocumentStore, isDocumentPilotWorkspace } from "@/lib/document-storage"
 import { normalizeCanvasContent } from "@/lib/json-canvas"
+import { normalizeBaseSpec } from "@/lib/base-spec"
 import { allocateOneSeq, withSequenceTransaction } from "@/lib/work-item-sequence"
 import { deleteLinksForEntity } from "@/lib/links/service"
 import { drainAfterParentDelete } from "@/lib/typed-links"
@@ -40,6 +41,13 @@ export class DocumentError extends Error {
 function canonicalCanvasContent(content: string | null | undefined): string {
   const result = normalizeCanvasContent(content ?? "")
   if (!result.ok) throw new DocumentError("invalid-canvas", result.error)
+  return result.content
+}
+
+/** BASE docs store `.base` YAML; reject anything that is not a valid Base before it reaches storage. */
+function canonicalBaseContent(content: string | null | undefined): string {
+  const result = normalizeBaseSpec(content ?? "")
+  if (!result.ok) throw new DocumentError("invalid-base", result.error)
   return result.content
 }
 
@@ -119,7 +127,10 @@ async function snapshot(tx: AppTransactionClient, doc: Doc, opts: DocumentMutati
 
 export async function createDocument(input: Prisma.DocUncheckedCreateInput, opts: DocumentMutationOptions) {
   const db = getPrisma()
-  const data = input.docType === "CANVAS" ? { ...input, content: canonicalCanvasContent(input.content) } : input
+  const data =
+    input.docType === "CANVAS" ? { ...input, content: canonicalCanvasContent(input.content) }
+    : input.docType === "BASE" ? { ...input, content: canonicalBaseContent(input.content) }
+    : input
   const pilot = isDocumentPilotWorkspace(data.workspaceId)
   const guarded = pilot || Boolean(opts.operationId)
   const requestData = { ...data, sortOrder: undefined }
@@ -154,7 +165,10 @@ export async function updateDocument(docId: string, change: DocumentChange, opts
   const db = getPrisma()
   const doc = await db.doc.findUnique({ where: { id: docId } })
   if (!doc) throw new DocumentError("not-found")
-  const data = doc.docType === "CANVAS" && typeof change.content === "string" ? { ...change, content: canonicalCanvasContent(change.content) } : change
+  const data =
+    doc.docType === "CANVAS" && typeof change.content === "string" ? { ...change, content: canonicalCanvasContent(change.content) }
+    : doc.docType === "BASE" && typeof change.content === "string" ? { ...change, content: canonicalBaseContent(change.content) }
+    : change
   if (doc.storageProvider !== "GEODE" && !opts.operationId) {
     // ADR 0019 §2.1: extend the GEODE-only optimistic-concurrency check to
     // every doc, but only when the caller actually supplies expectedRevision.

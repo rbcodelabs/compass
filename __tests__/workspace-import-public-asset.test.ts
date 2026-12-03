@@ -14,7 +14,7 @@ it("reserves the public key and verifies the returned location and bytes before 
     putPublic: vi.fn(async () => { calls.push("put"); return url }),
     fetchPublic: vi.fn(async () => { calls.push("read"); return { bytes, contentType: "image/png" } }),
   }
-  const copy = () => copyPublicImportAsset(blobs, journal, "logical", bytes, "image/png", "fixture.public.blob.vercel-storage.com")
+  const copy = () => copyPublicImportAsset(blobs, journal, "logical", bytes, "image/png", { provider: "blob", namespace: "fixture.public.blob.vercel-storage.com" })
   expect(await copy()).toBe(url)
   expect(calls).toEqual(["reserve","put","read","verify"])
   expect(blobs.putPublic).toHaveBeenCalledWith(physical,bytes,"image/png")
@@ -38,7 +38,7 @@ it("stops before public readback when lease renewal fails during the write", asy
     await io()
     throw new Error("lease lost")
   }
-  await expect(copyPublicImportAsset(blobs, journal, "logical", Buffer.from([4]), "image/png", hostname, loseLeaseAfterIO)).rejects.toThrow("lease lost")
+  await expect(copyPublicImportAsset(blobs, journal, "logical", Buffer.from([4]), "image/png", { provider: "blob", namespace: hostname }, loseLeaseAfterIO)).rejects.toThrow("lease lost")
   expect(blobs.putPublic).toHaveBeenCalledTimes(1)
   expect(blobs.fetchPublic).not.toHaveBeenCalled()
   expect(journal.verify).not.toHaveBeenCalled()

@@ -85,7 +85,7 @@ export async function editDocumentBody<T>(
         }
         continue
       }
-      if (error instanceof DocumentError && error.code === "invalid-canvas") return { ok: false, code: "rejected", error: error.message }
+      if (error instanceof DocumentError && (error.code === "invalid-canvas" || error.code === "invalid-base")) return { ok: false, code: "rejected", error: error.message }
       throw error
     }
   }

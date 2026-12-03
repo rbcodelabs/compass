@@ -1,4 +1,6 @@
 import { del, put } from "@vercel/blob"
+import { resolveStorageBackend } from "@/lib/storage/config"
+import { s3PublicFileStore } from "@/lib/storage/s3-public-store"
 
 /**
  * The seam between Compass and whatever object store holds its *public* files
@@ -51,7 +53,10 @@ export const vercelBlobPublicFileStore: PublicFileStore = {
   },
 }
 
-/** The active public store. One place decides; every caller goes through it. */
+/**
+ * The active public store. One place decides; every caller goes through it. Vercel Blob unless
+ * `COMPASS_STORAGE_BACKEND=s3` is set explicitly.
+ */
 export function getPublicFileStore(): PublicFileStore {
-  return vercelBlobPublicFileStore
+  return resolveStorageBackend() === "s3" ? s3PublicFileStore : vercelBlobPublicFileStore
 }

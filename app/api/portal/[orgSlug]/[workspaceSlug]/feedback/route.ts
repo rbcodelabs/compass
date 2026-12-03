@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parseOwnedFeedbackKey } from "@/lib/feedback-attachment-ownership";
+import { PUBLIC_FILE_ROUTE_PREFIX } from "@/lib/public-file-keys";
 import getPrisma from "@/lib/db";
 import { getPortalSession } from "@/lib/portal-auth";
 import {
@@ -120,6 +122,12 @@ export async function POST(
 
   if (!workspace.feedbackEnabled) {
     return NextResponse.json({ error: "Feedback is not enabled for this workspace" }, { status: 403 });
+  }
+
+  // S3 backend: an attachment stored as the app route must lie in THIS workspace's own feedback namespace. Ownership is decided
+  // in one place (lib/feedback-attachment-ownership.ts); a store URL is checked exactly as before.
+  if (validatedAttachments.some((attachment) => attachment.url.startsWith(PUBLIC_FILE_ROUTE_PREFIX) && parseOwnedFeedbackKey(attachment.url, workspace.id) === null)) {
+    return NextResponse.json({ error: "Invalid attachment URL" }, { status: 422 });
   }
 
   // Resolve identity: if this workspace requires a verified portal account,

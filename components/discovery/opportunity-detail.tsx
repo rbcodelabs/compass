@@ -116,13 +116,13 @@ function OpportunityDetailBody({ opportunityId, orgSlug, workspaceSlug, variant,
         <div className="grid min-w-0 grid-cols-1 gap-7 @[801px]:grid-cols-[minmax(0,1fr)_310px] @[801px]:gap-8">
           <div data-slot="opportunity-detail-main" className="flex min-w-0 flex-col gap-6">
             <Tabs defaultValue={requestedTab && availableTabs.includes(requestedTab) ? requestedTab : "solutions"}>
-              <div className="max-w-full overflow-x-auto pb-1"><TabsList variant="line" aria-label={`${labels.opportunity.singular} sections`}>
+              <TabsList aria-label={`${labels.opportunity.singular} sections`}>
                 <TabsTrigger value="solutions">{labels.solution.plural} ({data.solutions.length})</TabsTrigger>
                 <TabsTrigger value="evidence">Evidence ({data.evidence.length})</TabsTrigger>
                 <TabsTrigger value="tree">OST</TabsTrigger>
                 {scoringModel && <TabsTrigger value="scoring">Scoring</TabsTrigger>}
                 {customFields.length > 0 && <TabsTrigger value="details">Details</TabsTrigger>}
-              </TabsList></div>
+              </TabsList>
               <TabsContent value="solutions" className="flex min-w-0 flex-col gap-3 pt-4">
                 {!data.solutions.length && <p className="text-sm text-muted-foreground">{`No ${labels.solution.lowerPlural} yet. Add one below.`}</p>}
                 <SolutionsList solutions={data.solutions} revalidatePathStr={detailPath} showScore={data.hasActiveSolutionScoringModel} onChanged={refresh} />

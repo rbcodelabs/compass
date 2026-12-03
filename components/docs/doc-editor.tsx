@@ -306,6 +306,22 @@ export function DocEditor({ doc, versions, comments: initialComments, revalidate
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
   const setScrollNode = useCallback((el: HTMLDivElement | null) => { scrollRef.current = el; setScrollEl(el); }, []);
+  // Expose the editor pane's live inner width as --doc-pane-width so wide
+  // GFM tables can break out past the 764px reading column without overflowing
+  // into adjacent sidebars or creating page-level horizontal scroll.
+  useEffect(() => {
+    if (!scrollEl) return;
+    const syncPaneWidth = () => {
+      scrollEl.style.setProperty("--doc-pane-width", `${scrollEl.clientWidth}px`);
+    };
+    syncPaneWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(syncPaneWidth);
+    ro.observe(scrollEl);
+    return () => {
+      ro.disconnect();
+    };
+  }, [scrollEl]);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const compact = useCompactEditing();
   // "Saved" is a confirmation, not a status: it shows briefly after a save settles and then gets out of the way.
@@ -957,7 +973,7 @@ export function DocEditor({ doc, versions, comments: initialComments, revalidate
       />
 
       {/* Editor */}
-      <div ref={setScrollNode} className="flex-1 overflow-y-auto">
+      <div ref={setScrollNode} className="flex-1 overflow-y-auto overflow-x-hidden">
         {/* Icon above a large serif title */}
         <div className={cn(DOC_COLUMN, "px-8 pt-8 pb-3 sm:pt-14")}>
           {/* Icon picker */}

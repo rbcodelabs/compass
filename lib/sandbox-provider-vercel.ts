@@ -183,7 +183,7 @@ export function wrapVercelSandbox(sandbox: Sandbox): SandboxHandle {
   return new VercelSandboxHandle(sandbox)
 }
 
-/** Compass's policy to the SDK's: `denySubnets` becomes the platform's `subnets.deny`, which takes precedence over the host allowlist. */
+/** Compass's policy to the SDK's. `npmGateway` is not a Vercel concept and is dropped; `denySubnets` becomes the platform's `subnets.deny`, which takes precedence over the host allowlist. */
 export function toVercelNetworkPolicy(policy: NetworkPolicy): Parameters<Sandbox["updateNetworkPolicy"]>[0] {
   if (typeof policy === "string") return policy
   return { allow: policy.allow, ...(policy.denySubnets?.length ? { subnets: { deny: policy.denySubnets } } : {}) }

@@ -1,7 +1,11 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import { head } from "@vercel/blob"
+import { isPublicFileKey, parsePublicFileUrl, publicFileUrl } from "@/lib/public-file-keys"
+import { feedbackUploadReceiptSecret } from "@/lib/storage/availability"
+import { s3BackendSelected } from "@/lib/storage/config"
 import { createDirectUpload } from "@/lib/storage/direct-upload"
 import { getPublicFileStore } from "@/lib/storage/public-store"
+import { headPublicObject } from "@/lib/storage/s3"
 
 import {
   FEEDBACK_ATTACHMENT_ALLOWED_MIME_TYPES,
@@ -62,6 +66,10 @@ export function validateFeedbackAttachmentMetadata(
   if (typeof url !== "string" || typeof filename !== "string" || typeof fileType !== "string") return false
   if (!filename || filename.length > 255 || !allowedMimeTypes.has(fileType)) return false
   if (typeof fileSize !== "number" || !Number.isInteger(fileSize) || fileSize < 1 || fileSize > FEEDBACK_ATTACHMENT_MAX_FILE_BYTES) return false
+  // S3 backend: rows store the app route, not a store URL. Only the feedback shape qualifies, so an embed screenshot or a
+  // branding logo URL cannot be attached as though it were a feedback attachment. Ownership of the workspace is checked
+  // by the caller that knows the workspace (receipt verification, or parseOwnedFeedbackKey on the public portal route).
+  if (s3BackendSelected() && parsePublicFileUrl(url)?.startsWith("feedback/")) return true
   try {
     const parsed = new URL(url)
     return parsed.protocol === "https:" && parsed.hostname.endsWith(".public.blob.vercel-storage.com")
@@ -159,7 +167,7 @@ export async function uploadInlineFeedbackAttachments(
 }
 
 function receiptSecret(): string {
-  const secret = process.env.FEEDBACK_UPLOAD_RECEIPT_SECRET ?? process.env.BLOB_READ_WRITE_TOKEN
+  const secret = feedbackUploadReceiptSecret()
   if (!secret) throw new Error("Feedback direct uploads are not configured.")
   return secret
 }
@@ -246,6 +254,8 @@ export async function prepareFeedbackAttachmentUpload(input: {
   const pathname = `feedback/${input.workspaceId}/${randomUUID()}-${sanitizeFeedbackAttachmentFilename(input.filename)}`
   const attachmentId = randomUUID()
   const expiresAt = Date.now() + DIRECT_UPLOAD_TTL_MS
+  // Sign first: with no receipt secret configured nothing may be issued (and no credential is minted for nothing).
+  const receipt = createFeedbackUploadReceipt({ version: 1, attachmentId, ...input, pathname, expiresAt })
   const credential = await createDirectUpload({
     store: "public",
     pathname,
@@ -255,7 +265,6 @@ export async function prepareFeedbackAttachmentUpload(input: {
     ttlSeconds: DIRECT_UPLOAD_TTL_MS / 1000,
     allowOverwrite: false,
   })
-  const receipt = createFeedbackUploadReceipt({ version: 1, attachmentId, ...input, pathname, expiresAt })
   return { ...credential, receipt, pathname, expiresAt, attachmentId }
 }
 
@@ -271,6 +280,11 @@ export function verifyFeedbackUploadOwnership(
 ): UploadReceiptPayload {
   const payload = verifyFeedbackUploadReceipt(input.receipt, options)
   if (payload.workspaceId !== input.workspaceId) throw new Error("Upload receipt does not belong to this workspace.")
+  // S3 backend: the stored URL is the app route, derived from the signed pathname.
+  if (s3BackendSelected() && parsePublicFileUrl(input.url) !== null) {
+    if (input.url !== publicFileUrl(payload.pathname)) throw new Error("Upload URL does not match its receipt.")
+    return payload
+  }
   let parsed: URL
   try {
     parsed = new URL(input.url)
@@ -297,6 +311,23 @@ export async function verifyCompletedFeedbackUpload(
 ): Promise<FeedbackAttachmentMetadata & { attachmentId: string }> {
   const payload = verifyFeedbackUploadReceipt(input.receipt, options)
   if (payload.workspaceId !== input.workspaceId) throw new Error("Upload receipt does not belong to this workspace.")
+  if (s3BackendSelected() && parsePublicFileUrl(input.url) !== null) {
+    if (input.url !== publicFileUrl(payload.pathname) || !isPublicFileKey(payload.pathname)) {
+      throw new Error("Completed upload does not match its receipt.")
+    }
+    // The object must exist with exactly the type and length the receipt pinned (the presigned PUT could not have stored anything else).
+    const stored = await headPublicObject(payload.pathname)
+    if (!stored || stored.contentType !== payload.fileType || stored.contentLength !== payload.fileSize) {
+      throw new Error("Completed upload does not match its receipt.")
+    }
+    return {
+      attachmentId: payload.attachmentId,
+      url: input.url,
+      filename: payload.filename,
+      fileType: payload.fileType,
+      fileSize: payload.fileSize,
+    }
+  }
   let uploadedUrl: URL
   try {
     uploadedUrl = new URL(input.url)

@@ -84,3 +84,17 @@ export async function configureWorkspaceCapabilityPack(input: {
     create: { workspaceId: input.workspaceId, capabilityPackId: version.capabilityPackId, capabilityPackVersionId: version.id, enabledSkillIds: JSON.stringify(enabledSkillIds), enabled: input.enabled },
   })
 }
+
+/**
+ * Detach a pack from one workspace. Deletes only the workspace attachment; the shared
+ * pack, its versions and the archive in storage stay, so a later install of the same
+ * source reattaches cleanly. Deliberately
+ * does not read storage or require a VALID version, so a broken row can still be removed.
+ * Scoped by workspace, so another workspace attached to the same pack is never touched.
+ */
+export async function removeWorkspaceCapabilityPack(input: { workspaceId: string; packVersionId: string }, prisma: AppPrismaClient) {
+  const version = await prisma.capabilityPackVersion.findFirst({ where: { id: input.packVersionId, capabilityPack: { workspaceId: input.workspaceId } }, select: { capabilityPackId: true } })
+  if (!version) return { removed: 0 }
+  const result = await prisma.workspaceCapabilityPack.deleteMany({ where: { workspaceId: input.workspaceId, capabilityPackId: version.capabilityPackId } })
+  return { removed: result.count }
+}

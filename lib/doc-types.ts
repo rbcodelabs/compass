@@ -10,9 +10,11 @@
  *   whose body embeds Compass records as `[title](compass://kind/uuid)` links
  *   (lib/doc-embeds). Scoped to its Solution/Opportunity by DOC_SPECIFIES_SCOPE
  *   entity_links rows (lib/spec-docs). Created only by createSpecCore: write_doc's
- *   docType enum deliberately stays STANDARD | CANVAS.
+ *   docType enum deliberately stays STANDARD | CANVAS (BASE added; see below).
+ * - BASE: an Obsidian `.base` YAML document stored as a string in Doc.content
+ *   (see lib/base-spec.ts). Creation UI is gated by a feature flag in later steps.
  */
-export const DOC_TYPES = ["STANDARD", "GTM_POSITIONING_BRIEF", "CANVAS", "SPEC"] as const
+export const DOC_TYPES = ["STANDARD", "GTM_POSITIONING_BRIEF", "CANVAS", "SPEC", "BASE"] as const
 export type DocType = (typeof DOC_TYPES)[number]
 
 /** A stored Doc.docType as a known DocType; the column is free-form, so anything unrecognised reads as STANDARD. */
@@ -22,4 +24,8 @@ export function normalizeDocType(docType: string | null | undefined): DocType {
 
 export function isCanvasDocType(docType: string | null | undefined): boolean {
   return docType === "CANVAS"
+}
+
+export function isBaseDocType(docType: string | null | undefined): boolean {
+  return docType === "BASE"
 }

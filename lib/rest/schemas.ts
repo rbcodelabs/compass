@@ -204,8 +204,16 @@ export const taskLinkSchema = z.object({
   linkedTitle: z.string(),
 })
 
+/** The S3 backend's presigned PUT: send the raw file to `url` with exactly these headers. Absent on Vercel Blob. */
+export const presignedUploadSchema = z.object({ method: z.literal("PUT"), url: z.string(), headers: z.record(z.string(), z.string()) })
+
 export const uploadPreparationSchema = z.object({
+  /** Vercel Blob client token; an empty string on the S3 backend, which returns `upload` instead. */
   clientToken: z.string(),
+  upload: presignedUploadSchema.optional(),
+  /** S3 backend: the app-route URL the finished upload is served at (pass it to the completion call). */
+  url: z.string().optional(),
+  backend: z.literal("s3").optional(),
   receipt: z.string(),
   pathname: z.string(),
   expiresAt: z.number(),
