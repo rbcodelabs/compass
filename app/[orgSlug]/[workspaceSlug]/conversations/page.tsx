@@ -9,6 +9,7 @@ import { AgentPageShell } from "@/components/agent/agent-page-shell"
 import { listAgentConversations, getAgentConversationMessages } from "@/lib/agent-conversations"
 import { resolveAgentHandoffContext } from "@/lib/agent-context"
 import { initialsOf } from "@/lib/user-initials"
+import { parentIdsOf } from "@/lib/links/thread-links"
 import {
   backfillUnifiedConversations,
   PROTOTYPE_MOCK_CONVERSATION_IDS,
@@ -184,6 +185,8 @@ export default async function ConversationsPage({ params, searchParams }: Conver
   const initialBoardCards = initialView === "board" ? boardCards : null
   const statusById = new Map((boardCards ?? []).map((card) => [card.id, card]))
   const activeMeta = activeConversationId ? unifiedMetaById.get(activeConversationId) : undefined
+  // Threads started by another thread (start_agent_thread) sit under their parent in the list when both are visible.
+  const parentById = await parentIdsOf(prisma, workspace.id, conversations.map((c) => c.id)).catch(() => ({}) as Record<string, string>)
 
   return (
     <AgentPageShell
@@ -197,6 +200,7 @@ export default async function ConversationsPage({ params, searchParams }: Conver
         return {
           id: c.id,
           title: c.title,
+          parentId: parentById[c.id] ?? null,
           ...(meta
             ? {
                 visibility: meta.visibility,

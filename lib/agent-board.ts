@@ -213,6 +213,8 @@ export type AgentBoardCard = {
   targetType?: string | null
   targetId?: string | null
   targetLabel?: string | null
+  /** The thread that started this one (start_agent_thread), when it was spawned. */
+  parentId?: string | null
 }
 
 export type AgentBoardColumn = { id: BoardColumnId; label: string; cards: AgentBoardCard[] }

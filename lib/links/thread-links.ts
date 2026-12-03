@@ -214,3 +214,23 @@ export async function lineageSummaries(db: Db, workspaceId: string, ids: string[
   for (const row of asParent) if (out[row.fromId]) out[row.fromId].childCount += 1
   return out
 }
+
+/**
+ * For a page of visible conversations: child id to parent id, ONLY when the parent is also in `ids`.
+ * Restricting `fromId` to the caller's already-authorized list ensures an inaccessible (e.g. another user's private)
+ * parent conversation UUID is never returned to the client; the chat list only nests when both rows are present anyway.
+ */
+export async function parentIdsOf(db: Db, workspaceId: string, ids: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (ids.length === 0) return out
+  const visible = new Set(ids)
+  const rows = await db.entityLink.findMany({
+    where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, toId: { in: ids }, fromId: { in: ids } },
+    select: { fromId: true, toId: true },
+    take: READ_CAP * 5,
+  })
+  for (const row of rows) {
+    if (visible.has(row.fromId) && visible.has(row.toId)) out[row.toId] = row.fromId
+  }
+  return out
+}
