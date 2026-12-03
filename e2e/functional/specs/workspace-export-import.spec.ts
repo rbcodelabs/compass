@@ -88,6 +88,43 @@ test.describe("Workspace export / import", () => {
     await page.screenshot({ path: testInfo.outputPath("import-error.png") });
   });
 
+  test("accepts a >10 MB multipart upload past proxy.ts without truncating FormData", async ({ page, playwright, orgSlug, baseURL }) => {
+    // Regression for TASK-232: Next.js 16 proxy.ts defaults to a 10 MB body buffer limit,
+    // silently truncating >10 MB multipart uploads and causing req.formData() to throw
+    // "Failed to parse body as FormData." on self-hosted deployments.
+    const elevenMb = Buffer.alloc(11 * 1024 * 1024, 0x41);
+    const res = await page.request.post(`/api/workspace-import/${orgSlug}`, {
+      multipart: {
+        file: {
+          name: "oversized-invalid.compass.zip",
+          mimeType: "application/zip",
+          buffer: elevenMb,
+        },
+        nonce: `e2e-oversized-${Date.now()}`,
+      },
+    });
+    const body = await res.json();
+    expect(res.status(), `expected 422 invalid bundle (not 400 FormData truncation): ${JSON.stringify(body)}`).toBe(422);
+    expect(body.error).toMatch(/not a valid workspace bundle/i);
+
+    // Unauthenticated callers must still be rejected directly by the route handler with 401 JSON.
+    const anon = await playwright.request.newContext({
+      baseURL,
+      storageState: { cookies: [], origins: [] },
+    });
+    try {
+      const unauth = await anon.post(`/api/workspace-import/${orgSlug}`, {
+        headers: { "content-type": "application/json" },
+        data: {},
+        maxRedirects: 0,
+      });
+      expect(unauth.status()).toBe(401);
+      expect(await unauth.json()).toEqual({ error: "Unauthorized" });
+    } finally {
+      await anon.dispose();
+    }
+  });
+
   test.describe("mobile viewport (390x844)", () => {
     test.use({ viewport: { width: 390, height: 844 } });
 
