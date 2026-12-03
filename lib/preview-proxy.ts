@@ -75,7 +75,7 @@ export class TunnelOpenError extends Error {
 /** Opens a tunnel to `port` in the sandbox behind `endpoint` and resolves once the sandbox says it is connected. */
 export function openTunnel(target: PreviewTarget, opts: { openSocket?: OpenChannelSocket; timeoutMs?: number } = {}): Promise<TunnelSocket> {
   // Defence in depth: the sandbox refuses a bad port too (TUNNEL_CLOSE.BAD_PORT), but this module must not send the endpoint's credential headers anywhere,
-  // or ask for anything, that the contract above does not describe. Same rules as PortTunnelTarget (lib/sandbox-port-tunnel.ts).
+  // or ask for anything, that the contract above does not describe.
   if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) return Promise.reject(new TunnelOpenError("invalid port", TUNNEL_CLOSE.BAD_PORT))
   let url: URL
   try {
@@ -216,11 +216,11 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
     // Watch the browser from the first moment: it can leave while we resolve or open the tunnel, and a tunnel opened for a request nobody waits for
     // would otherwise live until the app closes it (for a long-poll or event stream, never).
     let clientGone = false
-    let tunnel: TunnelSocket | undefined
+    const held: { tunnel?: TunnelSocket } = {}
     let headersTimer: ReturnType<typeof setTimeout> | undefined
     const cleanup = () => {
       clearTimeout(headersTimer)
-      tunnel?.destroy()
+      held.tunnel?.destroy()
     }
     res.once("close", () => {
       clientGone = true
@@ -250,12 +250,11 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
       opening.destroy()
       return
     }
-    tunnel = opening
-    const socketForApp = opening
+    held.tunnel = opening
 
     // One tunnel per request. `agent: false` would ignore createConnection, so give the request an agent that hands out the tunnel.
     const agent = new http.Agent({ keepAlive: false, maxSockets: 1 })
-    agent.createConnection = () => socketForApp as unknown as Socket
+    agent.createConnection = () => opening as unknown as Socket
     const upstream = http.request({
       agent,
       method: req.method,
@@ -304,10 +303,10 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
     // The http server detaches its own 'error' listener from an upgraded socket, so a reset while we are still resolving would be an uncaught
     // exception in the host process. Listen from the first moment, and do not open a tunnel for a browser that is already gone.
     let gone = socket.destroyed
-    let tunnel: TunnelSocket | undefined
+    const held: { tunnel?: TunnelSocket } = {}
     const close = () => {
       gone = true
-      tunnel?.destroy()
+      held.tunnel?.destroy()
       socket.destroy()
     }
     socket.on("close", close)
@@ -336,7 +335,7 @@ export function createPreviewProxy(opts: PreviewProxyOptions) {
       opened.destroy()
       return
     }
-    tunnel = opened
+    held.tunnel = opened
     // Replay the browser's upgrade request, addressed to the app, then let the two sockets talk directly.
     const headers = upstreamHeaders(req, target.port)
     headers.connection = "Upgrade"
