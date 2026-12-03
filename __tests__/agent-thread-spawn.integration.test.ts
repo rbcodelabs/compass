@@ -21,8 +21,13 @@ import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database
 process.env.DATABASE_URL ??= integrationDatabaseUrl
 delete process.env.VERCEL
 
-const connection = vi.hoisted(() => ({ prisma: null as AppPrismaClient | null }))
+const connection = vi.hoisted(() => ({ prisma: null as AppPrismaClient | null, schema: "" }))
 vi.mock("@/lib/db", () => ({ default: () => connection.prisma }))
+// The run fence updates the conversation with raw SQL addressed through the active schema: point it at this suite's schema.
+vi.mock("@/lib/schema", async (original) => ({
+  ...(await original<typeof import("@/lib/schema")>()),
+  getActiveSchema: () => connection.schema,
+}))
 
 const { startAgentThread } = await import("@/lib/agent-thread-spawn")
 const { runWithMcpActor } = await import("@/lib/mcp-authz")
@@ -101,6 +106,7 @@ describe.skipIf(!databaseUrl)("start_agent_thread guardrails on a real database"
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], { stdio: "pipe", timeout: 120_000 })
     prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
     connection.prisma = prisma
+    connection.schema = schema
 
     const org = await prisma.organization.create({ data: { slug: "spawn-org", name: "Org" } })
     const person = await prisma.user.create({ data: { email: "person@spawn.dev", name: "Person" } })
@@ -111,7 +117,8 @@ describe.skipIf(!databaseUrl)("start_agent_thread guardrails on a real database"
     for (const workspaceId of [ws.id, ws2.id]) await prisma.workspaceMember.create({ data: { workspaceId, userId: person.id, role: "MEMBER" } })
 
     const agent = async (key: string, over: Record<string, unknown> = {}) => {
-      const row = await prisma.agent.create({ data: { name: "Agent " + key, kind: "CLOUD", ownerType: "USER", ownerUserId: person.id, status: "ACTIVE", ...over } as never })
+      // A roomy concurrent-run cap: every test leaves its live parent run behind, and those count against the agent.
+      const row = await prisma.agent.create({ data: { name: "Agent " + key, kind: "CLOUD", ownerType: "USER", ownerUserId: person.id, status: "ACTIVE", maxConcurrentRuns: 50, ...over } as never })
       ids[key] = row.id
       for (const workspaceId of [ws.id, ws2.id]) await prisma.agentWorkspaceGrant.create({ data: { agentId: row.id, workspaceId, access: "WRITE", grantedByUserId: person.id } })
     }
@@ -229,6 +236,19 @@ describe.skipIf(!databaseUrl)("start_agent_thread guardrails on a real database"
       const parent = await freshParent()
       const env = { ...ENV(), AGENT_THREAD_SPAWN_AGENT_IDS: [ids.agentA, ids.agentStranger].join(",") }
       await expectRefusedWithNothingCreated(() => call(actorFor(parent.credentialId, ids.agentA), { agentId: ids.agentStranger }, env), "AGENT_NOT_INVOKABLE")
+    })
+  })
+
+  describe("agent run caps (unchanged, and still applied to started threads)", () => {
+    it("refuses when the agent is at its own concurrent-run cap, and creates nothing", async () => {
+      const parent = await freshParent()
+      const live = await prisma.agentRun.count({ where: { agentId: ids.agentA, status: { in: ["QUEUED", "RUNNING"] } } })
+      await prisma.agent.update({ where: { id: ids.agentA }, data: { maxConcurrentRuns: live } })
+      try {
+        await expectRefusedWithNothingCreated(() => call(actorFor(parent.credentialId, ids.agentA)), "AGENT_CAP_REACHED")
+      } finally {
+        await prisma.agent.update({ where: { id: ids.agentA }, data: { maxConcurrentRuns: 50 } })
+      }
     })
   })
 
