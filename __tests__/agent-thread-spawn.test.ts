@@ -129,6 +129,22 @@ describe("who may start a thread", () => {
     expect(m.createAgentRun).not.toHaveBeenCalled()
   })
 
+  it("refuses when the live run belongs to a different workspace than the one requested (cross-workspace)", async () => {
+    prisma.agentRun.findFirst.mockResolvedValue({ id: "run-parent", conversationId: PARENT, workspaceId: "99999999-9999-4999-8999-999999999999", createdAt: new Date() })
+    const result = await run()
+    expect(result.structuredContent.ok).toBe(false)
+    expect(m.tx.agentConversation.create).not.toHaveBeenCalled()
+    expect(m.createAgentRun).not.toHaveBeenCalled()
+    expect(m.launch).not.toHaveBeenCalled()
+  })
+
+  it("looks the calling run up by the turn key alone and creates the child for the actor, never for a user named elsewhere", async () => {
+    await run()
+    expect(prisma.agentRun.findFirst.mock.calls[0][0].where.apiKeyId).toBe("key-1")
+    expect(m.tx.agentConversation.create.mock.calls[0][0].data).toMatchObject({ workspaceId: WS, userId: USER })
+    expect(m.tx.agentConversation.create.mock.calls[0][0].data).not.toHaveProperty("visibility")
+  })
+
   it("refuses an empty prompt and a prompt over the limit", async () => {
     expect((await run({ prompt: "   " })).structuredContent.ok).toBe(false)
     expect(message(await run({ prompt: "x".repeat(8001) }))).toContain("too long")

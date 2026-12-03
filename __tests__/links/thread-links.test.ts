@@ -18,6 +18,7 @@ import {
   lineageOf,
   recordSpawnLink,
   spawnsSince,
+  visibleLineage,
 } from "@/lib/links/thread-links"
 
 const WS = "11111111-1111-4111-8111-111111111111"
@@ -115,5 +116,42 @@ describe("writers", () => {
     expect(service.deleteLinksForEntity).toHaveBeenCalledWith(tx, "AGENT_CONVERSATION", ["c"])
     expect(tx.agentMessage.deleteMany).toHaveBeenCalledWith({ where: { conversationId: "c" } })
     expect(tx.agentConversation.deleteMany).toHaveBeenCalledWith({ where: { id: "c" } })
+  })
+})
+
+describe("visibleLineage (access-filtered)", () => {
+  const OTHER = "99999999-9999-4999-8999-999999999999"
+  const prismaFor = (pairs: [string, string][], visible: string[]) => {
+    return {
+      entityLink: {
+        findFirst: vi.fn(async ({ where }: { where: { toId: string } }) => {
+          const hit = pairs.find(([, child]) => child === where.toId)
+          return hit ? { fromId: hit[0] } : null
+        }),
+        findMany: vi.fn(async ({ where }: { where: { fromId: string } }) => pairs.filter(([parent]) => parent === where.fromId).map(([, child]) => ({ toId: child }))),
+      },
+      agentConversation: {
+        findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => ((where.id as { in: string[] }).in).filter((id) => visible.includes(id)).map((id) => ({ id, title: "T-" + id }))),
+      },
+      agentRun: { findMany: vi.fn(async () => []) },
+    }
+  }
+
+  it("applies the viewer access predicate (workspace membership, interview exclusion) to parent and children", async () => {
+    const db = prismaFor([["p", "c"]], ["p", "c"])
+    await visibleLineage(db as never, { workspaceId: WS, userId: OTHER, conversationId: "c" })
+    const where = db.agentConversation.findMany.mock.calls[0][0].where as Record<string, unknown>
+    expect(where.workspace).toEqual({ members: { some: { userId: OTHER } } })
+    expect(where.workspaceId).toBe(WS)
+    expect(where.interviewProcessingJson).toBeNull()
+  })
+
+  it("leaves out, never names, a parent or child the viewer cannot open", async () => {
+    const db = prismaFor([["p", "c"], ["c", "k1"], ["c", "k2"]], ["c", "k1"])
+    const lineage = await visibleLineage(db as never, { workspaceId: WS, userId: OTHER, conversationId: "c" })
+    expect(lineage.parent).toBeNull()
+    expect(lineage.children.map((child) => child.id)).toEqual(["k1"])
+    expect(JSON.stringify(lineage)).not.toContain("k2")
+    expect(JSON.stringify(lineage)).not.toContain("T-p")
   })
 })
