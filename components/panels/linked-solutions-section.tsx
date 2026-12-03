@@ -22,14 +22,13 @@ export function LinkedSolutionsSection({
 }) {
   const labels = useLabels()
   return (
-    <Section label={`Linked ${labels.solution.plural}`} count={solutions.length}>
-      <div data-testid="linked-solutions" className="flex flex-col gap-2">
+    <Section label={`Linked ${labels.solution.plural}`} count={solutions.length} testId="linked-solutions">
+      <div className="flex flex-col gap-2">
         <LinkedRelations
           type="solution"
           linked={solutions}
           noun={labels.solution.lower}
           plural={labels.solution.lowerPlural}
-          empty={`No ${labels.solution.lowerPlural} linked.`}
           loadCandidates={async () => (await listKeyResultLinkCandidates(keyResultId)).solutions}
           onAdd={(id) => linkSolutionToKeyResultAction(id, keyResultId)}
           onRemove={(id) => unlinkSolutionFromKeyResultAction(id, keyResultId)}

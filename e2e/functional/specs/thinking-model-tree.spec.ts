@@ -12,6 +12,7 @@
 import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { test, expect } from "../fixtures/index";
+import { expectNoRelations, linkExisting, relationRow } from "../fixtures/link-dialog";
 import { E2E_SCHEMA, isolatedE2EConnectionString } from "../fixtures/isolated-database";
 
 const S = `"${E2E_SCHEMA}"`;
@@ -102,9 +103,8 @@ test.describe.serial("Thinking model tree and picker", () => {
     const picker = page.getByTestId("opportunity-objective-picker");
     await expect(picker).toBeVisible({ timeout: 30_000 });
     expect(await countLinks(ids.linkedOpp)).toBe(0);
-    await picker.getByRole("button", { name: "Choose outcomes" }).click();
-    await page.getByRole("menuitemcheckbox", { name: new RegExp(`${tag} aim`) }).click();
-    await expect(picker.getByRole("listitem")).toContainText(`${tag} aim`, { timeout: 15_000 });
+    await linkExisting(page, picker, `${tag} aim`);
+    await expect(relationRow(picker, `${tag} aim`)).toBeVisible({ timeout: 15_000 });
     expect(await countLinks(ids.linkedOpp, "AND workspace_id = $3 AND origin = 'DIRECT' AND source = 'UI'", [workspaceId])).toBe(1);
   });
 
@@ -149,11 +149,10 @@ test.describe.serial("Thinking model tree and picker", () => {
     const picker = page.getByTestId("opportunity-objective-picker");
     await expect(picker).toBeVisible({ timeout: 30_000 });
     await expect(picker).toContainText("Outcomes");
-    await expect(picker).toContainText("No outcomes linked.");
+    await expectNoRelations(picker);
 
-    await picker.getByRole("button", { name: "Choose outcomes" }).click();
-    await page.getByRole("menuitemcheckbox", { name: new RegExp(`${tag} aim`) }).click();
-    await expect(picker.getByRole("listitem")).toContainText(`${tag} aim`, { timeout: 15_000 });
+    await linkExisting(page, picker, `${tag} aim`);
+    await expect(relationRow(picker, `${tag} aim`)).toBeVisible({ timeout: 15_000 });
 
     // The write is a typed link stamped with the opportunity's workspace.
     expect(await countLinks(ids.poolOpp, "AND workspace_id = $3 AND origin = 'DIRECT' AND source = 'UI'", [workspaceId])).toBe(1);
@@ -167,9 +166,8 @@ test.describe.serial("Thinking model tree and picker", () => {
     // Unlink through the same picker.
     await page.goto(`${base}/discovery/${ids.poolOpp}`);
     const again = page.getByTestId("opportunity-objective-picker");
-    await again.getByRole("button", { name: "Choose outcomes" }).click();
-    await page.getByRole("menuitemcheckbox", { name: new RegExp(`${tag} aim`) }).click();
-    await expect(again).toContainText("No outcomes linked.", { timeout: 15_000 });
+    await again.getByRole("button", { name: `Unlink ${tag} aim` }).click();
+    await expectNoRelations(again, 15_000);
     expect(await countLinks(ids.poolOpp)).toBe(0);
   });
 

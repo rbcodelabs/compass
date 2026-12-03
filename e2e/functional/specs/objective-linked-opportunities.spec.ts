@@ -15,6 +15,7 @@ import getPrisma from "../../../lib/db";
 import pg from "pg";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures/index";
+import { linkExisting, relationRow } from "../fixtures/link-dialog";
 
 // Direct links are made through the Opportunity page's objective picker (the app's own writer, lib/typed-links.ts). Raw SQL here may
 // only delete link rows (afterAll), never insert them, as in optional-cycle-thinking-model.spec.ts.
@@ -23,10 +24,8 @@ async function linkViaPicker(page: Page, base: string, opportunityId: string, ob
   await page.goto(`${base}/discovery/${opportunityId}`);
   const picker = page.getByTestId("opportunity-objective-picker");
   await expect(picker).toBeVisible({ timeout: 60_000 });
-  await picker.getByRole("button", { name: /^Choose/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: new RegExp(objectiveTitle) }).click();
-  await expect(picker.getByRole("listitem")).toContainText(objectiveTitle, { timeout: 15_000 });
-  await page.keyboard.press("Escape");
+  await linkExisting(page, picker, objectiveTitle);
+  await expect(relationRow(picker, objectiveTitle)).toBeVisible({ timeout: 15_000 });
 }
 
 const TAG = `LinkedOpps ${Date.now()}`;

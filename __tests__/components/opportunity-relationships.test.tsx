@@ -48,7 +48,7 @@ describe("opportunity relationships", () => {
   });
   it("opens the driving KR from the full-page header", () => {
     render(<OpportunityHeader opportunity={opportunity} availableKeyResults={[]} squads={[]} revalidatePathStr="/discovery/opp" />);
-    fireEvent.click(screen.getByRole("button", { name: "Increase active teams" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Increase active teams/ }));
     expect(openPanel).toHaveBeenCalledWith("keyResult", "kr");
     expect(screen.getByText("Improve adoption")).toBeVisible();
   });
@@ -62,7 +62,7 @@ describe("opportunity relationships", () => {
     expect(screen.getByText(/Linked feedback/)).toHaveTextContent("2");
     fireEvent.click(screen.getByRole("button", { name: /Under review.*Make launch stages/i }));
     expect(openPanel).toHaveBeenCalledWith("feedback", "fb");
-    fireEvent.click(screen.getByRole("button", { name: "Increase active teams" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Increase active teams/ }));
     expect(openPanel).toHaveBeenLastCalledWith("keyResult", "kr");
   });
 
@@ -70,7 +70,9 @@ describe("opportunity relationships", () => {
     detail.data = { ...opportunity, linkedKeyResult: null, workspaceId: "ws", solutions: [], evidence: [], feedback: [], deliveryTasks: [], linkableTasks: [], members: [] };
     render(<OpportunityPanel opportunityId="opp" orgSlug="org" workspaceSlug="ws" />);
     expect(screen.getByText("No feedback linked.")).toBeVisible();
-    expect(screen.getByText("No key result linked.")).toBeVisible();
+    // An empty section shows no placeholder row: the header icon is the way to link one.
+    expect(screen.queryByText("No key result linked.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Link existing key result" })).toBeVisible();
   });
 
   it("offers the full detail tabs and visible discussion in the panel", () => {

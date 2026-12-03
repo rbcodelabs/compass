@@ -12,7 +12,6 @@ import {
   StatusSelect,
   Section,
   Field,
-  RelationList,
   type RelationItem,
   type EditContext,
 } from "./panel-parts";
@@ -22,6 +21,10 @@ import {
   FEEDBACK_TYPE_OPTIONS,
 } from "@/lib/feedback-meta";
 import { FeedbackAttachments } from "@/components/feedback/feedback-attachments";
+import { LinkedRelations } from "./linked-relations";
+import { linkFeedbackToOpportunity } from "@/app/[orgSlug]/[workspaceSlug]/feedback/actions";
+import { listFeedbackOpportunityCandidates } from "@/app/[orgSlug]/[workspaceSlug]/feedback/link-candidates";
+
 import { LinkedTasksSection, type LinkedTaskData } from "@/components/tasks/linked-tasks-section";
 import type { MemberData } from "@/lib/types";
 import { usePanelHeaderActions } from "./panel-header-actions";
@@ -132,8 +135,18 @@ export function FeedbackPanel({
         {data.submitterName && <Field label="Submitted by">{data.submitterName}</Field>}
       </div>
 
-      <Section label={`Linked ${labels.opportunity.singular}`}>
-        <RelationList items={oppItems} empty={`Not linked to ${labels.opportunity.indefinite}.`} />
+      <Section label={`Linked ${labels.opportunity.singular}`} testId="feedback-linked-opportunity">
+        <LinkedRelations
+          type="opportunity"
+          linked={oppItems}
+          noun={labels.opportunity.lower}
+          plural={labels.opportunity.lowerPlural}
+          help={`Search by name. Linking replaces the ${labels.opportunity.lower} this feedback is linked to now.`}
+          loadCandidates={() => listFeedbackOpportunityCandidates(orgSlug, workspaceSlug)}
+          onAdd={async (opportunityId) => linkFeedbackToOpportunity(orgSlug, workspaceSlug, data.id, opportunityId, null)}
+          onRemove={async () => linkFeedbackToOpportunity(orgSlug, workspaceSlug, data.id, null, null)}
+          onChanged={refresh}
+        />
       </Section>
 
       <Section label="Attachments" count={data.attachments.length}>
