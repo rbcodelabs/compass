@@ -54,6 +54,44 @@ Deployed HTML Artifacts require `ARTIFACT_BLOB_READ_WRITE_TOKEN` for a **private
 
 When upgrading an existing installation, point this credential at the private store that already contains its Artifact revisions, or migrate those files before switching stores. Revisions retain storage paths, so changing the credential alone does not move existing files.
 
+### Storing files on Amazon S3 instead of Vercel Blob
+
+Vercel Blob is the default and needs no extra setting. An administrator who runs Compass elsewhere can store the same files in one private Amazon S3 bucket. S3 is used **only** when `COMPASS_STORAGE_BACKEND=s3`; setting a bucket alone does nothing, and an unknown value stops the first storage call with an error (nothing falls back silently). There is no tool to move existing Blob files to S3, so use S3 for a new installation.
+
+| Variable | Meaning |
+| --- | --- |
+| `COMPASS_STORAGE_BACKEND` | Unset or `blob` keeps today's behavior. `s3` selects S3. |
+| `COMPASS_S3_BUCKET` | Required with `s3`: the bucket name. |
+| `COMPASS_S3_REGION` | Optional. Falls back to `AWS_REGION` and the standard AWS configuration. |
+| `COMPASS_S3_FORCE_PATH_STYLE` | `1` for path-style addressing, for an S3-compatible server such as MinIO (together with `AWS_ENDPOINT_URL_S3`). |
+| `ARTIFACT_UPLOAD_RECEIPT_SECRET` | Required with `s3`: signs artifact and workspace-import upload receipts. Without it direct uploads are unavailable. |
+| `FEEDBACK_UPLOAD_RECEIPT_SECRET` | Required with `s3`: signs feedback attachment receipts. Without it, **feedback attachments are unavailable** and the composer says which setting is missing. |
+
+**Credentials.** Compass never reads an access key. On Vercel, set `AWS_ROLE_ARN` and Compass assumes that role through Vercel's OIDC token. Anywhere else the standard AWS credential chain applies (an ECS task role, an instance profile, an SSO session). The bucket must have Block Public Access on and no ACLs or public bucket policy: nothing is made public.
+
+**Least-privilege policy** for the role (replace `BUCKET`). There is deliberately no `s3:DeleteObject`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": ["arn:aws:s3:::BUCKET/artifacts/*", "arn:aws:s3:::BUCKET/research/*", "arn:aws:s3:::BUCKET/capability-packs/*",
+                   "arn:aws:s3:::BUCKET/agent-sessions/*", "arn:aws:s3:::BUCKET/public/*", "arn:aws:s3:::BUCKET/tmp/*"] },
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::BUCKET",
+      "Condition": { "StringLike": { "s3:prefix": ["artifacts/*", "research/*", "capability-packs/*", "agent-sessions/*", "public/*", "tmp/*"] } } }
+  ]
+}
+```
+
+With list permission on the prefix, a missing object is a 404. A **403 is reported as an error** (the message names the permission to check), never as "not found".
+
+**Layout.** Each store is a prefix: `artifacts/`, `research/`, `capability-packs/`, `agent-sessions/`, `public/` and `tmp/`. Unconsumed direct-upload staging objects and their claim markers live under `tmp/`. Compass cannot delete objects in this version, so add an **expiration lifecycle rule on `tmp/`** (longer than the 30-minute upload window; for a versioned bucket also expire noncurrent versions). Files removed from Compass stay in the bucket until a later release adds guarded deletion; the existing cleanup queues keep retrying and log the failures.
+
+**Uploads.** Browser and agent uploads use a create-only presigned `PUT` valid for ten minutes (thirty for a workspace bundle) that signs the key, the content type, the exact byte length and `If-None-Match: *`. The bucket's CORS rule must allow `PUT` from the Compass origin and the headers `If-None-Match`, `Content-Type`, `Cache-Control` and `Content-Disposition`. The presigned URL is a credential: do not log or store it. A staged upload receipt is single use; if committing it fails, prepare a new upload.
+
+**Public files.** Files Vercel Blob serves from an unguessable public URL (feedback attachments, embed screenshots, workspace logos) are stored under `public/` in the same private bucket and served by Compass at `/api/files/public/<key>`, with or without a session. Only keys of the shapes Compass generates, each with a random UUID, are served; private stores are never reachable through that route. Responses carry `Cache-Control: no-cache` with an ETag (a copy must be revalidated on every use; an unchanged file costs a function call and a 304), `nosniff`, a sandbox Content-Security-Policy, and a forced download for anything that is not an image.
+
 Artifacts have stable identities and appear alongside Docs and Diagrams in the Library. They are not nested into the Page hierarchy. An Artifact can be linked to multiple Solutions, and a Solution can link to multiple Artifacts.
 
 Artifacts can also be attached to **Experiments**: the Artifact page has a **Linked experiments** section where you can choose an experiment to link or unlink, and the experiment shows the same relationship under **Linked artifacts** (see [Experiments](/help/03-experiments)). Archived Artifacts cannot be newly linked to an experiment, but existing links stay visible and removable.

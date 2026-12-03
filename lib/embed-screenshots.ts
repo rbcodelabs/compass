@@ -26,6 +26,8 @@
  */
 import { getPublicFileStore } from "@/lib/storage/public-store"
 import { configuredBlobStoreHostname } from "@/lib/feedback-attachments"
+import { parsePublicFileUrl } from "@/lib/public-file-keys"
+import { s3BackendSelected } from "@/lib/storage/config"
 
 /**
  * 400 KiB decoded. The widget caps its own capture at 480px wide JPEG at quality
@@ -169,8 +171,14 @@ export async function storeEmbedScreenshot(input: {
  * screenshots, and a URL naming a nonexistent object renders as a broken image
  * rather than as anything harmful.
  */
-export function isEmbedScreenshotUrl(value: unknown): value is string {
+export function isEmbedScreenshotUrl(value: unknown, scope?: { workspaceId: string; sourceId: string }): value is string {
   if (typeof value !== "string" || !value) return false
+  // S3 backend: the app's own public-file route. When the caller knows the resolved workspace and source, the key must lie
+  // in that source's own prefix (no storage request is made). Blob URLs are checked exactly as before.
+  if (s3BackendSelected()) {
+    const key = parsePublicFileUrl(value)
+    if (key !== null) return key.startsWith(scope ? `${EMBED_SCREENSHOT_PREFIX}/${scope.workspaceId}/${scope.sourceId}/` : `${EMBED_SCREENSHOT_PREFIX}/`)
+  }
   try {
     const parsed = new URL(value)
     if (parsed.protocol !== "https:") return false
