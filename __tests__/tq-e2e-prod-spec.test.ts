@@ -144,3 +144,22 @@ describe("buildTqSpec", () => {
     }
   })
 })
+
+describe("buildTqSpec step strictness", () => {
+  it("starts every multi-line step with set -euo pipefail (tq runs steps under plain bash -c, so only the last command's status counts)", () => {
+    for (const options of [{}, { unflaggedAssert: true }, { control: true }]) {
+      for (const step of buildTqSpec(options).steps) {
+        if (step.run.includes("\n")) expect(step.run.startsWith("set -euo pipefail\n"), step.name).toBe(true)
+      }
+    }
+  })
+  it("never sets a Node heap itself (pnpm scripts own it)", () => {
+    expect(JSON.stringify(buildTqSpec({ unflaggedAssert: true }))).not.toContain("max-old-space-size")
+  })
+  it("makes the unflagged build step fail when the build fails, instead of reporting rm -rf .next's status", () => {
+    const step = buildTqSpec({ unflaggedAssert: true }).steps.find((s) => s.name === "build-unflagged-assert")!
+    const stub = step.run.replace("corepack pnpm build", "false")
+    const result = spawnSync("bash", ["-c", stub], { encoding: "utf8", cwd: os.tmpdir() })
+    expect(result.status).not.toBe(0)
+  })
+})

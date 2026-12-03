@@ -58,3 +58,12 @@ export function parsePublicFileUrl(value: unknown): string | null {
   const key = value.slice(PUBLIC_FILE_ROUTE_PREFIX.length)
   return isPublicFileKey(key) ? key : null
 }
+
+/**
+ * Whether the proxy may let this request through without a session. Matches the raw (still-encoded) pathname, so any `%`
+ * fails and falls back to the login redirect; the route handler then validates again (two independent checks), and itself
+ * answers 404 unless the S3 backend is selected.
+ */
+export function isPublicFilePath(pathname: string): boolean {
+  return parsePublicFileUrl(pathname) !== null
+}

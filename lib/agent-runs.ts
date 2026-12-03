@@ -545,30 +545,44 @@ export function deriveAgentRunAuditRows(payload: unknown, redactArgs: boolean) {
   return rows
 }
 
+/**
+ * How a caller proves it may write to a run: the worker's bearer token (the HTTP callback), or `trusted` for the app's own run
+ * channel (lib/agent-run-channel.ts), where a Compass container opened the connection to the run's sandbox itself and there is no
+ * worker token to present. A trusted caller still needs the run to exist and be non-terminal; the deadline is not checked, so a
+ * run that finishes seconds late can still record its last events. A call that gives neither is refused like a bad token.
+ */
+export type AgentRunWriterAuth = { rawToken: string; trusted?: false } | { rawToken?: string; trusted: true }
+
 export async function appendAgentRunEvents({
   prisma,
   runId,
   rawToken,
+  trusted = false,
   events,
   now = new Date(),
 }: {
   prisma: AppPrismaClient
   runId: string
-  rawToken: string
   events: IncomingAgentRunEvent[]
   now?: Date
-}) {
+} & AgentRunWriterAuth) {
   const { serialized } = validateAgentRunBatch(events)
 
   const txOutcome = await prisma.$transaction(async (tx) => {
     const run = await tx.agentRun.findUnique({ where: { id: runId }, select: AGENT_RUN_AUTH_SELECT })
-    if (!run || !agentRunWorkerTokenIsBound({
-      rawToken,
-      expectedTokenHash: run.workerTokenHash,
-      status: run.status,
-      deadlineAt: run.deadlineAt,
-      now,
-    })) {
+    const authorized = run
+      ? trusted
+        ? !isTerminalAgentRunStatus(run.status)
+        : rawToken !== undefined &&
+          agentRunWorkerTokenIsBound({
+            rawToken,
+            expectedTokenHash: run.workerTokenHash,
+            status: run.status,
+            deadlineAt: run.deadlineAt,
+            now,
+          })
+      : false
+    if (!run || !authorized) {
       throw new AgentRunError("Invalid agent run worker token", 401, "INVALID_WORKER_TOKEN")
     }
 
@@ -686,14 +700,22 @@ export async function recordAgentRunHeartbeat({
   prisma,
   runId,
   rawToken,
+  trusted = false,
   now = new Date(),
 }: {
   prisma: AppPrismaClient
   runId: string
-  rawToken: string
   now?: Date
-}) {
-  const run = await authorizeAgentRunWorker({ prisma, runId, rawToken, now })
+} & AgentRunWriterAuth) {
+  let run: Awaited<ReturnType<typeof authorizeAgentRunWorker>>
+  if (trusted) {
+    const found = await prisma.agentRun.findUnique({ where: { id: runId }, select: AGENT_RUN_AUTH_SELECT })
+    if (!found || isTerminalAgentRunStatus(found.status)) throw new AgentRunError("Invalid agent run worker token", 401, "INVALID_WORKER_TOKEN")
+    run = found
+  } else {
+    if (rawToken === undefined) throw new AgentRunError("Invalid agent run worker token", 401, "INVALID_WORKER_TOKEN")
+    run = await authorizeAgentRunWorker({ prisma, runId, rawToken, now })
+  }
   const beat = await prisma.agentRun.updateMany({
     where: { id: runId, status: run.status, deadlineAt: { gt: now } },
     data: { lastHeartbeatAt: now, updatedAt: now },

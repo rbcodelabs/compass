@@ -24,6 +24,11 @@ export interface ArtifactStorage {
    * the S3 backend provides it today, so callers must handle its absence.
    */
   getStream?(pathname: string): Promise<{ stream: ReadableStream<Uint8Array>; size: number | null } | null>
+  /**
+   * Make a staged direct upload single-use with a claim that cannot be undone. Only a store that cannot delete (S3) has it;
+   * elsewhere a staged upload is made single-use by deleting it once consumed. Optional, so callers must handle its absence.
+   */
+  claimStagedUpload?(pathname: string): Promise<() => Promise<void>>
   del(pathname: string): Promise<void>
 }
 
@@ -121,6 +126,7 @@ function rawArtifactStorage(): ArtifactStorage {
 
 /** Packs must never inherit the project's general (potentially public) store. */
 export function getCapabilityPackArtifactStorage(): ArtifactStorage {
+  if (resolveStorageBackend() === "s3") return createS3Storage("capability-packs")
   if (shouldUseLocalStorage()) return localStorage
   const token = process.env.CAPABILITY_PACK_BLOB_READ_WRITE_TOKEN?.trim()
   if (!token) throw new Error("Private capability pack storage is not configured")
@@ -142,6 +148,7 @@ function rawResearchStorage(): ArtifactStorage {
  * so it must never share a store (or a token's blast radius) with public assets.
  */
 export function getAgentSessionStorage(): ArtifactStorage {
+  if (resolveStorageBackend() === "s3") return createS3Storage("agent-sessions")
   if (shouldUseLocalStorage()) return localStorage
   const token = process.env.AGENT_SESSION_BLOB_READ_WRITE_TOKEN?.trim()
   if (!token) throw new Error("Agent session storage is not configured")
@@ -150,6 +157,7 @@ export function getAgentSessionStorage(): ArtifactStorage {
 
 /** Whether a session transcript can be stored at all on this deployment. */
 export function agentSessionStorageConfigured(): boolean {
+  if (resolveStorageBackend() === "s3") return Boolean(process.env.COMPASS_S3_BUCKET?.trim())
   return Boolean(shouldUseLocalStorage() || process.env.AGENT_SESSION_BLOB_READ_WRITE_TOKEN?.trim())
 }
 
@@ -189,6 +197,8 @@ function mappedStorage(provider: ArtifactStorage, store: "artifact" | "research"
     },
     async get(path) { return provider.get((await resolve(path))?.path ?? path) },
     ...(provider.getStream ? { async getStream(path: string) { return provider.getStream!((await resolve(path))?.path ?? path) } } : {}),
+    // Staging paths are never journaled, so the claim goes straight to the provider.
+    ...(provider.claimStagedUpload ? { claimStagedUpload: (path: string) => provider.claimStagedUpload!(path) } : {}),
     async del(path) { await provider.del((await resolve(path))?.path ?? path) },
   }
 }

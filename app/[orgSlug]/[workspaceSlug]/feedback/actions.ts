@@ -1,11 +1,13 @@
 "use server";
 
+import type { PresignedUploadTarget } from "@/lib/storage/direct-upload-client";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
 import { auth } from "@/auth";
 import getPrisma from "@/lib/db";
 import { assertWorkspaceWritable, requireWorkspaceContextOrThrow } from "@/lib/workspace-context";
 import { feedbackOpportunityLinkData, validateFeedbackInput } from "@/lib/feedback";
+import { feedbackAttachmentsUnavailableReason } from "@/lib/storage/availability";
 import {
   deleteFeedbackBlobs,
   prepareFeedbackAttachmentUpload,
@@ -196,7 +198,16 @@ export async function createFeedback(
 export type PrepareFeedbackAttachmentResult =
   | {
       ok: true;
-      upload: { clientToken: string; receipt: string; pathname: string; expiresAt: number };
+      upload: {
+        /** Vercel Blob backend: client token for @vercel/blob/client put(). Empty on the S3 backend. */
+        clientToken: string;
+        /** S3 backend: the presigned PUT target to send the raw file to, and the app-route `url` to store. */
+        presignedUpload?: PresignedUploadTarget;
+        url?: string;
+        receipt: string;
+        pathname: string;
+        expiresAt: number;
+      };
     }
   | { ok: false; error: string };
 
@@ -229,8 +240,12 @@ export async function prepareFeedbackAttachment(
     const workspace = await findMemberWorkspace(orgSlug, workspaceSlug, session.user!.id!);
     if (!workspace) return { ok: false, error: "Workspace not found" };
 
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
-      return { ok: false, error: "Attachments aren’t available in this environment." };
+    const unavailable = feedbackAttachmentsUnavailableReason();
+    if (unavailable) {
+      // The default message is unchanged; the reason is named only for the S3 backend, where an operator has to act on it.
+      return { ok: false, error: process.env.COMPASS_STORAGE_BACKEND?.trim().toLowerCase() === "s3"
+        ? `Attachments aren’t available: ${unavailable}.`
+        : "Attachments aren’t available in this environment." };
     }
     const prepared = await prepareFeedbackAttachmentUpload({
       workspaceId: workspace.id,
@@ -238,6 +253,19 @@ export async function prepareFeedbackAttachment(
       fileType: file.fileType,
       fileSize: file.fileSize,
     });
+    if ("upload" in prepared) {
+      return {
+        ok: true,
+        upload: {
+          clientToken: "",
+          presignedUpload: prepared.upload,
+          url: prepared.url,
+          receipt: prepared.receipt,
+          pathname: prepared.pathname,
+          expiresAt: prepared.expiresAt,
+        },
+      };
+    }
     return {
       ok: true,
       upload: {

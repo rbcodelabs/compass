@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { uploadToTarget } from "@/lib/storage/direct-upload-client";
+import { uploadToTarget, type PresignedUploadTarget } from "@/lib/storage/direct-upload-client";
 
 import {
   discardFeedbackAttachment,
@@ -39,7 +39,15 @@ export type AttachmentTransport = {
   upload: (
     pathname: string,
     file: File,
-    options: { token: string; contentType: string; onProgress: (percentage: number) => void; signal: AbortSignal },
+    options: {
+      token: string;
+      /** S3 backend: the presigned PUT target and the app-route URL the finished upload is served at. */
+      presignedUpload?: PresignedUploadTarget;
+      url?: string;
+      contentType: string;
+      onProgress: (percentage: number) => void;
+      signal: AbortSignal;
+    },
   ) => Promise<{ url: string }>;
   discard: (upload: UploadedFeedbackAttachment) => Promise<unknown>;
 };
@@ -47,8 +55,12 @@ export type AttachmentTransport = {
 export function defaultAttachmentTransport(orgSlug: string, workspaceSlug: string): AttachmentTransport {
   return {
     prepare: (file) => prepareFeedbackAttachment(orgSlug, workspaceSlug, file),
-    upload: (pathname, file, { token, contentType, onProgress, signal }) =>
-      uploadToTarget({ pathname, clientToken: token, access: "public" }, file, { contentType, signal, onProgress }),
+    upload: (pathname, file, { token, presignedUpload, url, contentType, onProgress, signal }) =>
+      uploadToTarget(
+        { pathname, clientToken: token, access: "public", ...(presignedUpload ? { upload: presignedUpload } : {}), ...(url ? { url } : {}) },
+        file,
+        { contentType, signal, onProgress },
+      ),
     discard: (upload) => discardFeedbackAttachment(orgSlug, workspaceSlug, upload),
   };
 }
@@ -136,6 +148,8 @@ export function useFeedbackAttachmentUploads({
         if (controller.signal.aborted) return;
         const blob = await transportRef.current.upload(prepared.upload.pathname, file, {
           token: prepared.upload.clientToken,
+          ...(prepared.upload.presignedUpload ? { presignedUpload: prepared.upload.presignedUpload } : {}),
+          ...(prepared.upload.url ? { url: prepared.upload.url } : {}),
           contentType: file.type,
           signal: controller.signal,
           onProgress: (percentage) => patch(localId, { progress: Math.min(99, Math.round(percentage)) }),
