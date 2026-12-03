@@ -7,7 +7,7 @@
  * docs/design/mcp-oauth-discovery.md, "Latency risk"), so nothing in this
  * module may reach for a database or a request context.
  */
-import { trustedCompassBaseUrl } from "@/lib/compass-url"
+import { isLanHttpOrigin, trustedCompassBaseUrl } from "@/lib/compass-url"
 
 /** Read-only MCP tool access. */
 export const SCOPE_MCP_READ = "mcp:read"
@@ -114,14 +114,17 @@ export function apiResourceUri(): string {
 /**
  * Guards the two shape rules the spec puts on both identifiers. HTTP is
  * tolerated only on loopback, matching the local-development carve-out
- * `lib/compass-url.ts` already makes for `NEXT_PUBLIC_APP_URL`.
+ * `lib/compass-url.ts` already makes for `NEXT_PUBLIC_APP_URL`, and on the
+ * private-host origin of a fully enabled self-hosted LAN deployment (the same
+ * gate `trustedCompassBaseUrl()` uses), without which in-app agent tool calls
+ * to /api/mcp cannot validate their bearer token there.
  */
 function assertCanonical(value: string): string {
   const url = new URL(value)
   if (url.hash) throw new Error("OAuth identifiers must not contain a fragment.")
   if (value.endsWith("/")) throw new Error("OAuth identifiers must not have a trailing slash.")
   const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)
-  if (url.protocol !== "https:" && !loopback) {
+  if (url.protocol !== "https:" && !loopback && !isLanHttpOrigin(url.origin)) {
     throw new Error("OAuth identifiers must use HTTPS (except local development).")
   }
   return value
