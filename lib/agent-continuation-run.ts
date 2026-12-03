@@ -37,6 +37,7 @@ import { buildResumePrompt, planAgentSession } from "@/lib/agent-session"
 import { launchQueuedAgentRun, type LaunchContext } from "@/lib/agent-run-launch"
 import { workspaceFraming } from "@/lib/agent-run-sandbox"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
+import { sandboxAppOrigin } from "@/lib/sandbox-provider-select"
 import { readWorkspaceAgentGithub } from "@/lib/agent-github-repos"
 import { mintAgentGithubEnv } from "@/lib/github-app-token"
 import { gitAuthorEnv, readAgentGitAuthor } from "@/lib/agent-git-author"
@@ -342,7 +343,7 @@ export async function startConversationContinuationRun(
     model: resolved?.ok ? resolved : undefined,
     gatewayApiKey,
     budgetMs,
-    mcpBaseUrl: deps.origin(),
+    mcpBaseUrl: sandboxAppOrigin(deps.origin()),
     bypassSecret: deps.env.MCP_BYPASS_SECRET,
     session: sessionEnv,
     extraFiles,

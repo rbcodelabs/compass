@@ -85,6 +85,7 @@ import { analysisStep } from "@/lib/research-analysis-deadline"
 import { handoffKind, parseProcessingState, processingStatus } from "@/lib/pm-agent-processing"
 import { HANDOFF_POLICIES } from "@/lib/agent-handoff-kinds"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
+import { sandboxAppOrigin } from "@/lib/sandbox-provider-select"
 import { connectorDefinition } from "@/lib/mcp-connectors/config"
 import { listConnections } from "@/lib/mcp-connectors/vercel-connect"
 import {
@@ -712,7 +713,8 @@ export async function POST(request: NextRequest) {
     manifestJson: attachment.capabilityPackVersion.manifestJson,
   }))
 
-  const mcpBaseUrl = request.nextUrl.origin
+  // The origin the sandbox calls back to; the request origin unless the docker provider names an address its containers can reach.
+  const mcpBaseUrl = sandboxAppOrigin(request.nextUrl.origin)
   const bypassSecret = process.env.MCP_BYPASS_SECRET
 
   // Third-party MCP servers this user has connected (ADR-0018). Resolved under
