@@ -50,6 +50,10 @@ Set `AGENT_SANDBOX_PROVIDER=docker` to run agent turns in local containers (code
 
 **Egress is fail-closed.** Agent runs request a hostname allowlist, which Docker cannot enforce, so the provider **refuses to boot** (`DockerEgressUnenforceableError`) until you set `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted`. Setting it is a deliberate decision that agents on this host may reach any destination the VM can reach (including your LAN); the app logs a warning once. Leave it unset until you have accepted that.
 
+## Homelab (rootless Podman) variant
+
+The instance on dev-builder runs from systemd user units with the Podman agent sandbox; see `homelab/RUNBOOK.md` (install, backup/restore, upgrade/rollback, logs).
+
 ## Not included yet
 
 - Agent runs, background sweeper (`/api/cron/agent-run-sweeper`; will be a systemd timer using `CRON_SECRET`), Vercel Blob features (artifacts, agent sessions, research uploads) need Phase 2 work or stay disabled.
