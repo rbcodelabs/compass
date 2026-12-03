@@ -3,6 +3,7 @@ import {
   DockerEgressUnenforceableError,
   DockerSandboxNotFoundError,
   containerNameFor,
+  createDockerPersistentStopHooks,
   createDockerSandboxProvider,
   type CliOptions,
   type CliResult,
@@ -14,8 +15,8 @@ type Call = { args: string[]; opts?: CliOptions }
 const ok = (stdout = ""): CliResult => ({ code: 0, stdout: Buffer.from(stdout), stderr: Buffer.alloc(0) })
 const fail = (code: number, stderr = ""): CliResult => ({ code, stdout: Buffer.alloc(0), stderr: Buffer.from(stderr) })
 
-function inspectJson(state: string, labels: Record<string, string> = {}, name = "/box"): string {
-  return JSON.stringify({ Name: name, State: { Status: state }, Config: { Labels: labels } })
+function inspectJson(state: string, labels: Record<string, string> = {}, name = "/box", startedAt?: string): string {
+  return JSON.stringify({ Name: name, State: { Status: state, ...(startedAt ? { StartedAt: startedAt } : {}) }, Config: { Labels: labels } })
 }
 
 /** A scripted CLI: the first matching responder wins; unmatched calls succeed with empty output. */
@@ -302,5 +303,48 @@ describe("docker sandbox provider: lookup, stop and images", () => {
 
   it("never claims a platform snapshot disappeared", () => {
     expect(createDockerSandboxProvider({ cli: fakeCli().cli, env: E() }).isSnapshotGone(new Error("x"))).toBe(false)
+  })
+})
+
+describe("docker persistent-stop hooks (the sweeper's pause confirmation)", () => {
+  const T1 = "2026-12-03T15:00:00.000000000Z"
+  const T2 = "2026-12-03T15:30:00.000000000Z"
+
+  it("prepare: nothing to stop for a missing or already stopped sandbox, and it reads only", async () => {
+    const missing = fakeCli([(args) => (is("inspect")(args) ? fail(125, "Error: no such container") : undefined)])
+    expect(await createDockerPersistentStopHooks({ cli: missing.cli, env: E() }).prepareStop("conv-1")).toBeNull()
+    const stopped = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("exited", {}, "/conv-1", T1)) : undefined)])
+    expect(await createDockerPersistentStopHooks({ cli: stopped.cli, env: E() }).prepareStop("conv-1")).toBeNull()
+    expect(stopped.calls.every((call) => call.args[0] === "inspect")).toBe(true)
+  })
+
+  it("prepare then stop: stops the container (never removes it) and confirms it stayed stopped", async () => {
+    let running = true
+    const { cli, calls } = fakeCli([
+      (args) => (is("stop")(args) ? ((running = false), ok()) : undefined),
+      (args) => (is("inspect")(args) ? ok(inspectJson(running ? "running" : "exited", {}, "/conv-1", T1)) : undefined),
+    ])
+    const prepared = await createDockerPersistentStopHooks({ cli, env: E() }).prepareStop("conv-1")
+    expect(prepared?.sessionId).toBe(T1)
+    expect(calls.some((call) => call.args[0] === "stop")).toBe(false)
+    await prepared!.stop()
+    expect(calls.filter((call) => call.args[0] === "stop")).toHaveLength(1)
+    expect(calls.some((call) => ["rm", "kill"].includes(call.args[0]))).toBe(false)
+  })
+
+  it("stop fails loudly when the container is still running afterwards", async () => {
+    const { cli } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running", {}, "/conv-1", T1)) : undefined)])
+    const prepared = await createDockerPersistentStopHooks({ cli, env: E() }).prepareStop("conv-1")
+    await expect(prepared!.stop()).rejects.toThrow(/not been confirmed/)
+  })
+
+  it("quiescent only for the same stopped run: a resume (new start time), a running or a missing container is not", async () => {
+    const answer = (state: string, startedAt: string) => fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson(state, {}, "/conv-1", startedAt)) : undefined)]).cli
+    const hooks = (state: string, startedAt: string) => createDockerPersistentStopHooks({ cli: answer(state, startedAt), env: E() })
+    expect(await hooks("exited", T1).isQuiescent("conv-1", T1)).toBe(true)
+    expect(await hooks("exited", T2).isQuiescent("conv-1", T1)).toBe(false)
+    expect(await hooks("running", T1).isQuiescent("conv-1", T1)).toBe(false)
+    const gone = fakeCli([(args) => (is("inspect")(args) ? fail(125, "no such container") : undefined)])
+    expect(await createDockerPersistentStopHooks({ cli: gone.cli, env: E() }).isQuiescent("conv-1", T1)).toBe(false)
   })
 })

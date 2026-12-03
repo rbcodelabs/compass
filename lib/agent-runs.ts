@@ -40,6 +40,8 @@ import { revokeAgentMcpKey } from "@/lib/agent-mcp-key"
 import { finishInterviewProcessing, reportPmAgentFailure } from "@/lib/pm-agent-service"
 import { stopSandboxByName } from "@/lib/agent-sandbox"
 import { isVercelSandboxQuiescent, prepareVercelSandboxStop } from "@/lib/sandbox-provider-vercel"
+import { createDockerPersistentStopHooks } from "@/lib/sandbox-provider-docker"
+import { sandboxProviderId } from "@/lib/sandbox-provider-select"
 import {
   findPersistentSandboxStopCandidates,
   lockSandboxConversation,
@@ -752,8 +754,9 @@ export type AgentRunCleanup = {
 const defaultCleanup: Required<AgentRunCleanup> = {
   // Stopping a conversation sandbox PAUSES it (persistent: the disk is snapshotted and the next turn resumes it); nothing deletes one.
   stopSandbox: (sandboxName) => stopSandboxByName(sandboxName),
-  preparePersistentStop: prepareVercelSandboxStop,
-  isPersistentSandboxQuiescent: isVercelSandboxQuiescent,
+  // Chosen per call, like the provider itself, so a deployment's AGENT_SANDBOX_PROVIDER decides which platform confirms the pause.
+  preparePersistentStop: (name) => (sandboxProviderId() === "docker" ? createDockerPersistentStopHooks().prepareStop(name) : prepareVercelSandboxStop(name)),
+  isPersistentSandboxQuiescent: (name, sessionId) => (sandboxProviderId() === "docker" ? createDockerPersistentStopHooks().isQuiescent(name, sessionId) : isVercelSandboxQuiescent(name, sessionId)),
   revokeKey: (apiKeyId) => revokeAgentMcpKey(apiKeyId),
   finishClaim: async (conversationId, claimId, successful) => {
     await finishInterviewProcessing(conversationId, claimId, successful)
