@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -63,7 +63,7 @@ describe.skipIf(!databaseUrl)("feedback attachment reference scan on real Postgr
       url(WS, "50%25.png"), // literal %, decodes once to "50%.png" (a different, unparseable-as-key name)
     ]
     for (const u of rows) await admin.query(`INSERT INTO "${schema}".feedback_attachment (feedback_item_id, url, filename, file_type, file_size) VALUES ($1, $2, 'f.png', 'image/png', 1)`, [randomUUID(), u])
-    prisma = new PrismaClient({ adapter: new PrismaPg(appPool, { schema }) }) as unknown as AppPrismaClient
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(appPool, { schema }) }) as unknown as AppPrismaClient
   }, 180_000)
 
   afterAll(async () => {

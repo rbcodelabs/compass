@@ -1,7 +1,7 @@
 /** Opt-in real PostgreSQL test. Uses a random schema, never the functional E2E schema. */
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -56,7 +56,7 @@ describe.skipIf(!integrationDatabaseUrl)("task date persistence on PostgreSQL", 
       // Do not propagate child command, environment, stdout, or stderr into test artifacts.
       throw new Error("Disposable schema setup failed; child output withheld");
     }
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient;
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient;
     state.prisma = prisma;
     const column = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema=$1 AND table_name='tasks' AND column_name='start_date'", [schema]);
     expect(column.rowCount).toBe(1);

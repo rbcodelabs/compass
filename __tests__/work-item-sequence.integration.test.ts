@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
@@ -41,7 +41,7 @@ describe.skipIf(!databaseUrl)("work item sequence allocator on real PostgreSQL",
     owned = true
     const result = await replayAllMigrations(admin, schema)
     expect(result.status, JSON.stringify(await result.json())).toBe(200)
-    prisma = new PrismaClient({ adapter: new PrismaPg(appPool, { schema }) }) as unknown as AppPrismaClient
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(appPool, { schema }) }) as unknown as AppPrismaClient
   }, 180_000)
 
   afterAll(async () => {

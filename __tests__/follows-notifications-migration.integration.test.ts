@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Pool } from "pg"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { applyMigrations } from "@/lib/migrations/runner"
@@ -56,7 +56,7 @@ describe.skipIf(!databaseUrl)("follows and notifications registered migration", 
   })
 
   it("lets the Prisma models enforce follow uniqueness and skip duplicate notifications", async () => {
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
     const [workspaceId, userId, subjectId] = [randomUUID(), randomUUID(), randomUUID()]
     const follow = { workspaceId, userId, subjectType: "TASK", subjectId, state: "FOLLOWING", source: "MANUAL" }
     await prisma.follow.create({ data: follow })

@@ -2,7 +2,7 @@ import { getActiveSchema } from "@/lib/schema"
 import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { Pool } from "pg"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database"
@@ -31,7 +31,7 @@ describe.skipIf(!integrationDatabaseUrl)("external-link index byte budget", () =
     // The service's subject authorization selects only these columns. Keep the diagnostic independent of unrelated schema.
     await pool.query(`CREATE TABLE "${schema}".tasks (id uuid PRIMARY KEY, workspace_id uuid NOT NULL)`)
     await pool.query(`INSERT INTO "${schema}".tasks VALUES ($1,$2)`, [taskId, workspaceId])
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
   })
   afterAll(async () => {
     vi.unstubAllEnvs()

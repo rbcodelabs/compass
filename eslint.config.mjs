@@ -44,6 +44,37 @@ const eslintConfig = defineConfig([
       "react-hooks/set-state-in-effect": "warn",
     },
   },
+  // Every `new PrismaClient({ ... })` must carry the shared type argument
+  // `Prisma.PrismaClientOptions`. Without it TypeScript infers a distinct options type per
+  // call site and re-instantiates the entire 159-model client type for each one (~49 sites cost
+  // roughly 37% of all types, ~25% of tsc time and ~1.3 GB of peak RSS). See the Compass doc
+  // "Prisma type reduction for tsc and next build". Aliasing the import (`PrismaClient as X`,
+  // `{ PrismaClient: X }`) is banned too, because a rename hides the constructor from this rule.
+  // Clients that need typed `$on("query")` events cast at the `$on` call instead.
+  {
+    files: ["**/*.{ts,tsx,mts}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "NewExpression[callee.type='Identifier'][callee.name='PrismaClient'][typeArguments=undefined][typeParameters=undefined]",
+          message: "Bare `new PrismaClient(...)` rebuilds the whole Prisma client type at every call site and bloats tsc/next build memory. Write `new PrismaClient<Prisma.PrismaClientOptions>(...)` (import { Prisma } from \"@prisma/client\"). See the Compass doc \"Prisma type reduction for tsc and next build\".",
+        },
+        {
+          selector: "NewExpression[callee.type='MemberExpression'][callee.property.name='PrismaClient'][typeArguments=undefined][typeParameters=undefined]",
+          message: "Bare `new <ns>.PrismaClient(...)` rebuilds the whole Prisma client type at every call site. Add the type argument: `new <ns>.PrismaClient<Prisma.PrismaClientOptions>(...)`.",
+        },
+        {
+          selector: "ImportSpecifier[imported.name='PrismaClient'][local.name!='PrismaClient']",
+          message: "Do not alias PrismaClient: the guard that requires `new PrismaClient<Prisma.PrismaClientOptions>(...)` cannot see a renamed constructor. Import it as PrismaClient.",
+        },
+        {
+          selector: "ObjectPattern > Property[key.name='PrismaClient'][value.type='Identifier'][value.name!='PrismaClient']",
+          message: "Do not alias PrismaClient when destructuring (e.g. `{ PrismaClient: Client }`): the guard that requires `new PrismaClient<Prisma.PrismaClientOptions>(...)` cannot see a renamed constructor. Destructure it as PrismaClient.",
+        },
+      ],
+    },
+  },
   // Playwright fixtures use a callback named `use`; it is not a React hook.
   {
     files: ["e2e/**/*.ts"],

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database";
@@ -30,7 +30,7 @@ describe.skipIf(!integrationDatabaseUrl)("OKR reorder against PostgreSQL", () =>
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], {
       stdio: "pipe", timeout: 180_000,
     });
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as PrismaClient;
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as PrismaClient;
     context.prisma = prisma;
     const organization = await prisma.organization.create({ data: { slug: "okr-reorder", name: "Reorder fixtures" } });
     workspace = await prisma.workspace.create({ data: { organizationId: organization.id, slug: "test", name: "Test" } });
