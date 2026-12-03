@@ -365,7 +365,7 @@ function canonicalOrder(spec: BaseSpec): Record<string, unknown> {
  * section order.
  */
 export function serializeBaseSpec(spec: BaseSpec, base?: BaseDocument): string {
-  if (!base) return new Document(canonicalOrder(spec)).toString()
+  if (!base) return new Document(canonicalOrder(spec)).toString({ flowCollectionPadding: false })
   const doc = base.clone()
   const current = (doc.toJS({ maxAliasCount: 0 }) ?? {}) as Record<string, unknown>
   for (const key of Object.keys(current)) if (spec[key] === undefined) doc.delete(key)
@@ -373,7 +373,7 @@ export function serializeBaseSpec(spec: BaseSpec, base?: BaseDocument): string {
     if (spec[key] === undefined) continue
     if (!deepEqual(current[key], spec[key])) doc.set(key, doc.createNode(spec[key]))
   }
-  return doc.toString()
+  return doc.toString({ flowCollectionPadding: false })
 }
 
 // ---------------------------------------------------------------------------
