@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AppPrismaClient, AppTransactionClient } from "@/lib/db"
 import {
-import type { Prisma } from "@prisma/client"
   AGENT_LEGACY_SELECT,
   AGENT_OWNERSHIP_SELECT,
   agentEligibleInWorkspace,
@@ -19,6 +18,7 @@ import type { Prisma } from "@prisma/client"
   resetAgentColumnsAvailabilityCache,
   withAgentColumns,
 } from "@/lib/agent-ownership"
+import type { Prisma } from "@prisma/client"
 
 const HOME = "home-ws"
 

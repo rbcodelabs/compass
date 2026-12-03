@@ -17,7 +17,6 @@ import { linkEntities } from "@/lib/links/service";
 import { applyMigrations } from "@/lib/migrations/runner";
 import { injectUpdatedAtExtension } from "@/lib/prisma-updated-at";
 import {
-import type { Prisma } from "@prisma/client"
   LINK_WRITE_CHUNK,
   drainLinksFor,
   isLinkUniqueRace,
@@ -26,6 +25,7 @@ import type { Prisma } from "@prisma/client"
   runTypedLinkTransaction,
 } from "@/lib/typed-links";
 import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database"
+import type { Prisma } from "@prisma/client"
 
 const databaseUrl = integrationDatabaseUrl;
 
