@@ -93,6 +93,29 @@ describe("docker sandbox provider: boot", () => {
     expect(calls).toHaveLength(0)
   })
 
+  it("fails closed by default: with no egress setting the provider refuses to boot a run, and starts nothing", async () => {
+    // The policy shape agent runs actually request (lib/agent-github-access.ts): an allowlist plus denied subnets.
+    const agentPolicy = { allow: ["api.anthropic.com", "github.com"], denySubnets: ["169.254.0.0/16", "10.0.0.0/8"] }
+    const { cli, calls } = fakeCli()
+    await expect(createDockerSandboxProvider({ cli, env: E() }).boot({ ...bootOptions, name: "run-1", networkPolicy: agentPolicy })).rejects.toThrow(/AGENT_SANDBOX_DOCKER_EGRESS=unrestricted/)
+    expect(calls).toHaveLength(0)
+  })
+
+  it("fails closed through the selector too (no CLI is ever spawned)", async () => {
+    const { getSandboxProvider } = await import("@/lib/sandbox-provider-select")
+    const provider = getSandboxProvider(E({ AGENT_SANDBOX_PROVIDER: "docker" }))
+    await expect(provider.boot({ ...bootOptions, networkPolicy: { allow: ["api.anthropic.com"] } })).rejects.toBeInstanceOf(DockerEgressUnenforceableError)
+  })
+
+  it("only the exact opt-in value unlocks it: empty, false-looking and near-miss values still refuse", async () => {
+    for (const value of ["", "0", "false", "no", "allow", "true", "1", "unrestricted-ish"]) {
+      const { cli, calls } = fakeCli()
+      const provider = createDockerSandboxProvider({ cli, env: E({ AGENT_SANDBOX_DOCKER_EGRESS: value }) })
+      await expect(provider.boot({ ...bootOptions, networkPolicy: { allow: ["api.anthropic.com"] } }), value).rejects.toBeInstanceOf(DockerEgressUnenforceableError)
+      expect(calls).toHaveLength(0)
+    }
+  })
+
   it("accepts an allowlist only when the operator opts in to unrestricted egress", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const { cli, calls } = fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson("running")) : undefined)])

@@ -289,8 +289,9 @@ Two settings matter for a deployed environment:
 On a deployment with no Vercel Sandbox, set `AGENT_SANDBOX_PROVIDER=docker` to run each agent turn in a container started through the local
 `docker` (or `podman`) CLI. The default stays `vercel` and nothing changes there.
 
-This is for **a single-operator deployment on a private network**. A container shares the host kernel (it is not a microVM), and the app needs
-access to the container runtime (a mounted socket or `DOCKER_HOST`), which is effectively root on that host. Do not enable it on a deployment that serves other users.
+> **Warning: single operator, private network only.** A container shares the host kernel (it is not a microVM), and the app needs access to the
+> container runtime (a mounted socket or `DOCKER_HOST`). **The container socket is root-equivalent on the host.** Do not enable this provider on a
+> deployment that serves other users or is reachable from the internet.
 
 1. Build the base image once: `docker build -t compass-agent-base:latest deploy/agent-sandbox`.
 2. Build the golden image from it with `POST /api/admin/rebuild-agent-snapshot` (installs the agent dependencies and Chromium, smoke-tests both, and commits an image). Its id (`compass-agent-golden:<time>`) is recorded as the golden snapshot, exactly where the Vercel snapshot id would be.
@@ -298,7 +299,7 @@ access to the container runtime (a mounted socket or `DOCKER_HOST`), which is ef
 
 Limits of this provider, stated plainly:
 
-- **Egress allowlists are not enforced.** Agent runs ask for a hostname allowlist and Docker cannot express one, so the provider **refuses to boot** unless
-  `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted` is set, which accepts running with open egress (logged once). `deny-all` is enforced, at boot.
+- **Egress is fail-closed.** Agent runs ask for a hostname allowlist and Docker cannot express one, so the provider **refuses to boot** (`DockerEgressUnenforceableError`)
+  until `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted` is set deliberately. Setting it accepts that agents can reach anything the host can reach, including the LAN (logged once). `deny-all` is enforced, at boot.
 - **One sandbox per run.** Conversation sandbox reuse is turned off under this provider; it depends on the Vercel provider's persistent-stop confirmation.
 - The in-sandbox agent calls back to the app over HTTP, so the app's URL must be reachable from the container's network.
