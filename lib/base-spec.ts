@@ -301,7 +301,7 @@ function byteLength(raw: string): number {
 export function parseBaseSpec(raw: string): BaseParseResult {
   if (byteLength(raw) > MAX_BASE_BYTES) return { ok: false, errors: [`Base is larger than the ${MAX_BASE_BYTES}-byte limit`] }
 
-  const document = parseDocument(raw, { uniqueKeys: true, prettyErrors: true, maxAliasCount: 0 })
+  const document = parseDocument(raw, { uniqueKeys: true, prettyErrors: true })
   if (document.errors.length) {
     return { ok: false, errors: document.errors.slice(0, MAX_REPORTED_ERRORS).map(e => `Invalid YAML: ${e.message.split("\n")[0]}`) }
   }
