@@ -4,13 +4,14 @@ import "@testing-library/jest-dom/vitest"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CapabilityPacksPanel, type CapabilityPackSettingsRow } from "@/components/settings/capability-packs-panel"
 
-const { install, update, curated, check, upgrade } = vi.hoisted(() => ({ install: vi.fn(), update: vi.fn(), curated: vi.fn(), check: vi.fn(), upgrade: vi.fn() }))
+const { install, update, curated, check, upgrade, remove } = vi.hoisted(() => ({ install: vi.fn(), update: vi.fn(), curated: vi.fn(), check: vi.fn(), upgrade: vi.fn(), remove: vi.fn() }))
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/settings/capability-pack-actions", () => ({
   installWorkspaceCapabilityPack: install,
   updateWorkspaceCapabilityPack: update,
   installAgenticPmCapabilityPack: curated,
   checkAgenticPmPackUpdate: check,
   updateAgenticPmCapabilityPack: upgrade,
+  removeWorkspaceCapabilityPackAction: remove,
 }))
 const pack: CapabilityPackSettingsRow = {
   packId: "sample.product", displayName: "Sample Product Skills", enabled: true, sourceRepository: "https://github.com/example/skills", sourcePath: "packs/compass",
@@ -22,7 +23,7 @@ const pack: CapabilityPackSettingsRow = {
 }
 const panel = () => <CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[pack]} />
 afterEach(cleanup)
-beforeEach(() => { vi.resetAllMocks(); install.mockResolvedValue({ id: "v2" }); update.mockResolvedValue(undefined); check.mockResolvedValue({ error: "Unable to check for Agentic PM pack updates." }) })
+beforeEach(() => { vi.resetAllMocks(); install.mockResolvedValue({ id: "v2" }); update.mockResolvedValue(undefined); remove.mockResolvedValue(undefined); check.mockResolvedValue({ error: "Unable to check for Agentic PM pack updates." }) })
 
 describe("capability pack settings", () => {
   it("offers one-click installation with manual source fields collapsed under Advanced", async () => {
@@ -140,5 +141,42 @@ describe("capability pack settings", () => {
       // The alert renders before the transition that disables the button settles, so assert the end state.
       await waitFor(() => expect(screen.getByRole("button", { name: "Update to latest" })).toBeEnabled())
     })
+  })
+  it("removes a pack only after confirmation, from an icon button with no text label", async () => {
+    render(panel())
+    const trigger = screen.getByRole("button", { name: "Remove Sample Product Skills" })
+    expect(trigger).toHaveTextContent("")
+    fireEvent.click(trigger)
+    expect(remove).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("sample", "product", { packVersionId: "v2" }))
+  })
+  it("keeps the pack when the confirmation is cancelled", async () => {
+    render(panel())
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sample Product Skills" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }))
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument())
+    expect(remove).not.toHaveBeenCalled()
+  })
+  it("shows a removal error returned by the server", async () => {
+    remove.mockResolvedValue({ error: "Unable to remove this capability pack. Reload and try again." })
+    render(panel())
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sample Product Skills" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }))
+    expect(await screen.findByText(/Unable to remove this capability pack/)).toBeInTheDocument()
+  })
+  it("re-enables installing the Agentic PM pack after removing it in the same session", async () => {
+    const curatedPack: CapabilityPackSettingsRow = { ...pack, packId: "agentic-pm-compass", displayName: "Agentic PM Pack", sourceRepository: "https://github.com/rbcodelabs/agent-pm-playbook", selectedVersionId: "c1" }
+    curated.mockResolvedValue({ installed: true })
+    const view = render(<CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[]} />)
+    fireEvent.click(screen.getByRole("button", { name: "Install Agentic PM pack" }))
+    expect(await screen.findByRole("button", { name: "Agentic PM pack installed" })).toBeDisabled()
+    view.rerender(<CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[curatedPack]} />)
+    fireEvent.click(screen.getByRole("button", { name: "Remove Agentic PM Pack" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("sample", "product", { packVersionId: "c1" }))
+    view.rerender(<CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[]} />)
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install Agentic PM pack" })).toBeEnabled())
+    expect(screen.queryByRole("button", { name: "Agentic PM pack installed" })).not.toBeInTheDocument()
   })
 })
