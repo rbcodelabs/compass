@@ -90,11 +90,12 @@ describe.skipIf(!databaseUrl)("start_agent_thread guardrails on a real database"
   }
   const expectRefusedWithNothingCreated = async (action: () => Promise<{ structuredContent: { ok: boolean; data?: unknown } }>, expectedCode: string) => {
     const before = await counts()
+    const launchedBefore = launch.mock.calls.length
     const result = await action()
     expect(result.structuredContent.ok).toBe(false)
     expect(code(result)).toBe(expectedCode)
     expect(await counts()).toEqual(before)
-    expect(launch).not.toHaveBeenCalled()
+    expect(launch.mock.calls.length).toBe(launchedBefore) // a refusal never reaches the sandbox
   }
 
   beforeAll(async () => {
