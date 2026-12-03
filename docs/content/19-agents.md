@@ -304,6 +304,23 @@ For operators: every agent run writes one server log line, `agent-run credential
 
 For operators: the per-user daily limits are `AGENT_MAX_TURNS_PER_DAY` (default 100) and `AGENT_MAX_COST_USD_PER_DAY` (default 10). A self-hosted deployment running on a Claude subscription (`AGENT_MODEL_PROVIDER=claude-subscription`) has no per-token bill, so set `AGENT_SPEND_CAP_MODE=api-key-only` to stop the dollar cap from applying to subscription turns; turns billed through an API key (the platform key, a workspace's own key, Bedrock or the AI Gateway) keep the cap. `AGENT_SPEND_CAP_MODE=off` never applies the dollar cap; unset (or any other value) keeps it always on. The turn-count cap is not affected by this setting.
 
+### Agents starting threads (off by default)
+
+A running named agent can start a new background thread with the `start_agent_thread` MCP tool and read the result later. It is **off** until an operator sets `AGENT_THREAD_SPAWN_ENABLED=1`, and even then **only agents listed by id in `AGENT_THREAD_SPAWN_AGENT_IDS`** can start threads or be started by one (an empty list allows nobody). The new thread belongs to the same person, runs as the same agent unless another allowlisted agent that is no more privileged is named (never one with a bigger sandbox, the person's connected accounts, write access the caller lacks, or an organization admin grant the caller lacks), and is billed like any other turn: it spends the person's daily allowance, through the same credential, whether that is the platform API key, a workspace's own key, or an operator subscription. Agent-started work additionally stops at a fraction of that allowance so it never uses the last of a person's day.
+
+| Variable | Default | Ceiling | Meaning |
+| --- | --- | --- | --- |
+| `AGENT_THREAD_SPAWN_ENABLED` | off | | `1` or `true` turns the tool on |
+| `AGENT_THREAD_SPAWN_AGENT_IDS` | none | | Comma-separated agent ids that may call it and be started by it |
+| `AGENT_THREAD_SPAWN_MAX_DEPTH` | 1 | 3 | A thread at this depth cannot start threads. 1 means started threads cannot start threads |
+| `AGENT_THREAD_SPAWN_MAX_PER_RUN` | 3 | 10 | Threads one run may start |
+| `AGENT_THREAD_SPAWN_MAX_PER_TREE` | 5 | 25 | Threads in one tree, under its root |
+| `AGENT_THREAD_SPAWN_MAX_PER_DAY` | 20 | 200 | Threads started for one person in one workspace per 24 hours |
+| `AGENT_THREAD_SPAWN_USAGE_FRACTION` | 0.8 | 1 | Share of `AGENT_MAX_TURNS_PER_DAY` and `AGENT_MAX_COST_USD_PER_DAY` (subject to `AGENT_SPEND_CAP_MODE`) under which agent-started threads may begin |
+
+A value that is blank, not a whole number or not positive falls back to the default; one above the ceiling is clamped to it. The per-agent run caps (concurrent and daily) and the per-user caps still apply to every started thread. The link between parent and child records the person, the calling agent and run, and the agent the thread runs as, and each start or refusal is logged with ids only.
+
+
 ## GitHub access
 
 By default the in-app agent has no shell and cannot reach GitHub. A workspace administrator can change that in **Settings -> Agent GitHub access** by listing the repositories (owner/name, all under one GitHub owner, at most 10) that the Compass GitHub App is installed on.
