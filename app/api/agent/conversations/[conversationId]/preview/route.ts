@@ -64,16 +64,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ con
   const checked = await authorize(request, params)
   if (checked.response) return checked.response
   const body = bodySchema.safeParse(await request.json().catch(() => null))
-  if (!body.success) return Response.json({ error: "port (1024-65535) is required" }, { status: 400 })
+  if (!body.success) return Response.json({ error: "port (1024-65535) is required" }, { status: 400, headers: noStore })
 
   const found = await previewableSandbox(checked.conversationId!)
-  if (!found) return Response.json({ error: "This conversation has no sandbox to preview." }, { status: 409 })
+  if (!found) return Response.json({ error: "This conversation has no sandbox to preview." }, { status: 409, headers: noStore })
   if (!found.running) return Response.json({ error: "The sandbox is asleep. Send the agent a message to wake it, then start the app." }, { status: 409, headers: noStore })
 
   // Only a port the agent's app is listening on, never the sandbox's own services (agent HTTP, run channel, egress proxy): those are filtered out of this list.
   if (!(await listListeningPorts(found.sandbox)).includes(body.data.port)) return Response.json({ error: "Nothing is listening on that port." }, { status: 409, headers: noStore })
 
   const link = livePreviewUrl(config, { conversationId: checked.conversationId!, developer: found.developer, port: body.data.port })
-  if (!link) return Response.json({ error: "Could not create a preview link." }, { status: 400 })
+  if (!link) return Response.json({ error: "Could not create a preview link." }, { status: 400, headers: noStore })
   return Response.json(link, { headers: noStore })
 }

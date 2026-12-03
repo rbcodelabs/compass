@@ -115,4 +115,18 @@ describe("LivePreviewPanel", () => {
     renderPanel({ initialOpen: true })
     await waitFor(() => expect(document.querySelector("iframe")).not.toBeNull())
   })
+
+  it("issues a single GET on initial idle mount and rejects non-http(s) minted URLs", async () => {
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? json({ url: "javascript:alert(1)", expiresAt: Date.now() + 3_600_000 })
+        : json({ enabled: true, sandbox: { class: "developer", running: true }, ports: [3000] }),
+    )
+    renderPanel()
+    const button = await screen.findByRole("button", { name: "Preview" })
+    expect(fetchMock.mock.calls.filter(([, init]) => !init?.method || init.method === "GET")).toHaveLength(1)
+    fireEvent.click(button)
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not open the preview.")
+    expect(document.querySelector("iframe")).toBeNull()
+  })
 })

@@ -62,14 +62,19 @@ export function LivePreviewPanel({
     setError(null)
   }
   const base = conversationId ? `/api/agent/conversations/${conversationId}/preview?workspaceId=${encodeURIComponent(workspaceId)}` : null
+  // Track the active request base so stale GET/POST responses from a previous conversation never overwrite the current one.
+  const activeBaseRef = useRef<string | null>(base)
+  activeBaseRef.current = base
 
   const refreshInfo = useCallback(
     async (signal?: AbortSignal) => {
       if (!base) return
       try {
         const res = await fetch(base, { signal })
+        if (activeBaseRef.current !== base) return
         if (!res.ok) return setInfo(null)
         const body = (await res.json().catch(() => null)) as Partial<PreviewInfo> | null
+        if (activeBaseRef.current !== base) return
         // Anything that is not this route's answer (an old server, a proxy page, a disabled feature) means "no preview", never a crash.
         if (!body || body.enabled !== true) return setInfo(null)
         setInfo({ enabled: true, sandbox: body.sandbox ?? null, ports: Array.isArray(body.ports) ? body.ports.filter((p) => Number.isInteger(p)) : [] })
@@ -80,14 +85,17 @@ export function LivePreviewPanel({
     [base],
   )
 
-  // Know whether to show the button at all, and look again after each turn: the agent may just have started something.
+  // Know whether to show the button at all, and look again after each turn finishes: the agent may just have started something.
   useEffect(() => {
     const lookup = new AbortController()
     void refreshInfo(lookup.signal)
     return () => lookup.abort()
   }, [conversationId, refreshInfo])
+  const prevBusyRef = useRef(busy)
   useEffect(() => {
-    if (!busy) void refreshInfo()
+    const wasBusy = prevBusyRef.current
+    prevBusyRef.current = busy
+    if (wasBusy && !busy) void refreshInfo()
   }, [busy, refreshInfo])
 
   // While the pane is open, keep the port list current: servers come and go as the agent works.
@@ -105,13 +113,17 @@ export function LivePreviewPanel({
       try {
         const res = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ port: forPort }) })
         const body = (await res.json().catch(() => ({}))) as Partial<PreviewLink> & { error?: string }
-        if (!res.ok || !body.url || !body.expiresAt) throw new Error(body.error ?? "Could not open the preview.")
+        if (activeBaseRef.current !== base) return
+        if (!res.ok || typeof body.url !== "string" || !/^https?:\/\//i.test(body.url) || !body.expiresAt) {
+          throw new Error(body.error ?? "Could not open the preview.")
+        }
         setLink({ url: body.url, expiresAt: body.expiresAt })
         setFrameKey((k) => k + 1)
       } catch (e) {
+        if (activeBaseRef.current !== base) return
         setError(e instanceof Error ? e.message : "Could not open the preview.")
       } finally {
-        setMinting(false)
+        if (activeBaseRef.current === base) setMinting(false)
       }
     },
     [base],
@@ -219,7 +231,7 @@ export function LivePreviewPanel({
               </Button>
             </div>
           </div>
-          <div className="relative min-h-0 flex-1 bg-white">
+          <div className="relative min-h-0 flex-1 bg-surface-panel">
             {error && <p role="alert" className="p-4 text-sm text-status-danger">{error}</p>}
             {!error && activePort === null && (
               <div className="grid h-full place-items-center p-6 text-center text-sm text-text-subtle">
@@ -233,7 +245,7 @@ export function LivePreviewPanel({
                 key={frameKey}
                 title="Live preview"
                 src={link.url}
-                className="size-full border-0"
+                className="size-full border-0 bg-white"
                 // No allow-top-navigation, allow-downloads, allow-pointer-lock or `allow=` features: the app is untrusted.
                 sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
                 referrerPolicy="no-referrer"
