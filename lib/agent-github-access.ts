@@ -8,6 +8,7 @@
  * PR that introduced it, and the threat-model comment in the sandbox half.
  */
 import type { NetworkPolicy } from "@/lib/sandbox-provider"
+import { livePreviewConfig } from "@/lib/live-preview-config"
 import type { AgentHarness } from "@/lib/agent-harness"
 import { isAgentGithubAccess, type AgentGithubAccess } from "@/lib/agent-github-access-level"
 import type { ResolvedAgentModel } from "@/lib/agent-model"
@@ -115,12 +116,17 @@ export function githubShellPrompt(repos: string[], developer = false, access: Ag
  * What the model is told when its sandbox is the DEVELOPER class: it may run project tooling here. Servers and databases
  * stay inside the sandbox (nothing outside can reach them), which is why starting them is safe to allow.
  */
-export function developerSandboxPrompt(): string {
+export function developerSandboxPrompt(livePreview: boolean = livePreviewConfig() !== null): string {
   return (
     `- This is the developer sandbox. You may install dependencies (npm and pnpm are available; \`pnpm install\` works inside a cloned repo, and private npm packages are authenticated for you when a token is configured), ` +
     `run builds and tests, and start dev servers and databases. They listen only inside this sandbox, so use \`localhost\` to reach them.\n` +
     `- A shell call must return, so start any long-running process in the background with its output redirected, then check it: ` +
     `\`nohup pnpm dev > /tmp/dev.log 2>&1 &\`, then \`sleep 5; curl -s localhost:3000 | head\` and \`tail /tmp/dev.log\`. Stop what you started before you finish (\`pkill -f <name>\` stops only your own processes).\n` +
+    (livePreview
+      ? `- The chat may offer the user a **Preview** button that opens an app listening on a port above 1023 in this sandbox, live and interactive. When you start a web app for the user, ` +
+        `start it detached (\`setsid nohup <command> > /tmp/app.log 2>&1 < /dev/null &\`), check it with \`curl -s localhost:<port> | head\`, leave it running (this one app is the exception to stopping what you started), ` +
+        `and tell the user the port and to look for Preview. The button appears only when this deployment and sandbox support it, so do not promise it: if the user says there is none, give them the port and say it could not be previewed here.\n`
+      : "") +
     `- PostgreSQL 16 is installed (\`initdb\`, \`pg_ctl\`, \`psql\`). Make your own cluster, for example \`initdb -D /tmp/pgdata --auth=trust -U postgres && pg_ctl -D /tmp/pgdata -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp" -l /tmp/pg.log start\`, then use \`postgres://postgres@127.0.0.1:5432/postgres\`. Never point a project at any other database, and never use a database URL found in a repository.\n` +
     `- Do not print, echo or write the npm token, and do not publish packages.\n`
   )
