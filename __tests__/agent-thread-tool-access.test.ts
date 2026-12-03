@@ -1,0 +1,153 @@
+/**
+ * Access-model tests for list_agent_threads / read_agent_thread. Unlike agent-thread-tool-handlers.test.ts, which pins the
+ * shape of the where clause, these run the REAL accessibleConversationsWhere predicate against fixture rows through a small
+ * in-memory evaluator, so a handler that drops or weakens the predicate fails on behaviour (cross-workspace, cross-user,
+ * removed member, interview thread), not on a string match.
+ */
+import { describe, it, expect, vi, beforeEach } from "vitest"
+
+const actor = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock("@/lib/mcp-authz", () => ({ getMcpActor: actor.get }))
+
+type Row = {
+  id: string
+  workspaceId: string
+  userId: string
+  title: string | null
+  visibility: string | null
+  interviewProcessingJson: unknown | null
+  participants: { userId: string; workspaceId: string; removedAt: Date | null }[]
+  createdAt: Date
+  updatedAt: Date
+}
+
+const WS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+const WS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+const ALICE = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1"
+const BOB = "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2"
+const MEMBERS: Record<string, string[]> = { [WS_A]: [ALICE, BOB], [WS_B]: [BOB] } // Alice is NOT a member of WS_B
+
+const id = (n: number) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0")
+const when = new Date("2026-11-03T12:00:00.000Z")
+const row = (n: number, over: Partial<Row>): Row => ({
+  id: id(n), workspaceId: WS_A, userId: BOB, title: "t" + n, visibility: null, interviewProcessingJson: null,
+  participants: [], createdAt: when, updatedAt: when, ...over,
+})
+
+const ROWS: Row[] = [
+  row(1, { userId: ALICE, title: "alice-own" }),
+  row(2, { userId: BOB, title: "bob-private" }),
+  row(3, { userId: BOB, title: "bob-shared-with-alice", participants: [{ userId: ALICE, workspaceId: WS_A, removedAt: null }] }),
+  row(4, { userId: BOB, title: "bob-removed-alice", participants: [{ userId: ALICE, workspaceId: WS_A, removedAt: when }] }),
+  row(5, { userId: ALICE, title: "alice-interview", interviewProcessingJson: { a: 1 } }),
+  row(6, { userId: BOB, title: "bob-interview-participant", interviewProcessingJson: { a: 1 }, participants: [{ userId: ALICE, workspaceId: WS_A, removedAt: null }] }),
+  row(7, { userId: BOB, workspaceId: WS_B, title: "other-workspace" }),
+  row(8, { userId: BOB, title: "bob-workspace-visible", visibility: "WORKSPACE" }),
+]
+
+/** Evaluates exactly the where-shape accessibleConversationsWhere / the handlers produce; an unknown key throws so it cannot pass silently. */
+function matches(r: Row, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([k, v]) => {
+    if (k === "id" || k === "workspaceId" || k === "userId" || k === "visibility") return (r as Record<string, unknown>)[k] === v
+    if (k === "interviewProcessingJson") return v === null ? r.interviewProcessingJson === null : false
+    if (k === "workspace") {
+      const uid = (v as { members: { some: { userId: string } } }).members.some.userId
+      return (MEMBERS[r.workspaceId] ?? []).includes(uid)
+    }
+    if (k === "participants") {
+      const s = (v as { some: { userId: string; workspaceId: string; removedAt: null } }).some
+      return r.participants.some(p => p.userId === s.userId && p.workspaceId === s.workspaceId && p.removedAt === s.removedAt)
+    }
+    if (k === "OR") return (v as Record<string, unknown>[]).some(c => matches(r, c))
+    throw new Error("evaluator does not understand where key " + k)
+  })
+}
+
+const messages = [{ id: "m1", role: "user", content: "secret plan", authorUserId: BOB, createdAt: when }]
+const mockPrisma = {
+  agentConversation: {
+    findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => ROWS.filter(r => matches(r, where))),
+    findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => ROWS.find(r => matches(r, where)) ?? null),
+  },
+  agentMessage: { findMany: vi.fn(async () => messages) },
+}
+vi.mock("@/lib/db", () => ({ default: () => mockPrisma }))
+
+import { listAgentThreads, readAgentThread } from "@/lib/agent-thread-tool-handlers"
+
+const asUser = (userId: string) => actor.get.mockReturnValue({ userId, purpose: "AGENT_TURN" })
+const titles = async (ws: string) => {
+  const res = await listAgentThreads({ workspaceId: ws })
+  return (res.structuredContent.data as { items: { title: string }[] }).items.map(i => i.title).sort()
+}
+
+beforeEach(() => vi.clearAllMocks())
+
+describe("list_agent_threads access", () => {
+  it("returns only own, invited (active), and workspace-visible threads of the requested workspace", async () => {
+    asUser(ALICE)
+    expect(await titles(WS_A)).toEqual(["alice-own", "bob-shared-with-alice", "bob-workspace-visible"])
+  })
+
+  it("never returns another user's private thread, a removed-participant thread, or interview threads that are not the caller's own", async () => {
+    asUser(ALICE)
+    const got = await titles(WS_A)
+    for (const hidden of ["bob-private", "bob-removed-alice", "bob-interview-participant", "other-workspace"]) expect(got).not.toContain(hidden)
+  })
+
+  it("never returns the caller's own interview/handoff thread over MCP", async () => {
+    asUser(ALICE)
+    expect(await titles(WS_A)).not.toContain("alice-interview")
+  })
+
+  it("returns nothing for a workspace the caller is not a member of, even when it holds their user's threads elsewhere", async () => {
+    asUser(ALICE)
+    expect(await titles(WS_B)).toEqual([])
+  })
+})
+
+describe("read_agent_thread access", () => {
+  it("reads an owned thread", async () => {
+    asUser(ALICE)
+    const res = await readAgentThread({ workspaceId: WS_A, threadId: id(1) })
+    expect(res.structuredContent.ok).toBe(true)
+  })
+
+  it("refuses another user's private thread, identically to a nonexistent one", async () => {
+    asUser(ALICE)
+    const hidden = await readAgentThread({ workspaceId: WS_A, threadId: id(2) })
+    const missing = await readAgentThread({ workspaceId: WS_A, threadId: id(99) })
+    expect(hidden.structuredContent.ok).toBe(false)
+    expect(hidden.structuredContent.message).toBe(missing.structuredContent.message.replace(id(99), id(2)))
+    expect(mockPrisma.agentMessage.findMany).not.toHaveBeenCalled()
+  })
+
+  it("refuses a thread from another workspace even when the caller names their own workspace", async () => {
+    asUser(BOB)
+    const res = await readAgentThread({ workspaceId: WS_A, threadId: id(7) })
+    expect(res.structuredContent.ok).toBe(false)
+  })
+
+  it("refuses a removed participant, and a participant on an interview thread", async () => {
+    asUser(ALICE)
+    for (const n of [4, 6, 5]) {
+      expect((await readAgentThread({ workspaceId: WS_A, threadId: id(n) })).structuredContent.ok).toBe(false)
+    }
+    expect(mockPrisma.agentMessage.findMany).not.toHaveBeenCalled()
+  })
+
+  it("refuses a caller who is no longer a workspace member", async () => {
+    asUser("ffffffff-ffff-4fff-8fff-ffffffffffff")
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(8) })).structuredContent.ok).toBe(false)
+  })
+})
+
+describe("service identity", () => {
+  it("is refused by both tools even if the actor carries a user id", async () => {
+    actor.get.mockReturnValue({ userId: ALICE, purpose: "SERVICE" })
+    expect((await listAgentThreads({ workspaceId: WS_A })).structuredContent.ok).toBe(false)
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(1) })).structuredContent.ok).toBe(false)
+    expect(mockPrisma.agentConversation.findMany).not.toHaveBeenCalled()
+    expect(mockPrisma.agentConversation.findFirst).not.toHaveBeenCalled()
+  })
+})

@@ -2,7 +2,7 @@
  * Handlers for the read-only agent-thread MCP tools (list_agent_threads, read_agent_thread).
  *
  * Access is the same predicate the chat UI uses (lib/agent-conversation-access.ts): a thread is visible
- * to its owner and to active participants, and only while the caller is still a live member of the
+ * to its owner, to active participants and (for WORKSPACE-visibility threads) to any workspace member, and only while the caller is still a live member of the
  * workspace. "No access" is reported exactly like "does not exist" so a thread the caller may not see
  * cannot be probed for. Handoff/interview conversations (interviewProcessingJson set) are never returned
  * over MCP, even to their owner.

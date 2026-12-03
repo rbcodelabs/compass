@@ -1068,7 +1068,7 @@ These tools let an agent read the in-app agent chat threads of the user it is ac
 
 | Tool | Description |
 |---|---|
-| `list_agent_threads` | List the threads the acting user owns or was invited into, most recently active first; supports `limit` and `cursor` |
+| `list_agent_threads` | List the threads the acting user owns, was invited into, or that are shared with the whole workspace, most recently active first; supports `limit` and `cursor` |
 | `read_agent_thread` | Read the messages of one such thread, oldest first; supports `limit` and `cursor`. Very long messages are truncated and marked |
 
 ### Scoring
