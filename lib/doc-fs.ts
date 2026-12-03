@@ -24,6 +24,7 @@ import { sanitizeTitleSegment } from "@/lib/doc-path"
 import { createHash, randomUUID } from "node:crypto"
 import { safeMatter, stringifyFrontMatter } from "@/lib/safe-matter"
 import { normalizeCanvasContent } from "@/lib/json-canvas"
+import { normalizeBaseSpec } from "@/lib/base-spec"
 import { followAfterCreate, mcpFollowActor } from "@/lib/following-hooks"
 import { normalizeDocType, type DocType } from "@/lib/doc-types"
 import { DOC_KINDS, isDocKind, normalizeDocKind, type DocKind } from "@/lib/doc-kinds"
@@ -385,7 +386,7 @@ export async function writePath(
   // an agent's untouched file must read back identical to what was written,
   // not silently have its leading whitespace stripped.
   let body = parsed.matter ? parsed.content.trimStart() : content
-  const metadata = stripReservedKeys(parsed.data && Object.keys(parsed.data).length > 0 ? (parsed.data as Record<string, unknown>) : null)
+  let metadata = stripReservedKeys(parsed.data && Object.keys(parsed.data).length > 0 ? (parsed.data as Record<string, unknown>) : null)
 
   const existing = await resolvePath(workspaceId, segments.join("/"))
   const effectiveDocType: DocType = existing ? existing.docType : (opts.docType ?? "STANDARD")
@@ -396,6 +397,14 @@ export async function writePath(
     const canvas = normalizeCanvasContent(body, { strictCards: true })
     if (!canvas.ok) throw new DocFsError("invalid-canvas", canvas.error)
     body = canvas.content
+  }
+  // A BASE doc's body is .base YAML: a leading `---` is a YAML document marker,
+  // not markdown frontmatter, so validate the raw content (blank -> default Base).
+  if (effectiveDocType === "BASE") {
+    const base = normalizeBaseSpec(content)
+    if (!base.ok) throw new DocFsError("invalid-base", base.error)
+    body = base.content
+    metadata = null
   }
   if (existing) {
     const updated = await updateDocument(
@@ -434,12 +443,18 @@ export async function createPath(
   }
   const parsed = safeMatter(content)
   let body = parsed.matter ? parsed.content.trimStart() : content
-  const metadata = stripReservedKeys(parsed.data && Object.keys(parsed.data).length > 0 ? (parsed.data as Record<string, unknown>) : null)
+  let metadata = stripReservedKeys(parsed.data && Object.keys(parsed.data).length > 0 ? (parsed.data as Record<string, unknown>) : null)
   const docType: DocType = opts.docType ?? "STANDARD"
   if (docType === "CANVAS") {
     const canvas = normalizeCanvasContent(body, { strictCards: true })
     if (!canvas.ok) throw new DocFsError("invalid-canvas", canvas.error)
     body = canvas.content
+  }
+  if (docType === "BASE") {
+    const base = normalizeBaseSpec(content)
+    if (!base.ok) throw new DocFsError("invalid-base", base.error)
+    body = base.content
+    metadata = null
   }
   return createAtPath(workspaceId, segments, body, metadata, docType, opts, kind === undefined ? createKindFromFrontmatter(parsed.data) : kind)
 }
@@ -483,11 +498,17 @@ export async function writeDocById(
   if (!node) throw new DocFsError("not-found", `No doc with id "${docId}".`)
   const parsed = safeMatter(content)
   let body = parsed.matter ? parsed.content.trimStart() : content
-  const metadata = stripReservedKeys(parsed.data && Object.keys(parsed.data).length > 0 ? (parsed.data as Record<string, unknown>) : null)
+  let metadata = stripReservedKeys(parsed.data && Object.keys(parsed.data).length > 0 ? (parsed.data as Record<string, unknown>) : null)
   if (node.docType === "CANVAS") {
     const canvas = normalizeCanvasContent(body, { strictCards: true })
     if (!canvas.ok) throw new DocFsError("invalid-canvas", canvas.error)
     body = canvas.content
+  }
+  if (node.docType === "BASE") {
+    const base = normalizeBaseSpec(content)
+    if (!base.ok) throw new DocFsError("invalid-base", base.error)
+    body = base.content
+    metadata = null
   }
   if (opts.strictEmbeds && node.docType === "SPEC") await assertSpecEmbeds(workspaceId, body)
   const updated = await updateDocument(

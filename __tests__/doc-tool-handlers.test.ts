@@ -344,6 +344,57 @@ describe("getDoc — roadmapItemId / docType exposure", () => {
   })
 })
 
+// ─── BASE (.base YAML) docs ──────────────────────────────────────────────────
+
+describe("BASE docs", () => {
+  const validBase = "---\n# leading YAML document marker, not markdown frontmatter\nx-unknown: keep\nviews:\n  - type: table\n    x-view: 1\n"
+
+  it("createDoc stores validated .base YAML verbatim (no frontmatter parsing)", async () => {
+    const result = await createDoc({ workspaceId: WORKSPACE_ID, title: "Tasks", docType: "BASE", content: validBase })
+    expect(result.structuredContent.ok).toBe(true)
+    const data = mockDoc.create.mock.calls[0][0].data
+    expect(data.docType).toBe("BASE")
+    expect(data.metadata).toBeUndefined()
+    expect(data.content).toBe(validBase)
+  })
+
+  it("createDoc without content creates a valid default Base", async () => {
+    await createDoc({ workspaceId: WORKSPACE_ID, title: "Tasks", docType: "BASE" })
+    const { parseBaseSpec } = await import("@/lib/base-spec")
+    const parsed = parseBaseSpec(mockDoc.create.mock.calls[0][0].data.content)
+    expect(parsed.ok).toBe(true)
+    expect(parsed.ok && parsed.spec.views.length).toBeGreaterThan(0)
+  })
+
+  it("createDoc rejects invalid YAML and cyclic formulas and writes nothing", async () => {
+    const badYaml = await createDoc({ workspaceId: WORKSPACE_ID, title: "Tasks", docType: "BASE", content: "views: [\n" })
+    expect(badYaml.structuredContent.ok).toBe(false)
+    expect(badYaml.content[0].text).toMatch(/Invalid Base.*Invalid YAML/)
+    const cyclic = await createDoc({
+      workspaceId: WORKSPACE_ID,
+      title: "Tasks",
+      docType: "BASE",
+      content: "formulas:\n  a: formula.b\n  b: formula.a\nviews:\n  - type: table\n",
+    })
+    expect(cyclic.structuredContent.ok).toBe(false)
+    expect(cyclic.content[0].text).toContain("dependency cycle")
+    expect(mockDoc.create).not.toHaveBeenCalled()
+  })
+
+  it("updateDoc validates content for BASE docs", async () => {
+    mockDoc.findUnique.mockResolvedValue({ title: "Tasks", storageProvider: "DATABASE", docType: "BASE" })
+    const bad = await updateDoc({ docId: DOC_ID, content: "views: []\n" })
+    expect(bad.structuredContent.ok).toBe(false)
+    expect(mockDoc.update).not.toHaveBeenCalled()
+
+    const good = await updateDoc({ docId: DOC_ID, content: validBase })
+    expect(good.structuredContent.ok).toBe(true)
+    const data = mockDoc.update.mock.calls[0][0].data
+    expect(data.content).toBe(validBase)
+    expect(data.metadata).toBeUndefined()
+  })
+})
+
 // ─── CANVAS (JSON Canvas) docs ───────────────────────────────────────────────
 
 describe("CANVAS docs", () => {
