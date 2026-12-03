@@ -62,6 +62,11 @@ export type UsageLimitOptions = {
   /** Otherwise, resolve it for this workspace (a workspace's own API key beats the platform subscription). */
   workspaceId?: string
   env?: Record<string, string | undefined>
+  /**
+   * Check against this share (0 < f <= 1) of each cap instead of the whole cap. Work that agents start on their own (start_agent_thread)
+   * passes a fraction below 1 so it can never use up the last of a person's day. Default 1: the cap itself.
+   */
+  capFraction?: number
 }
 
 async function credentialSourceForCap(prisma: AppPrismaClient, opts: UsageLimitOptions, env: Record<string, string | undefined>): Promise<AgentCredentialSource | null> {
@@ -119,13 +124,14 @@ export async function checkAgentUsageLimit(userId: string, opts: UsageLimitOptio
   const env = opts.env ?? process.env
   const { turns, cost } = await trailingUsage(userId)
 
+  const fraction = opts.capFraction !== undefined && opts.capFraction > 0 && opts.capFraction < 1 ? opts.capFraction : 1
   const turnCap = maxTurnsPerWindow()
-  if (turns >= turnCap) {
-    return { allowed: false, reason: `Daily agent turn limit reached (${turnCap}/day). Try again tomorrow.` }
+  if (turns >= turnCap * fraction) {
+    return { allowed: false, reason: fraction < 1 ? `Agent-started work stops at ${Math.round(fraction * 100)}% of the daily agent turn limit (${turnCap}/day), which is reached. Try again tomorrow, or start the work yourself.` : `Daily agent turn limit reached (${turnCap}/day). Try again tomorrow.` }
   }
   const costCap = maxCostUsdPerWindow()
-  if (cost >= costCap && (await spendCapEnforced(opts, env))) {
-    return { allowed: false, reason: `Daily agent spend limit reached ($${costCap}/day). Try again tomorrow.` }
+  if (cost >= costCap * fraction && (await spendCapEnforced(opts, env))) {
+    return { allowed: false, reason: fraction < 1 ? `Agent-started work stops at ${Math.round(fraction * 100)}% of the daily agent spend limit ($${costCap}/day), which is reached. Try again tomorrow, or start the work yourself.` : `Daily agent spend limit reached ($${costCap}/day). Try again tomorrow.` }
   }
   return { allowed: true }
 }
