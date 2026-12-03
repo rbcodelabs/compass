@@ -165,4 +165,18 @@ describe("capability pack settings", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }))
     expect(await screen.findByText(/Unable to remove this capability pack/)).toBeInTheDocument()
   })
+  it("re-enables installing the Agentic PM pack after removing it in the same session", async () => {
+    const curatedPack: CapabilityPackSettingsRow = { ...pack, packId: "agentic-pm-compass", displayName: "Agentic PM Pack", sourceRepository: "https://github.com/rbcodelabs/agent-pm-playbook", selectedVersionId: "c1" }
+    curated.mockResolvedValue({ installed: true })
+    const view = render(<CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[]} />)
+    fireEvent.click(screen.getByRole("button", { name: "Install Agentic PM pack" }))
+    expect(await screen.findByRole("button", { name: "Agentic PM pack installed" })).toBeDisabled()
+    view.rerender(<CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[curatedPack]} />)
+    fireEvent.click(screen.getByRole("button", { name: "Remove Agentic PM Pack" }))
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("sample", "product", { packVersionId: "c1" }))
+    view.rerender(<CapabilityPacksPanel orgSlug="sample" workspaceSlug="product" initialPacks={[]} />)
+    await waitFor(() => expect(screen.getByRole("button", { name: "Install Agentic PM pack" })).toBeEnabled())
+    expect(screen.queryByRole("button", { name: "Agentic PM pack installed" })).not.toBeInTheDocument()
+  })
 })
