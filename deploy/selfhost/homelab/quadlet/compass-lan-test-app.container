@@ -31,7 +31,8 @@ HealthStartPeriod=60s
 
 [Service]
 Restart=always
-TimeoutStartSec=300
+# The very first start on a host can take several minutes: rootless Podman remaps the 2.7 GB image for `UserNS=keep-id` once. Later starts take seconds.
+TimeoutStartSec=900
 
 [Install]
 WantedBy=default.target

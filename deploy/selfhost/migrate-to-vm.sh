@@ -114,7 +114,10 @@ else
   src 'podman save localhost/compass-lan-test:current | zstd -3 -T0' | dst 'zstd -d | podman load' >/dev/null || rollback "app image transfer failed"
   need dst "id=\$(podman image inspect localhost/compass-lan-test:current --format '{{.Id}}'); [ \"\${id:0:12}\" = \"$APP_ID\" ] && podman tag localhost/compass-lan-test:current localhost/compass-lan-test:${APP_SHA:0:12} && echo 'app image id matches the source: $APP_ID'"
   need dst "mkdir -p ~/$HOME_DIR/sbx/root /run/user/\$(id -u)/compass-sbx"
-  src "podman --root ~/$HOME_DIR/sbx/root --runroot /run/user/1000/compass-sbx save $GOLD localhost/compass-agent-base:latest | zstd -3 -T0" | dst "zstd -d | podman --root ~/$HOME_DIR/sbx/root --runroot /run/user/\$(id -u)/compass-sbx load" >/dev/null || rollback "sandbox image transfer failed"
+  # One archive per image: `podman save A B` without --multi-image-archive makes `load` put BOTH tags on the first image.
+  for img in "$GOLD" localhost/compass-agent-base:latest; do
+    src "podman --root ~/$HOME_DIR/sbx/root --runroot /run/user/1000/compass-sbx save $img | zstd -3 -T0" | dst "zstd -d | podman --root ~/$HOME_DIR/sbx/root --runroot /run/user/\$(id -u)/compass-sbx load" >/dev/null || rollback "sandbox image transfer failed ($img)"
+  done
   need dst "podman --root ~/$HOME_DIR/sbx/root --runroot /run/user/\$(id -u)/compass-sbx images --format '{{.Repository}}:{{.Tag}} {{.Size}}'"
   need dst "podman pull -q $PGIMG >/dev/null && echo 'postgres image pulled by digest'"
 fi
@@ -136,7 +139,7 @@ else
   src_counts > "$WORK/src.after" || rollback "could not re-read source row counts"
   if ! diff -q "$WORK/src.before" "$WORK/src.after" >/dev/null; then diff "$WORK/src.before" "$WORK/src.after" | head -8; rollback "the source database changed while dumping; run again (or --data-only) when it is quiet"; fi
   echo "dump: $(stat -c %s "$WORK/compass.dump") bytes, source counts stable during the dump"
-  need dst 'systemctl --user daemon-reload; systemctl --user start compass-sbx-podman compass-lan-test-pg'; STARTED_ON_DST=1
+  need dst 'systemctl --user daemon-reload; systemctl --user enable compass-sbx-podman.service compass-backup.timer >/dev/null 2>&1; systemctl --user start compass-backup.timer compass-sbx-podman compass-lan-test-pg'; STARTED_ON_DST=1
   need dst 'for _ in $(seq 40); do podman exec compass-lan-test-pg pg_isready -U compass -d compass >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
   dst 'systemctl --user stop compass-lan-test-app 2>/dev/null; true'
   dst 'podman exec -i compass-lan-test-pg pg_restore -U compass -d compass --clean --if-exists --no-owner' < "$WORK/compass.dump" 2> "$WORK/restore.err"; rc=$?
@@ -178,6 +181,10 @@ else
   echo "-- second turn: Compass tools through the in-app MCP endpoint"
   dst "~/compass-lan-test/bin/e2e-turn.sh --expect 'opportunit' 'Call the Compass list_opportunities tool for this workspace and tell me exactly what it returned, including any error text.'" | tee -a "$WORK/turn.txt" || rollback "the Compass-tools turn did not succeed on the VM (see output above)"
 fi
+
+say "8b. Backup and restore check on the VM (the daily timer is enabled above)"
+if [ "$DRY" = 1 ]; then dry "bin/backup-db.sh then bin/restore-db.sh --verify on the newest dump (scratch database, dropped afterwards)"
+else need dst '~/compass-lan-test/bin/backup-db.sh && ~/compass-lan-test/bin/restore-db.sh --verify "$(ls -1t ~/compass-lan-test/backups/compass-*.dump | head -1)" && systemctl --user list-timers --no-pager | grep compass-backup | cut -c1-110'; fi
 
 say "9. Report"
 if [ "$DRY" = 1 ]; then echo "dry-run complete: nothing was changed on $SRC or $DST."
