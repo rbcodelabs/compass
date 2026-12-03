@@ -16,6 +16,7 @@ import {
   recordSpawnLink,
   spawnsForUserSince,
   spawnsSince,
+  parentIdsOf,
   visibleLineage,
   type SpawnLimits,
 } from "@/lib/links/thread-links"
@@ -195,5 +196,24 @@ describe("visibleLineage (filtered by the SAME scope the reader used)", () => {
     expect(lineage.children.map((child) => child.id)).toEqual(["k1"])
     expect(JSON.stringify(lineage)).not.toContain("k2")
     expect(JSON.stringify(lineage)).not.toContain("T-p")
+  })
+})
+
+describe("parentIdsOf (chat list nesting)", () => {
+  it("queries only links where both child and parent are in the viewer's visible list in this workspace", async () => {
+    const findMany = vi.fn(async (args: { where: Record<string, unknown> }) => (args.where ? [{ fromId: "p", toId: "c" }] : []))
+    const out = await parentIdsOf({ entityLink: { findMany } } as never, WS, ["p", "c", "x"])
+    expect(out).toEqual({ c: "p" })
+    expect(findMany.mock.calls[0][0].where).toMatchObject({ workspaceId: WS, toId: { in: ["p", "c", "x"] }, fromId: { in: ["p", "c", "x"] } })
+  })
+  it("never returns a parent id that is not in the caller's visible list (private parent privacy)", async () => {
+    const findMany = vi.fn(async () => [{ fromId: "private-parent", toId: "c" }])
+    const out = await parentIdsOf({ entityLink: { findMany } } as never, WS, ["c", "x"])
+    expect(out).toEqual({})
+  })
+  it("does not query for an empty page", async () => {
+    const findMany = vi.fn()
+    expect(await parentIdsOf({ entityLink: { findMany } } as never, WS, [])).toEqual({})
+    expect(findMany).not.toHaveBeenCalled()
   })
 })
