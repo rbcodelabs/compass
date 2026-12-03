@@ -27,7 +27,7 @@ describe("LinkedRelations", () => {
     const second = deferred<LinkedRelationOption[]>()
     const loadCandidates = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     render(
-      <LinkedRelations type="opportunity" linked={[]} noun="opportunity" plural="opportunities" empty="None" loadCandidates={loadCandidates}
+      <LinkedRelations type="opportunity" linked={[]} noun="opportunity" plural="opportunities" loadCandidates={loadCandidates}
         onAdd={async () => ({ ok: true })} onRemove={async () => ({ ok: true })} onChanged={() => {}} />,
     )
     const open = screen.getByRole("button", { name: "Link existing opportunity" })

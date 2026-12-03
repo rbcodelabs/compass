@@ -137,7 +137,7 @@ Comments are shared across the panel and full page. Add or reply to a comment, e
 
 Both the opportunity page and its detail panel show **Linked feedback**, with a count and each item's status. Select a feedback title to open its detail panel and read the original signal. The list is newest first; opportunities without linked feedback show **No feedback linked.**
 
-Select the driving Key Result title to open its detail panel. **change KR** remains a separate control for changing the relationship in either surface. Panel navigation preserves your underlying page, and browser Back returns to the previous item.
+Select the driving Key Result title to open its detail panel. In either surface, the link icon in the **Driving Key Result** heading opens the same **Link existing** dialog as every other panel (linking another Key Result replaces the current one), and the unlink icon on the row removes it. Panel navigation preserves your underlying page, and browser Back returns to the previous item.
 
 Linked Feedback and Evidence are separate records. Linking a feedback item does not create an Evidence record, so their counts can differ.
 
