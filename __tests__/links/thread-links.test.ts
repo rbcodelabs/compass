@@ -9,19 +9,22 @@ const service = vi.hoisted(() => ({ linkEntities: vi.fn(), deleteLinksForEntity:
 vi.mock("@/lib/links/service", () => service)
 
 import {
-  MAX_SPAWNS_PER_ROOT,
-  MAX_SPAWNS_PER_TURN,
-  MAX_SPAWN_DEPTH,
   checkSpawnLimits,
   descendantsOf,
   discardSpawnedThread,
   lineageOf,
   recordSpawnLink,
+  spawnsForUserSince,
   spawnsSince,
   visibleLineage,
+  type SpawnLimits,
 } from "@/lib/links/thread-links"
 
 const WS = "11111111-1111-4111-8111-111111111111"
+const USER = "22222222-2222-4222-8222-222222222222"
+const A1 = "33333333-3333-4333-8333-333333333333"
+const A2 = "44444444-4444-4444-8444-444444444444"
+const R1 = "55555555-5555-4555-8555-555555555555"
 
 /** A fake entity_links table of parent -> child pairs, answering the two query shapes the module uses. */
 function fakeLinks(pairs: [string, string][]) {
@@ -41,25 +44,37 @@ function fakeLinks(pairs: [string, string][]) {
 
 beforeEach(() => vi.resetAllMocks())
 
+const LIMITS: SpawnLimits = { maxDepth: 2, maxPerRun: 3, maxPerTree: 5, maxPerDay: 20 }
+const none = { parentDepth: 0, spawnedThisRun: 0, descendantsUnderRoot: 0, spawnedToday: 0 }
+
 describe("checkSpawnLimits", () => {
-  it("allows a thread under every limit", () => {
-    expect(checkSpawnLimits({ parentDepth: 0, spawnedThisTurn: 0, descendantsUnderRoot: 0 })).toEqual({ allowed: true })
-    expect(checkSpawnLimits({ parentDepth: MAX_SPAWN_DEPTH - 1, spawnedThisTurn: MAX_SPAWNS_PER_TURN - 1, descendantsUnderRoot: MAX_SPAWNS_PER_ROOT - 1 })).toEqual({ allowed: true })
+  it("allows a thread under every limit, including exactly one below each", () => {
+    expect(checkSpawnLimits(none, LIMITS)).toEqual({ allowed: true })
+    expect(checkSpawnLimits({ parentDepth: 1, spawnedThisRun: 2, descendantsUnderRoot: 4, spawnedToday: 19 }, LIMITS)).toEqual({ allowed: true })
   })
 
-  it("refuses at the depth limit, per run, and per tree, each with its own code", () => {
-    expect(checkSpawnLimits({ parentDepth: MAX_SPAWN_DEPTH, spawnedThisTurn: 0, descendantsUnderRoot: 0 })).toMatchObject({ allowed: false, code: "DEPTH_LIMIT" })
-    expect(checkSpawnLimits({ parentDepth: 0, spawnedThisTurn: MAX_SPAWNS_PER_TURN, descendantsUnderRoot: 0 })).toMatchObject({ allowed: false, code: "TURN_LIMIT" })
-    expect(checkSpawnLimits({ parentDepth: 0, spawnedThisTurn: 0, descendantsUnderRoot: MAX_SPAWNS_PER_ROOT })).toMatchObject({ allowed: false, code: "ROOT_LIMIT" })
+  it("refuses at each limit with its own code (negative: at the limit, not just past it)", () => {
+    expect(checkSpawnLimits({ ...none, parentDepth: 2 }, LIMITS)).toMatchObject({ allowed: false, code: "DEPTH_LIMIT" })
+    expect(checkSpawnLimits({ ...none, spawnedThisRun: 3 }, LIMITS)).toMatchObject({ allowed: false, code: "RUN_LIMIT" })
+    expect(checkSpawnLimits({ ...none, descendantsUnderRoot: 5 }, LIMITS)).toMatchObject({ allowed: false, code: "TREE_LIMIT" })
+    expect(checkSpawnLimits({ ...none, spawnedToday: 20 }, LIMITS)).toMatchObject({ allowed: false, code: "DAY_LIMIT" })
   })
 
   it("reports depth first when several limits are hit", () => {
-    const result = checkSpawnLimits({ parentDepth: MAX_SPAWN_DEPTH, spawnedThisTurn: 99, descendantsUnderRoot: 99 })
-    expect(result).toMatchObject({ allowed: false, code: "DEPTH_LIMIT" })
+    expect(checkSpawnLimits({ parentDepth: 2, spawnedThisRun: 99, descendantsUnderRoot: 99, spawnedToday: 99 }, LIMITS)).toMatchObject({ allowed: false, code: "DEPTH_LIMIT" })
   })
 
-  it("keeps the agreed numbers: depth 2, 3 per run, 5 per tree", () => {
-    expect([MAX_SPAWN_DEPTH, MAX_SPAWNS_PER_TURN, MAX_SPAWNS_PER_ROOT]).toEqual([2, 3, 5])
+  it("at depth 1 (the default) only a root thread may start threads: a started thread may not", () => {
+    const strict = { ...LIMITS, maxDepth: 1 }
+    expect(checkSpawnLimits({ ...none, parentDepth: 0 }, strict)).toEqual({ allowed: true })
+    const refused = checkSpawnLimits({ ...none, parentDepth: 1 }, strict)
+    expect(refused).toMatchObject({ allowed: false, code: "DEPTH_LIMIT" })
+    expect(refused.allowed === false && refused.message).toMatch(/cannot start threads/)
+  })
+
+  it("reads every number from the limits it is given (nothing is hard-coded)", () => {
+    expect(checkSpawnLimits({ ...none, spawnedThisRun: 1 }, { ...LIMITS, maxPerRun: 1 })).toMatchObject({ allowed: false, code: "RUN_LIMIT" })
+    expect(checkSpawnLimits({ ...none, spawnedToday: 49 }, { ...LIMITS, maxPerDay: 50 })).toEqual({ allowed: true })
   })
 })
 
@@ -77,7 +92,15 @@ describe("lineage walks", () => {
 
   it("stops on a corrupt cycle instead of looping", async () => {
     const result = await lineageOf(fakeLinks([[A, B], [B, A]]), WS, A)
-    expect(result.depth).toBeLessThanOrEqual(MAX_SPAWN_DEPTH + 2)
+    expect(result.depth).toBeLessThanOrEqual(5)
+  })
+
+  it("counts the threads started for one person in one workspace since a moment (the per-day cap)", async () => {
+    const db = fakeLinks([])
+    const since = new Date("2026-11-12T10:00:00.000Z")
+    expect(await spawnsForUserSince(db, WS, "user-1", since)).toBe(2)
+    const query = (db as unknown as { entityLink: { count: { mock: { calls: [{ where: Record<string, unknown> }][] } } } }).entityLink.count.mock.calls[0][0]
+    expect(query.where).toEqual({ workspaceId: WS, linkType: "AGENT_THREAD_SPAWNED", createdById: "user-1", createdAt: { gte: since } })
   })
 
   it("collects every descendant of a root, breadth first, once", async () => {
@@ -99,14 +122,16 @@ describe("writers", () => {
   it("recordSpawnLink writes parent to child through the internal writer, in the caller transaction", async () => {
     service.linkEntities.mockResolvedValue({ created: true })
     const tx = {} as never
-    await recordSpawnLink(tx, { workspaceId: WS, parentId: "p", childId: "c" })
+    await recordSpawnLink(tx, { workspaceId: WS, parentId: "p", childId: "c", startedByUserId: USER, callerAgentId: A1, callerRunId: R1, childAgentId: A2 })
     expect(service.linkEntities).toHaveBeenCalledWith(tx, expect.objectContaining({
       linkType: "AGENT_THREAD_SPAWNED",
       fromId: "p",
       toId: "c",
       expectedWorkspaceId: WS,
       viaInternalWriter: true,
-      ctx: { source: "AGENT", createdById: null },
+      // The audit record: the person it is attributed to, and the agent, run and agent-it-runs-as, as ids only.
+      ctx: { source: "AGENT", createdById: USER },
+      attrs: { callerAgentId: A1, callerRunId: R1, childAgentId: A2 },
     }))
   })
 
