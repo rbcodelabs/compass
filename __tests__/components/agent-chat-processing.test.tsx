@@ -115,3 +115,40 @@ it("aborts a previous conversation stream and permits sending in the new convers
   release(new Response('event: result\ndata: {"text":"Old conversation reply"}\n\n'))
   await waitFor(() => expect(screen.queryByText("Old conversation reply")).not.toBeInTheDocument())
 })
+it("stops polling and reports an expired session on 401", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const fetch = routed(() => new Response("Unauthorized", { status: 401 }))
+    vi.stubGlobal("fetch", fetch)
+    render(<AgentChat {...props} />)
+    expect(await screen.findByText(/session expired/i)).toBeVisible()
+    // The old behaviour retried every 5s; advance past that window and confirm no retry.
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(processingCalls(fetch)).toHaveLength(1)
+    expect(turnCalls(fetch)).toHaveLength(0)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+it("keeps the rendered reply when a refresh of the same thread lacks it, and drops it once stored", async () => {
+  vi.stubGlobal("fetch", routed(() => new Response("gone", { status: 404 })))
+  const user = { id: "u1", role: "user" as const, content: "Hello there" }
+  const reply = { id: "a-1700000000000", role: "assistant" as const, content: "Provisional reply" }
+  const { rerender } = render(<AgentChat {...props} initialMessages={[user, reply]} />)
+  expect(screen.getByText("Provisional reply")).toBeVisible()
+  // Server refresh of the same conversation: the stored history does not have the reply yet.
+  rerender(<AgentChat {...props} initialMessages={[user]} />)
+  expect(screen.getByText("Provisional reply")).toBeVisible()
+  // The stored copy arrives under its own id: shown once, the provisional one is dropped.
+  rerender(<AgentChat {...props} initialMessages={[user, { id: "m2", role: "assistant", content: "Stored reply" }]} />)
+  expect(screen.getByText("Stored reply")).toBeVisible()
+  expect(screen.queryByText("Provisional reply")).toBeNull()
+})
+it("does not carry a rendered reply into a different conversation", async () => {
+  vi.stubGlobal("fetch", routed(() => new Response("gone", { status: 404 })))
+  const reply = { id: "a-1700000000000", role: "assistant" as const, content: "Provisional reply" }
+  const { rerender } = render(<AgentChat {...props} initialMessages={[reply]} />)
+  expect(screen.getByText("Provisional reply")).toBeVisible()
+  rerender(<AgentChat {...props} activeConversationId="other" initialMessages={[]} />)
+  expect(screen.queryByText("Provisional reply")).toBeNull()
+})
