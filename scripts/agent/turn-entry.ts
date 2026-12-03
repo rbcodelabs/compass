@@ -102,7 +102,7 @@ import {
 import { collectFinalDocState, isValidDocName, postDocsReconcile, type CollectedDocState } from "./docs-final-state.ts"
 import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
 import { askUserQuestionsInRun } from "./interactive-questions.ts"
-import { applySubagentOptions, createSubagentWiring, subagentPlanFromEnv, subagentToolsFor } from "./agent-subagents.ts"
+import { accumulateResultUsage, applySubagentOptions, createSubagentWiring, subagentPlanFromEnv, subagentToolsFor, type TurnResultUsage } from "./agent-subagents.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, resolve as resolvePath } from "node:path"
@@ -895,7 +895,7 @@ async function main(): Promise<void> {
     state: { sawAssistant: boolean },
   ): Promise<AttemptOutcome> {
     let finalText: string | undefined
-    let usage: Record<string, unknown> | undefined
+    let usage: TurnResultUsage | undefined
     const abortController = new AbortController()
     activeParkAbort = abortController
     parkedReason = undefined
@@ -930,13 +930,7 @@ async function main(): Promise<void> {
         }
 
         if (message.type === "result") {
-          usage = {
-            durationMs: message.duration_ms,
-            durationApiMs: message.duration_api_ms,
-            numTurns: message.num_turns,
-            totalCostUsd: message.total_cost_usd,
-            usage: message.usage,
-          }
+          usage = accumulateResultUsage(usage, message)
           if (message.subtype === "success") {
             finalText = message.result
           } else if (parkedReason) {

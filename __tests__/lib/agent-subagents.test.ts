@@ -8,12 +8,14 @@ import {
   SUBAGENT_USD_CAP,
   SubagentRun,
   UNTRUSTED_CLOSE_TAG,
+  accumulateResultUsage,
   applySubagentOptions,
   buildSubagentDefinitions,
   checkSubagentBudget,
   createSubagentSpawnGuard,
   createSubagentWiring,
   estimateChildCostUsd,
+  estimateDetailedUsageCostUsd,
   filterToReadOnlyTools,
   isReadOnlySubagentTool,
   parseSubagentUsdCap,
@@ -502,6 +504,163 @@ describe("SubagentRun", () => {
     run.evaluateSpawn(spawn("a"))
     for (const tokens of [100, 5000, 3000]) run.observe({ type: "system", subtype: "task_progress", tool_use_id: "a", task_id: "ta", description: "d", usage: { total_tokens: tokens, tool_uses: 1, duration_ms: 1 } })
     expect(run.spentUsd()).toBeCloseTo(estimateChildCostUsd(5000))
+  })
+
+  it("does not settle early or leak metadata on SDK async-launch tool_result, preserving durationMs, concurrency, and mid-flight stops", () => {
+    const { run, advance } = setup({ perRunUsdCap: 0.5 })
+    expect(run.evaluateSpawn(spawn("tool-async"))).toEqual({ allowed: true })
+    advance(45)
+    const started = run.observe({
+      type: "system", subtype: "task_started", tool_use_id: "tool-async", task_id: "task-async", description: "Summarize workspace OKRs",
+    })
+    expect(started).toHaveLength(1)
+    expect(started[0].subagent.status).toBe("running")
+
+    // Exact SDK 0.3.224 async-launch acknowledgement arriving ~19ms later.
+    advance(19)
+    const ack = run.observe({
+      type: "user",
+      tool_use_result: { isAsync: true, status: "async_launched", agentId: "a16f2fa5f6ad97cfe" },
+      message: {
+        role: "user",
+        content: [{
+          type: "tool_result",
+          tool_use_id: "tool-async",
+          content: "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: a16f2fa5f6ad97cfe",
+        }],
+      },
+    })
+    expect(ack).toEqual([])
+    expect(run.runningChildren).toBe(1)
+    expect(run.snapshot()[0]).toMatchObject({ id: "tool-async", status: "running", summary: "" })
+
+    // Mid-flight progress crossing the $0.50 cap MUST trigger overdueTaskIds() (previously bypassed when status flipped to done).
+    advance(12_000)
+    const progress = run.observe({
+      type: "system", subtype: "task_progress", tool_use_id: "tool-async", task_id: "task-async",
+      description: "Summarize workspace OKRs", usage: { total_tokens: 20_000, tool_uses: 2, duration_ms: 12_000 },
+    })
+    expect(progress).toHaveLength(1)
+    expect(progress[0].subagent.status).toBe("running")
+    expect(progress[0].subagent.summary).toBe("")
+    expect(run.overdueTaskIds()).toEqual(["task-async"])
+
+    // Real completion via task_notification records real duration (~25s, not 64ms) and real summary.
+    advance(13_000)
+    const done = run.observe({
+      type: "system", subtype: "task_notification", tool_use_id: "tool-async", task_id: "task-async",
+      status: "completed", summary: "## OKR Summary\nQ3 2026 active.", usage: { total_tokens: 20_000, tool_uses: 3, duration_ms: 25_000 },
+    })
+    expect(done).toHaveLength(1)
+    expect(done[0].subagent).toMatchObject({
+      id: "tool-async",
+      status: "done",
+      durationMs: 25_064,
+      summary: "## OKR Summary\nQ3 2026 active.",
+    })
+    expect(done[0].subagent.summary).not.toMatch(/Async agent launched/i)
+    expect(run.runningChildren).toBe(0)
+    expect(run.overdueTaskIds()).toEqual([])
+  })
+
+  it("enforces the 3-minute wall-clock stop even after an async-launch tool_result, and still settles error tool_results", () => {
+    const { run, advance } = setup()
+    run.evaluateSpawn(spawn("slow"))
+    run.observe({ type: "system", subtype: "task_started", tool_use_id: "slow", task_id: "task-slow", description: "slow lookup" })
+    // Text-only detection (no tool_use_result metadata).
+    expect(run.observe({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "slow", content: "Async agent launched successfully.\nagentId: abc" }] },
+    })).toEqual([])
+    advance(SUBAGENT_LIMITS.maxChildWallClockMs + 1)
+    expect(run.overdueTaskIds()).toEqual(["task-slow"])
+
+    // Error tool_result still settles as failed even if text mentions async.
+    run.evaluateSpawn(spawn("err"))
+    const failed = run.observe({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "err", is_error: true, content: "Async agent launched successfully? No, error." }] },
+    })
+    expect(failed).toHaveLength(1)
+    expect(failed[0].subagent.status).toBe("failed")
+  })
+
+  it("uses cache-aware assistant message usage for child cost instead of flat $30/MTok on cache reads, deduplicated by message id", () => {
+    const { run } = setup({ perRunUsdCap: 0.5 })
+    run.evaluateSpawn(spawn("c1"))
+    run.observe({ type: "system", subtype: "task_started", tool_use_id: "c1", task_id: "tc1", description: "cached read" })
+
+    // 100k cache_read ($0.03) + 1k input ($0.003) + 1k output ($0.015) = $0.048 (vs $3.06 at flat $30/MTok).
+    const assistantMsg = {
+      type: "assistant",
+      parent_tool_use_id: "c1",
+      message: {
+        id: "msg_child_1",
+        usage: { input_tokens: 1_000, cache_creation_input_tokens: 0, cache_read_input_tokens: 100_000, output_tokens: 1_000 },
+      },
+    }
+    run.observe(assistantMsg)
+    // Duplicate streaming frame with the same message.id must not double-count.
+    run.observe(assistantMsg)
+
+    run.observe({
+      type: "system", subtype: "task_notification", tool_use_id: "c1", task_id: "tc1",
+      status: "completed", summary: "ok", usage: { total_tokens: 102_000, tool_uses: 1, duration_ms: 1_000 },
+    })
+    expect(run.spentUsd()).toBeCloseTo(0.048, 4)
+    expect(run.snapshot()[0].costUsd).toBe(0.048)
+    // Under the $0.50 cap, a second child is still allowed (flat $30/MTok would have false-tripped at $3.06).
+    expect(run.evaluateSpawn(spawn("c2"))).toEqual({ allowed: true })
+
+    // If the SDK reports explicit usage.cost_usd, it takes precedence.
+    run.observe({
+      type: "system", subtype: "task_notification", tool_use_id: "c2", task_id: "tc2",
+      status: "completed", summary: "ok2", usage: { total_tokens: 50_000, cost_usd: 0.1234, tool_uses: 1, duration_ms: 500 },
+    })
+    expect(run.snapshot().find((c) => c.id === "c2")?.costUsd).toBe(0.1234)
+  })
+})
+
+describe("estimateDetailedUsageCostUsd & accumulateResultUsage", () => {
+  it("prices input, cache creation, cache read, and output separately and ignores garbage", () => {
+    expect(estimateDetailedUsageCostUsd({ input_tokens: 1_000_000 })).toBeCloseTo(3)
+    expect(estimateDetailedUsageCostUsd({ cache_creation_input_tokens: 1_000_000 })).toBeCloseTo(6)
+    expect(estimateDetailedUsageCostUsd({ cache_read_input_tokens: 1_000_000 })).toBeCloseTo(0.3)
+    expect(estimateDetailedUsageCostUsd({ output_tokens: 1_000_000 })).toBeCloseTo(15)
+    expect(estimateDetailedUsageCostUsd(null)).toBe(0)
+    expect(estimateDetailedUsageCostUsd({ input_tokens: -5, output_tokens: NaN })).toBe(0)
+  })
+
+  it("accumulates durationMs, durationApiMs, numTurns, and usage tokens across multi-result turns without double-counting cumulative total_cost_usd", () => {
+    const first = accumulateResultUsage(undefined, {
+      duration_ms: 12_000,
+      duration_api_ms: 10_000,
+      num_turns: 2,
+      total_cost_usd: 0.95,
+      usage: { input_tokens: 100, output_tokens: 250 },
+    })
+    const second = accumulateResultUsage(first, {
+      duration_ms: 9_705,
+      duration_api_ms: 8_100,
+      num_turns: 1,
+      total_cost_usd: 1.5661332,
+      usage: { input_tokens: 2, output_tokens: 796 },
+    })
+    // A zeroed crash/error result must not wipe out accumulated cost.
+    const third = accumulateResultUsage(second, {
+      duration_ms: 50,
+      duration_api_ms: 0,
+      num_turns: 0,
+      total_cost_usd: 0,
+      usage: { input_tokens: 0, output_tokens: 0 },
+    })
+    expect(third).toEqual({
+      durationMs: 21_755,
+      durationApiMs: 18_100,
+      numTurns: 3,
+      totalCostUsd: 1.5661332,
+      usage: { input_tokens: 102, output_tokens: 1046 },
+    })
   })
 })
 
