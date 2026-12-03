@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 const holder = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/db", () => ({ default: () => holder.client }));
@@ -53,9 +53,9 @@ describe.skipIf(!databaseUrl)("key result and objective deletes against a real P
     // Every migration, so each table the Restrict / SetNull emulation of these deletes reads exists with its current columns.
     const replay = await replayAllMigrations(pool, schema);
     expect(replay.status, JSON.stringify(await replay.json())).toBe(200);
-    const { PrismaClient: Client } = await import("@prisma/client");
+    const { PrismaClient } = await import("@prisma/client");
     const { PrismaPg } = await import("@prisma/adapter-pg");
-    const client = new Client({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
+    const client = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
     (client as unknown as { $on(event: "query", cb: (e: { query: string; params: string }) => void): void }).$on("query", (e) => statements.push({ query: e.query, params: e.params }));
     prisma = client;
     holder.client = client;

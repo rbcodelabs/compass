@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -29,7 +29,7 @@ describe.skipIf(!integrationDatabaseUrl)("decision votes on PostgreSQL", () => {
       if (previous === undefined) delete process.env.DATABASE_URL
       else process.env.DATABASE_URL = previous
     }
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
     db.current = prisma
   }, 120_000)
 

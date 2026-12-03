@@ -27,7 +27,7 @@
  * runs the identical lib. See that route header for the invocation.
  */
 
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { Pool } from "pg"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { getActiveSchema } from "../lib/schema.ts"
@@ -51,7 +51,7 @@ function createClient() {
     )
   }
   const pool = new Pool({ connectionString: url })
-  return new PrismaClient({ adapter: new PrismaPg(pool, { schema: getActiveSchema() }) }).$extends(injectUpdatedAtExtension)
+  return new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema: getActiveSchema() }) }).$extends(injectUpdatedAtExtension)
 }
 
 const prisma = createClient()

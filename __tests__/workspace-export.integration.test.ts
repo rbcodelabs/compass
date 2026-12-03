@@ -11,7 +11,7 @@ import { externalLinkKeyHash } from "@/lib/external-link-key"
  */
 import { randomUUID } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { zipSync } from "fflate"
@@ -92,7 +92,7 @@ describe.skipIf(!databaseUrl)("workspace export/import round trip", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`)
     url.searchParams.set("schema", schema)
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], { stdio: "pipe", timeout: 120_000 })
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension)
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension)
 
     const org = await prisma.organization.create({ data: { slug: "src-org", name: "Source Org" } })
     const other = await prisma.organization.create({ data: { slug: "other-org", name: "Other Org" } })

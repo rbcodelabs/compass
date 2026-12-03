@@ -22,6 +22,7 @@
 import getPrisma from "@/lib/db"
 import { authorizeCron, cronAuthNotConfigured } from "@/lib/cron-auth"
 import { agentRunsAvailable, sweepAgentRuns } from "@/lib/agent-runs"
+import { reapStoppedSandboxContainers } from "@/lib/sandbox-provider-select"
 
 export const runtime = "nodejs"
 // A batch can stop up to `limit` sandboxes, each a network round trip.
@@ -64,7 +65,9 @@ async function sweep(request: Request) {
   if (idle && (idle.stopped.length > 0 || idle.failed.length > 0)) {
     console.info("[agent-run-sweeper] idle conversation sandboxes", idle)
   }
-  return json(result)
+  // Self-hosted docker provider only: drop conversation containers stopped past retention (null, and no CLI call, for Vercel).
+  const containers = await reapStoppedSandboxContainers()
+  return json(containers ? { ...result, containers } : result)
 }
 
 export async function GET(request: Request) {

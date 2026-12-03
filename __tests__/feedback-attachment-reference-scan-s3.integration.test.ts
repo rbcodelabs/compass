@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -51,7 +51,7 @@ describe.skipIf(!integrationDatabaseUrl)("feedback attachment reference scan, S3
     await insert(route(WS, 3, "#top"))
     await insert(`https://app.example.com${route(WS, 4)}`) // absolute form pointing at the same route
     await insert(`https://store123.public.blob.vercel-storage.com/feedback/${WS}/1700000000000-legacy.png`) // a Blob-era row next to the S3 rows
-    prisma = new PrismaClient({ adapter: new PrismaPg(appPool, { schema }) }) as unknown as AppPrismaClient
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(appPool, { schema }) }) as unknown as AppPrismaClient
   }, 180_000)
 
   afterAll(async () => {
