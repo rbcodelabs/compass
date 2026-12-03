@@ -2,8 +2,10 @@ import { Prisma } from "@prisma/client"
 import { after } from "next/server"
 import type { AppPrismaClient } from "@/lib/db"
 import { configuredBlobStoreHostname } from "@/lib/feedback-attachments"
+import { PUBLIC_FILE_ROUTE_PREFIX, parsePublicFileUrl, publicFileUrl } from "@/lib/public-file-keys"
 import { compassEnv } from "@/lib/runtime-env"
 import { getActiveSchema } from "@/lib/schema"
+import { s3BackendSelected } from "@/lib/storage/config"
 import { getPublicFileStore } from "@/lib/storage/public-store"
 
 /**
@@ -13,7 +15,9 @@ import { getPublicFileStore } from "@/lib/storage/public-store"
  * public URLs forever. This module is the ONLY deleter. A deleted file cannot be restored, and the same file can be referenced by
  * rows in other workspaces (legacy import sharing), so every delete passes every guard below, and anything doubtful is kept:
  *
- *   1. ownership: only `feedback/<this workspace's UUID>/<name>` on the configured store host (parseOwnedFeedbackKey);
+ *   1. ownership: only `feedback/<this workspace's UUID>/<name>` on the configured store host, or, with
+ *      COMPASS_STORAGE_BACKEND=s3, the app-relative `/api/files/public/feedback/<this workspace's UUID>/<uuid>-<name>` route
+ *      form (parseOwnedFeedbackKey, the only place either shape is parsed);
  *   2. reference scan: a key still named by ANY attachment row, in any workspace, is kept (findReferencedFeedbackKeys);
  *   3. after commit: callers invoke this only once the row delete has committed;
  *   4. skipBlobCleanup (preview automation) deletes nothing;
@@ -43,6 +47,12 @@ export function parseOwnedFeedbackKey(url: unknown, workspaceId: string): string
   // Whitespace and control characters: a URL parser silently trims or strips them, so the string would not be the one stored.
   if (/[\u0000-\u0020\u007f-\u009f]/.test(url)) return null
   if (url.split("/").some((segment) => segment === "." || segment === "..")) return null
+  // S3 backend: files are stored as the relative app route, not as a store URL. Exact form only, in this workspace's namespace.
+  if (url.startsWith(PUBLIC_FILE_ROUTE_PREFIX)) {
+    if (!s3BackendSelected()) return null
+    const key = parsePublicFileUrl(url)
+    return key !== null && key.startsWith(`feedback/${workspaceId}/`) ? key : null
+  }
   try {
     const parsed = new URL(url)
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null
@@ -53,6 +63,15 @@ export function parseOwnedFeedbackKey(url: unknown, workspaceId: string): string
   } catch {
     return null
   }
+}
+
+/**
+ * The canonical URL a validated owned key is deleted by, chosen by the shape the stored URL had: the app route for a route-form
+ * URL, the store URL for a store URL. Never by the key alone (a Blob file can have a key that also looks like an S3 key). The
+ * provider is handed this, never the raw stored string.
+ */
+function canonicalOwnedUrl(storedUrl: string, key: string): string {
+  return storedUrl.startsWith(PUBLIC_FILE_ROUTE_PREFIX) ? publicFileUrl(key) : `https://${configuredBlobStoreHostname()}/${key}`
 }
 
 /** `"<schema>"."feedback_attachment"` for the active schema, so dev, preview and production resolve. Refuses anything needing escaping. */
@@ -80,7 +99,13 @@ export async function findReferencedFeedbackKeys(prisma: AppPrismaClient, worksp
     let pathname: string | null = null
     try {
       const raw = String(row.url)
-      pathname = new URL(raw.includes("%") ? decodeURIComponent(raw) : raw).pathname.slice(1).toLowerCase()
+      const decoded = raw.includes("%") ? decodeURIComponent(raw) : raw
+      // The S3 backend stores the relative app route. Resolve ONLY that exact relative form against a placeholder origin; any
+      // other relative value still cannot be attributed to a key and protects them all.
+      const parsed = decoded.startsWith(PUBLIC_FILE_ROUTE_PREFIX) ? new URL(decoded, "https://compass.invalid") : new URL(decoded)
+      // An absolute URL on any host that points at the public route names the same key.
+      const route = parsed.pathname.startsWith(PUBLIC_FILE_ROUTE_PREFIX) ? parsed.pathname.slice(PUBLIC_FILE_ROUTE_PREFIX.length) : parsed.pathname.slice(1)
+      pathname = route.toLowerCase()
     } catch {
       // Cannot attribute the row to one key, so it protects them all.
       for (const key of keys) referenced.add(key)
@@ -173,7 +198,7 @@ async function releaseNow(prisma: AppPrismaClient, workspaceId: string, urls: re
   for (const url of new Set(urls)) {
     const key = parseOwnedFeedbackKey(url, workspaceId)
     // The provider is handed the canonical URL built from the validated key, never the raw stored string.
-    if (key !== null) owned.set(key, `https://${configuredBlobStoreHostname()}/${key}`)
+    if (key !== null) owned.set(key, canonicalOwnedUrl(url, key))
   }
   result.kept += new Set(urls).size - owned.size
   if (owned.size === 0) return result

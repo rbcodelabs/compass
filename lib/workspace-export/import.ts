@@ -1,5 +1,5 @@
-import { configuredBlobStoreHostname } from "@/lib/feedback-attachments"
 import { copyPublicImportAsset } from "./public-import-asset"
+import { importProviderIdentity } from "./provider-identity"
 import { parseOwnedFeedbackKey } from "@/lib/feedback-attachment-ownership"
 import { FEEDBACK_ATTACHMENT_ALLOWED_MIME_TYPES, FEEDBACK_ATTACHMENT_MAX_FILE_BYTES } from "@/lib/feedback-attachment-rules"
 import { ImportOwnershipChanged } from "./lease"
@@ -549,7 +549,7 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
             const key = `feedback/${newWorkspaceId}/${deriveId(importKey, `fb:${raw.id}`)}-${filename}`
             const journal = opts.journal
             if (journal) {
-              row.url = await copyPublicImportAsset(opts.blobs, journal, key, data, contentType, configuredBlobStoreHostname(), providerIO)
+              row.url = await copyPublicImportAsset(opts.blobs, journal, key, data, contentType, importProviderIdentity("feedback"), providerIO)
             } else {
               row.url = await providerIO(() => opts.blobs.putPublic(key, data, contentType))
               uploaded.push({ store: "feedback", key: row.url as string })
