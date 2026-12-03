@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { describeCapabilities, formatList, OPENCODE_WEB_CAPABILITY_SENTENCE, WEB_CAPABILITY_SENTENCE, webCapabilitySentence } from "@/lib/agent-capabilities"
+import { BASE_UNAVAILABLE_CAPABILITIES, describeCapabilities, formatList, OPENCODE_WEB_CAPABILITY_SENTENCE, WEB_CAPABILITY_SENTENCE, webCapabilitySentence } from "@/lib/agent-capabilities"
 
 describe("describeCapabilities", () => {
   it("is the baseline sentence when nothing is connected", () => {
@@ -92,5 +92,32 @@ describe("web capability sentence per harness", () => {
     expect(strip(describeCapabilities([{ slug: "v0", displayName: "v0" }], "opencode"), OPENCODE_WEB_CAPABILITY_SENTENCE)).toBe(
       strip(describeCapabilities([{ slug: "v0", displayName: "v0" }], "claude"), WEB_CAPABILITY_SENTENCE),
     )
+  })
+})
+
+describe("describeCapabilities subagents flag", () => {
+  const off = describeCapabilities([])
+
+  it("keeps subagents unavailable by default, and the base list stable", () => {
+    expect(off).toContain("hooks, commands, and subagents.")
+    expect(BASE_UNAVAILABLE_CAPABILITIES).toContain("subagents")
+    expect(describeCapabilities([], "claude", {})).toBe(off)
+    expect(describeCapabilities([], "claude", { env: {} })).toBe(off)
+    expect(describeCapabilities([], "claude", { env: { AGENT_SUBAGENTS_ENABLED: "0" } })).toBe(off)
+    expect(describeCapabilities([], "claude", { env: { AGENT_SUBAGENTS_ENABLED: "yes" } })).toBe(off)
+  })
+
+  it("drops subagents from the unavailable list only when the flag is on for the claude harness", () => {
+    const on = describeCapabilities([], "claude", { env: { AGENT_SUBAGENTS_ENABLED: "true" } })
+    expect(on).toContain("Unavailable capabilities include local files, shell, GitHub, Jira, Vercel, Obsidian, hooks, and commands.")
+    expect(on).not.toContain("subagents")
+    // Only that entry changed.
+    expect(on.replace("hooks, and commands.", "hooks, commands, and subagents.")).toBe(off)
+    expect(BASE_UNAVAILABLE_CAPABILITIES).toContain("subagents")
+  })
+
+  it("never drops it for the opencode harness", () => {
+    const text = describeCapabilities([], "opencode", { env: { AGENT_SUBAGENTS_ENABLED: "1" } })
+    expect(text).toContain("hooks, commands, and subagents.")
   })
 })

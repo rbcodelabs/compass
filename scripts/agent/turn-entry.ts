@@ -102,6 +102,7 @@ import {
 import { collectFinalDocState, isValidDocName, postDocsReconcile, type CollectedDocState } from "./docs-final-state.ts"
 import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
 import { askUserQuestionsInRun } from "./interactive-questions.ts"
+import { applySubagentOptions, createSubagentWiring, subagentPlanFromEnv, subagentToolsFor } from "./agent-subagents.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { basename, resolve as resolvePath } from "node:path"
@@ -874,6 +875,14 @@ async function main(): Promise<void> {
     maxTurns: Number(process.env.AGENT_MAX_TURNS) || 30,
   }
 
+  // Read-only subagent fan-out (default OFF; see agent-subagents.ts). With the flag off, `subagent` is undefined and
+  // applySubagentOptions hands back baseOptions itself, so nothing about the run differs from before the feature.
+  const subagentPlan = subagentPlanFromEnv(process.env)
+  const subagent = subagentPlan ? createSubagentWiring({ availableTools: subagentToolsFor({ docs: Boolean(docsSession) }), plan: subagentPlan }) : undefined
+  const queryOptions = applySubagentOptions(baseOptions, subagent?.wiring)
+  if (subagent) note(`subagents enabled: ${Object.keys(subagent.wiring.agents).join(", ") || "none available"}`)
+  const stopRequested = new Set<string>()
+
   type AttemptOutcome =
     | { kind: "ok"; finalText: string; usage: unknown }
     | { kind: "parked"; message: string; usage: unknown }
@@ -891,13 +900,24 @@ async function main(): Promise<void> {
     activeParkAbort = abortController
     parkedReason = undefined
     try {
-      for await (const message of query({
+      const sdkQuery = query({
         prompt: attemptPrompt,
-        options: { ...baseOptions, ...sessionOptions, abortController },
-      })) {
+        options: { ...queryOptions, ...sessionOptions, abortController },
+      })
+      for await (const message of sdkQuery) {
         emit("AGENT_EVENT", { type: message.type, message })
         reporter?.enqueue("agent", { type: message.type, message })
         if (message.type === "assistant") state.sawAssistant = true
+        if (subagent) {
+          // Compact structured summaries only (never the child's trace); capped per run inside SubagentRun.
+          for (const event of subagent.run.observe(message)) reporter?.enqueue("agent", event)
+          // A child past its wall-clock limit, or any child once the spend ceiling is reached, is stopped.
+          for (const taskId of subagent.run.overdueTaskIds()) {
+            if (stopRequested.has(taskId)) continue
+            stopRequested.add(taskId)
+            sdkQuery.stopTask(taskId).catch((error: unknown) => note(`could not stop subagent task: ${error instanceof Error ? error.message : String(error)}`))
+          }
+        }
 
         // Canceled or swept out from under us: stop spending model tokens on a
         // result nobody will accept. The server is already terminal, so there is
@@ -987,6 +1007,8 @@ async function main(): Promise<void> {
   }
 
   if (outcome.kind === "canceled") return
+  // Nothing may stay "running" in the UI once the run is over.
+  if (subagent) for (const event of subagent.run.closeOut()) reporter?.enqueue("agent", event)
 
   // ADR 0019 §2.4: reconcile the doc tree the agent edited as files. Before the
   // terminal report and the session upload for the same reason as the session:

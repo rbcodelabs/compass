@@ -58,7 +58,8 @@ import {
 import { isConversationLinkTarget, recordConversationLink } from "@/lib/links/conversation-links"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
 import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
-import { agentCapReachedBody, checkAgentRunCaps, checkAgentUsageLimit } from "@/lib/agent-limits"
+import { agentCapReachedBody, checkAgentRunCaps, checkAgentUsageLimit, remainingAgentSpendUsd } from "@/lib/agent-limits"
+import { planSubagentRun, subagentsEnabled } from "@/lib/agent-subagents"
 import { isMutationTool, bareToolName } from "@/lib/agent-mutations"
 import { acquireConversationSandbox, bootSandboxFromSnapshot } from "@/lib/agent-sandbox"
 import {
@@ -85,6 +86,7 @@ import { analysisStep } from "@/lib/research-analysis-deadline"
 import { handoffKind, parseProcessingState, processingStatus } from "@/lib/pm-agent-processing"
 import { HANDOFF_POLICIES } from "@/lib/agent-handoff-kinds"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
+import { sandboxAppOrigin } from "@/lib/sandbox-provider-select"
 import { connectorDefinition } from "@/lib/mcp-connectors/config"
 import { listConnections } from "@/lib/mcp-connectors/vercel-connect"
 import {
@@ -548,6 +550,12 @@ export async function POST(request: NextRequest) {
   // of the way in.
   const detached = await agentRunsAvailable(prisma)
   const budgetMs = DEFAULT_AGENT_RUN_BUDGET_MS
+  // Read-only subagent fan-out: default OFF, Claude harness and detached (durable, event-reporting) runs only. The spend ceiling is
+  // the deployment cap limited by what this user may still spend today; if that cannot be read, the run simply has no subagents.
+  const subagentPlan =
+    detached && subagentsEnabled(process.env, harness)
+      ? planSubagentRun({ env: process.env, harness, remainingUserUsd: await remainingAgentSpendUsd(userId).catch(() => undefined), runBudgetMs: budgetMs })
+      : undefined
 
   let interviewClaim: Awaited<ReturnType<typeof claimInterviewProcessing>> = null
   // Only linked interviews use handoff claims. Ordinary conversations keep their existing behavior.
@@ -712,7 +720,8 @@ export async function POST(request: NextRequest) {
     manifestJson: attachment.capabilityPackVersion.manifestJson,
   }))
 
-  const mcpBaseUrl = request.nextUrl.origin
+  // The origin the sandbox calls back to; the request origin unless the docker provider names an address its containers can reach.
+  const mcpBaseUrl = sandboxAppOrigin(request.nextUrl.origin)
   const bypassSecret = process.env.MCP_BYPASS_SECRET
 
   // Third-party MCP servers this user has connected (ADR-0018). Resolved under
@@ -904,6 +913,7 @@ export async function POST(request: NextRequest) {
           modelOverride: explicitModel,
           githubEnv,
           developer,
+          subagents: subagentPlan,
         }),
         detached: true,
         timeoutMs: budgetMs,

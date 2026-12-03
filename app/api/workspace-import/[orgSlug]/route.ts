@@ -165,7 +165,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgSlug
     return NextResponse.json({ ok: true, ...report })
   } catch (error) {
     if (error instanceof WorkspaceImportError) return NextResponse.json({ error: error.message }, { status: 422 })
-    if (error instanceof WorkspaceImportRecoveryRequired) return NextResponse.json({ error: error.message }, { status: 503 })
+    if (error instanceof WorkspaceImportRecoveryRequired) {
+      console.error("[workspace-import] recovery required", error)
+      return NextResponse.json({ error: error.message }, { status: 503 })
+    }
     console.error("[workspace-import] failed", error)
     return NextResponse.json({ error: "The import could not be completed. Retry with the same import identity." }, { status: 500 })
   }

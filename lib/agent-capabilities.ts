@@ -1,4 +1,5 @@
 import type { AgentHarness } from "@/lib/agent-harness"
+import { subagentsEnabled } from "@/lib/agent-subagents"
 
 /**
  * The "available / unavailable capabilities" sentence pair in the agent's system
@@ -46,11 +47,19 @@ export interface CapabilityConnector {
 export function describeCapabilities(
   connectors: readonly CapabilityConnector[],
   harness: AgentHarness = "claude",
+  /**
+   * The deployment env, to decide whether the read-only subagent fan-out is on (lib/agent-subagents.ts). Omitted means off, so every
+   * existing caller keeps its exact sentence; BASE_UNAVAILABLE_CAPABILITIES itself never changes.
+   */
+  options: { env?: Record<string, string | undefined> } = {},
 ): string {
+  const subagents = options.env ? subagentsEnabled(options.env, harness) : false
   const connected = new Set(
     connectors.flatMap(definition => [definition.slug.toLowerCase(), definition.displayName.toLowerCase()]),
   )
-  const unavailable = BASE_UNAVAILABLE_CAPABILITIES.filter(name => !connected.has(name.toLowerCase()))
+  const unavailable = BASE_UNAVAILABLE_CAPABILITIES.filter(
+    name => !connected.has(name.toLowerCase()) && !(subagents && name === "subagents"),
+  )
   const available = ["compass.product_state", ...connectors.map(definition => definition.slug)]
   const availableSentence = `Available host ${available.length === 1 ? "capability" : "capabilities"}: ${available.join(", ")}.`
   const connectorSentence = connectors.length
