@@ -44,6 +44,10 @@ bin/restore-db.sh --replace backups/FILE.dump    # stops the app, takes a fresh 
 
 The dumps hold all application data including any stored secrets the app keeps; treat them like `secrets.env`. They are not copied off the host: to survive disk loss, copy `backups/` somewhere else on a schedule you choose. Whole-volume copy (cold): `podman stop compass-lan-test-app compass-lan-test-pg; podman volume export compass-pgdata > pgdata.tar`.
 
+## Rollback image pin
+
+`bin/pin-previous.sh` (run by `upgrade.sh` and `rollback.sh`) keeps a created, never-started container `compass-lan-test-previous-pin` on `localhost/compass-lan-test:previous`, so the host's daily janitor (`podman image prune -a --filter until=72h`) cannot remove the rollback image. Verify with `~/bin/devbuilder-janitor.sh --dry-run`: the previous image must not appear in the WOULD list.
+
 ## Upgrade, and rollback
 
 Images are pinned by git SHA (`localhost/compass-lan-test:<sha12>`); `current` and `previous` are moved by the scripts.
@@ -68,6 +72,20 @@ cd deploy/selfhost/homelab && ./bin/install.sh        # files, units, secret fil
 ```
 
 `cutover.sh` backs up, stops the old containers, copies the data into `compass-pgdata`, starts the Quadlet units, compares user/org/workspace/run counts, and keeps the old containers (renamed `*-old`, stopped) and the old volume as a fallback. Deleting those is a manual decision.
+
+## Do not run the app by hand
+
+The only supported way to start, stop or restart the app is the systemd unit: `systemctl --user restart compass-lan-test-app` (or `bin/enable-agents.sh`, `bin/upgrade.sh`, `bin/rollback.sh`, which all do exactly that). The unit pulls nothing (`Pull=never`) and uses the tag `localhost/compass-lan-test:current`, which `upgrade.sh` and `rollback.sh` maintain; never re-tag images by hand and never `podman rm` the container (systemd would just recreate it, but a hand-run `podman run` with a fixed tag breaks as soon as the tag moves). The old hand-run scripts (`restart-app.sh`, `restart-app-sbx.sh`) are now thin wrappers around the unit and `enable-agents.sh` in the home directory forwards to `bin/enable-agents.sh`.
+
+If the image tag is missing (`podman images | grep compass-lan-test` shows nothing, or the unit fails with "image not known"): find the image by its label and tag it again, for example
+`podman images --format '{{.ID}} {{.Labels}}' | grep compass.git-sha` then `podman tag <ID> localhost/compass-lan-test:current`, and `systemctl --user restart compass-lan-test-app`.
+
+## Move to VM 206 (permanent home) and retire dev-builder
+
+1. Hands-on Proxmox steps: `PROXMOX-VM206.md`. 2. From claude-box: `deploy/selfhost/migrate-to-vm.sh --dry-run`, then `deploy/selfhost/migrate-to-vm.sh`.
+It installs rootless Podman and the same units on the VM, copies the secrets files (mode 600, hash-compared, never printed), **copies** the pinned app image and the sandbox images with `podman save | load` (byte-identical to what was verified; no source tree, build toolchain or registry token needed on the VM), restores a fresh `pg_dump`, compares row counts for every table on both sides, starts the app, runs the health check, a restart test (app unit, sandbox service, `kill -9`), and one real agent turn. dev-builder is only ever read from. On any failure it stops what it started on the VM and confirms dev-builder is still healthy.
+`migrate-to-vm.sh --data-only` repeats just the database copy (do it right before switching people over; stop writes on dev-builder yourself first). The VM serves `http://192.168.68.247:3180`; people sign in again there (cookies are per host).
+**Retire dev-builder only after the VM has passed sign-in plus a real agent turn and you have approved:** `systemctl --user disable --now compass-lan-test-app compass-lan-test-pg compass-sbx-podman compass-backup.timer` there, keep its volume and `backups/` for a week, then remove at your discretion.
 
 ## Troubleshooting
 

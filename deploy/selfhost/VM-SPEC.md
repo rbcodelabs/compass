@@ -11,8 +11,8 @@ Build to match, then hand over SSH. Mirrors the homelab conventions in the vault
 | Network | `vmbr0`, static `192.168.68.247/22`, gw `192.168.68.1` (confirm unused; reserve by MAC in the router) |
 | Boot | `onboot 1` |
 | Hostname | `compass-selfhost`; DNS name `compass.lan` (or your choice) pointing at the IP |
-| Packages | Docker Engine + compose plugin (docker.com apt repo, not snap), `git`, `curl`, `postgresql-client-16` (optional) |
-| User | `rick` in group `docker`, key-only SSH, passwordless sudo |
+| Packages | **Rootless Podman 5.x** (installed by `migrate-to-vm.sh`; matches dev-builder), `curl`, `zstd`, `postgresql-client`. The Docker/compose/Caddy layout in this directory is the older Phase 1 design; the homelab variant is `homelab/RUNBOOK.md` |
+| User | `rick`, key-only SSH, passwordless sudo, lingering enabled (so user units start at boot) |
 | Ports | Inbound 22 (LAN/Tailscale), 80, 443 (LAN/Tailscale). 3000 and 5432 stay on loopback. No router port forwards |
 | Optional | Tailscale on the VM (`--ssh`), for `https://compass-selfhost.<tailnet>.ts.net` instead of Caddy's internal CA |
 
@@ -33,7 +33,4 @@ qm start 206
 qm guest exec 206 -- netplan apply     # first-boot static-IP race gotcha
 ```
 
-Then install Docker on the VM:
-```sh
-curl -fsSL https://get.docker.com | sudo sh && sudo usermod -aG docker rick
-```
+The hands-on steps with confirmations and undo are in `homelab/PROXMOX-VM206.md`; then `migrate-to-vm.sh` does the rest (no Docker install: the units use rootless Podman).

@@ -8,6 +8,8 @@ Wants=compass-sbx-podman.service
 ContainerName=compass-lan-test-app
 # `current` is moved by bin/upgrade.sh and bin/rollback.sh between pinned tags (localhost/compass-lan-test:<git sha12>).
 Image=localhost/compass-lan-test:current
+# Local images only: if the tag is ever missing the unit must fail loudly, never fall back to pulling from a registry.
+Pull=never
 Network=compass.network
 PublishPort=0.0.0.0:3180:3000
 # Container user `node` (uid 1000) must be the host user to use the sandbox API socket.
@@ -19,8 +21,10 @@ EnvironmentFile=%h/compass-lan-test/secrets.env
 # The sandbox Podman API lives in its own directory so a restart of that service does not leave a stale socket mounted.
 Volume=%t/compass-sbx-api:/run/podman-sbx
 Environment=CONTAINER_HOST=unix:///run/podman-sbx/podman.sock
+# Health check script (a quoted inline `node -e` loses its closing quote in Quadlet).
+Volume=%h/compass-lan-test/healthcheck.js:/healthcheck.js:ro
 LogDriver=journald
-HealthCmd=node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HealthCmd=node /healthcheck.js
 HealthInterval=30s
 HealthRetries=3
 HealthStartPeriod=60s

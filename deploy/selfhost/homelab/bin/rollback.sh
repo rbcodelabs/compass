@@ -11,5 +11,6 @@ podman tag "$REPO:rollback-tmp" "$REPO:current"
 # `podman untag IMAGE` with ONE argument removes every tag of the image; name the single tag to drop.
 podman untag "$REPO:current" "$REPO:rollback-tmp"
 echo "current -> $(podman image inspect "$REPO:current" --format '{{index .Labels "compass.git-sha"}}'); previous -> $(podman image inspect "$REPO:previous" --format '{{index .Labels "compass.git-sha"}}')"
+"$COMPASS_HOME/bin/pin-previous.sh"
 systemctl --user restart compass-lan-test-app
 "$COMPASS_HOME/bin/health.sh"

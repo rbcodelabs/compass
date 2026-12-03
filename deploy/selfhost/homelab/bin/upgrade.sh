@@ -15,9 +15,13 @@ echo "== build $REPO:$TAG"
 podman untag "$REPO:$TAG-app" "$REPO:$TAG-app" || true
 if podman image exists "$REPO:current"; then podman tag "$REPO:current" "$REPO:previous"; fi
 podman tag "$REPO:$TAG" "$REPO:current"
+"$COMPASS_HOME/bin/pin-previous.sh"
 echo "== restart"; systemctl --user restart compass-lan-test-app
 ok=0; for _ in $(seq 90); do curl -fsS -m 5 -o /dev/null http://127.0.0.1:3180/api/health && { ok=1; break; }; sleep 2; done
 if [ "$ok" != 1 ]; then echo "new version not healthy: rolling back" >&2; "$COMPASS_HOME/bin/rollback.sh"; exit 1; fi
-echo "== migrations"; "$COMPASS_HOME/bin/migrate.sh" status | head -c 600; echo; "$COMPASS_HOME/bin/migrate.sh" apply | head -c 600; echo
+echo "== migrations"
+# Capture instead of piping into `head`: a closed pipe would kill this script under pipefail before it finishes.
+out=$("$COMPASS_HOME/bin/migrate.sh" status) || { echo "migrate status failed" >&2; "$COMPASS_HOME/bin/rollback.sh"; exit 1; }; echo "${out:0:600}"
+out=$("$COMPASS_HOME/bin/migrate.sh" apply) || { echo "migrate apply failed; the previous image is NOT restored automatically (migrations are forward-only): inspect, then bin/rollback.sh / restore-db.sh if needed" >&2; exit 1; }; echo "${out:0:600}"
 "$COMPASS_HOME/bin/health.sh"
 echo "upgraded to $SHA. Roll back with bin/rollback.sh. If agents are enabled and the status reports the golden image stale: bin/rebuild-golden.sh"
