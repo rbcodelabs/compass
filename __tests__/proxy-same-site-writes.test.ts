@@ -10,11 +10,11 @@ import { proxy } from "@/proxy"
 
 type Handler = (req: NextRequest & { auth?: unknown }) => Response | undefined | Promise<Response | undefined>
 
-function call(method: string, site: string | null, opts: { loggedIn?: boolean; pathname?: string } = {}) {
-  const { loggedIn = true, pathname = "/api/anything" } = opts
+function call(method: string, site: string | null, opts: { loggedIn?: boolean; pathname?: string; cookie?: boolean } = {}) {
+  const { loggedIn = true, pathname = "/api/anything", cookie = true } = opts
   const base = new NextRequest(new URL(pathname, "http://localhost"), {
     method,
-    headers: site === null ? {} : { "sec-fetch-site": site },
+    headers: { ...(site === null ? {} : { "sec-fetch-site": site }), ...(cookie ? { cookie: "authjs.session-token=x" } : {}) },
   })
   const req = Object.assign(base, { auth: loggedIn ? { user: { id: "u1" } } : undefined })
   return (proxy as unknown as Handler)(req)
@@ -31,6 +31,13 @@ describe("proxy: browser writes marked same-site", () => {
     expect((await call("POST", "same-site", { pathname: "/login", loggedIn: false }))?.status).toBe(403)
     expect((await call("POST", "same-site", { loggedIn: false }))?.status).toBe(403)
   })
+
+  it.each(["/api/embed/comments", "/api/oauth/token", "/api/oauth/register", "/api/mcp", "/api/v1/tasks"])(
+    "lets a cookieless same-site write through to the bearer-authenticated route %s",
+    async (pathname) => {
+      expect((await call("POST", "same-site", { pathname, loggedIn: false, cookie: false }))?.status).not.toBe(403)
+    },
+  )
 
   it.each([
     ["a same-origin write", "POST", "same-origin"],
