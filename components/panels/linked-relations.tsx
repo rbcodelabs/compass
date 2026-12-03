@@ -1,6 +1,6 @@
 "use client"
 
-import { useId, useState, useTransition, type ReactNode } from "react"
+import { useId, useRef, useState, useTransition, type ReactNode } from "react"
 import { LinkIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { LinkExistingDialog } from "@/components/links/link-existing-dialog"
@@ -54,6 +54,8 @@ export function LinkedRelations({
   const [search, setSearch] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [pending, startTransition] = useTransition()
+  /** Identifies the latest candidate load, so a slow earlier load cannot overwrite a newer one after close and reopen. */
+  const loadSeq = useRef(0)
 
   const linkedIds = new Set(linked.map((l) => l.id))
   const needle = search.trim().toLowerCase()
@@ -64,14 +66,17 @@ export function LinkedRelations({
 
   const handleOpenChange = (next: boolean) => {
     setOpen(next)
+    loadSeq.current += 1
     if (!next) return
+    const seq = loadSeq.current
     setError(null)
     setSelected(null)
     setSearch("")
     setCandidates(null)
     loadCandidates()
-      .then(setCandidates)
+      .then((loaded) => { if (seq === loadSeq.current) setCandidates(loaded) })
       .catch(() => {
+        if (seq !== loadSeq.current) return
         setCandidates([])
         setError(`Could not load ${plural}.`)
       })
