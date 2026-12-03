@@ -8,6 +8,7 @@ import {
   researchParticipantUrl,
   reviewRequestUrl,
   safeEntityUrl,
+  trustedCompassBaseUrl,
   withUrlLine,
 } from "@/lib/compass-url"
 
@@ -195,5 +196,50 @@ describe("withUrlLine", () => {
 
   it("leaves the text untouched when there is no link", () => {
     expect(withUrlLine("Created", null)).toBe("Created")
+  })
+})
+
+describe("trusted origin on a self-hosted LAN deployment", () => {
+  const LAN_KEYS = ["COMPASS_ENV", "COMPASS_LAN_SIGNIN", "COMPASS_LAN_SIGNIN_CODE", "COMPASS_LAN_SIGNIN_EMAILS", "PGHOST", "AWS_ROLE_ARN"] as const
+  const saved = Object.fromEntries(LAN_KEYS.map((key) => [key, process.env[key]]))
+  const lan = (appUrl: string) => {
+    process.env.COMPASS_ENV = "production"
+    process.env.COMPASS_LAN_SIGNIN = "1"
+    process.env.COMPASS_LAN_SIGNIN_CODE = "correct-horse-battery-staple"
+    process.env.COMPASS_LAN_SIGNIN_EMAILS = "rick@example.com"
+    process.env.NEXT_PUBLIC_APP_URL = appUrl
+  }
+  afterEach(() => LAN_KEYS.forEach((key) => {
+    if (saved[key] === undefined) delete process.env[key]
+    else process.env[key] = saved[key]
+  }))
+
+  it("accepts the http private-host origin when LAN sign-in is fully enabled", () => {
+    lan("http://192.168.68.251:3180")
+    expect(url()).toMatch(/^http:\/\/192\.168\.68\.251:3180\//)
+    expect(trustedCompassBaseUrl().origin).toBe("http://192.168.68.251:3180")
+  })
+
+  it("still refuses http in production when LAN sign-in is off", () => {
+    lan("http://192.168.68.251:3180")
+    delete process.env.COMPASS_LAN_SIGNIN
+    expect(() => url()).toThrow(/must use HTTPS/)
+  })
+
+  it("still refuses http for a public host even with LAN sign-in requested", () => {
+    lan("http://compass.example.com")
+    expect(() => url()).toThrow(/must use HTTPS/)
+  })
+
+  it("still refuses http when a Vercel / managed-database marker makes LAN sign-in refuse itself", () => {
+    lan("http://192.168.68.251:3180")
+    process.env.PGHOST = "db.example.internal"
+    expect(() => url()).toThrow(/must use HTTPS/)
+  })
+
+  it("still refuses http under a preview COMPASS_ENV", () => {
+    lan("http://192.168.68.251:3180")
+    process.env.COMPASS_ENV = "preview"
+    expect(() => url()).toThrow()
   })
 })
