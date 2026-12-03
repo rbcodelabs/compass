@@ -4,7 +4,7 @@
  * visible to this person) stays where it is, so nothing is ever hidden by nesting. Pure and bounded.
  */
 
-/** Deepest indent shown. Matches the spawn depth limit (lib/links/thread-links.ts MAX_SPAWN_DEPTH). */
+/** Deepest indent shown in the chat list (visual cap; spawn depth itself is bounded by lib/agent-thread-spawn-config.ts). */
 export const MAX_LIST_INDENT = 2
 
 type Nestable = { id: string; parentId?: string | null }

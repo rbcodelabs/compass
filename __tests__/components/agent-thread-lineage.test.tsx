@@ -109,6 +109,18 @@ describe("AgentThreadLineage", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it("uses routeSegment so /conversations links stay in the Conversations hub", async () => {
+    fetchMock.mockImplementation(() =>
+      reply({
+        parent: { id: "p1", title: "Root thread", status: "SUCCEEDED" },
+        children: [{ id: "k1", title: "Child thread", status: "RUNNING" }],
+      }),
+    )
+    render(<AgentThreadLineage conversationId="c1" workspaceId={WS} basePath={BASE} routeSegment="conversations" refreshKey={0} />)
+    expect(await screen.findByRole("link", { name: "Root thread" })).toHaveAttribute("href", BASE + "/conversations?c=p1")
+    expect(screen.getByRole("link", { name: /Child thread/ })).toHaveAttribute("href", BASE + "/conversations?c=k1")
+  })
+
   it("polls while a child is still running, and stops once none are", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     fetchMock.mockImplementationOnce(() => reply({ parent: null, children: [{ id: "k1", title: "Working", status: "RUNNING" }] }))

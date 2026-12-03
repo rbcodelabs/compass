@@ -1456,10 +1456,11 @@ export function AgentChat({
                         <span>{group.items.length}</span>
                       </p>
                       <ul className="flex flex-col gap-1">
-                        {group.items.map((c) => (
+                        {nestSpawnedThreads(group.items).map((c) => (
                           <ConversationRow
                             key={c.id}
                             c={c}
+                            depth={c.depth}
                             status={
                               c.lastActivityAt
                                 ? classifyBoardCard({
@@ -1622,6 +1623,7 @@ export function AgentChat({
             conversationId={activeConversationId}
             workspaceId={workspaceId}
             basePath={basePath}
+            routeSegment={routeSegment}
             refreshKey={isStreaming}
             compact={isRail}
           />

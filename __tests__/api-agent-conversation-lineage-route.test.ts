@@ -3,8 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mockAuth = vi.fn()
 vi.mock("@/auth", () => ({ auth: () => mockAuth() }))
 vi.mock("@/lib/db", () => ({ default: () => ({}) }))
-const access = vi.hoisted(() => ({ resolve: vi.fn() }))
-vi.mock("@/lib/agent-conversation-access", () => ({ resolveConversationAccess: access.resolve }))
+const access = vi.hoisted(() => ({ resolve: vi.fn(), where: vi.fn() }))
+vi.mock("@/lib/agent-conversation-access", () => ({
+  resolveConversationAccess: access.resolve,
+  accessibleConversationsWhere: access.where,
+}))
 const lineage = vi.hoisted(() => ({ visible: vi.fn() }))
 vi.mock("@/lib/links/thread-links", () => ({ visibleLineage: lineage.visible }))
 
@@ -19,6 +22,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   mockAuth.mockResolvedValue({ user: { id: "user-1" } })
   access.resolve.mockResolvedValue({ role: "OWNER", ownerUserId: "user-1" })
+  access.where.mockReturnValue({ workspaceId: WORKSPACE, OR: [{ userId: "user-1" }] })
   lineage.visible.mockResolvedValue({ parent: null, children: [] })
 })
 
@@ -38,13 +42,18 @@ describe("conversation lineage route", () => {
     expect(lineage.visible).not.toHaveBeenCalled()
   })
 
-  it("checks access and reads the lineage as the signed-in user", async () => {
+  it("checks access and reads lineage filtered by the signed-in user's accessibleConversationsWhere (no interviews)", async () => {
     const parent = { id: "p", title: "Root", status: "RUNNING" }
     lineage.visible.mockResolvedValue({ parent, children: [{ id: "c", title: "Kid", status: null }] })
     const response = await GET(new Request(url()), ctx())
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ parent, children: [{ id: "c", title: "Kid", status: null }] })
     expect(access.resolve).toHaveBeenCalledWith(expect.anything(), { conversationId: CONVERSATION, workspaceId: WORKSPACE, userId: "user-1" })
-    expect(lineage.visible).toHaveBeenCalledWith(expect.anything(), { workspaceId: WORKSPACE, userId: "user-1", conversationId: CONVERSATION })
+    expect(access.where).toHaveBeenCalledWith(WORKSPACE, "user-1")
+    expect(lineage.visible).toHaveBeenCalledWith(expect.anything(), {
+      workspaceId: WORKSPACE,
+      conversationId: CONVERSATION,
+      visibleWhere: { workspaceId: WORKSPACE, OR: [{ userId: "user-1" }], interviewProcessingJson: null },
+    })
   })
 })

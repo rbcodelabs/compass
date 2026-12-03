@@ -276,13 +276,13 @@ Conversations are linked only by what the agent's tools actually did or by the o
 
 ## Threads that start threads
 
-A running **named cloud agent** can start another thread with the `start_agent_thread` tool when part of a job is better split off, for example auditing one area while it drafts another. The new thread is an ordinary conversation that belongs to you. It runs in the background as the same agent (or another agent you are allowed to run), and it counts against your daily agent limit and the agent's run limits, like any other run.
+When enabled by an operator (`AGENT_THREAD_SPAWN_ENABLED=1` and allowlisted via `AGENT_THREAD_SPAWN_AGENT_IDS`; off by default — see **Agents starting threads** below), a running **named cloud agent** can start another thread with the `start_agent_thread` tool when part of a job is better split off, for example auditing one area while it drafts another. The new thread is an ordinary conversation that belongs to you. It runs in the background as the same agent (or another allowlisted agent that is no more privileged and that you are allowed to run), and it counts against your daily agent limit and the agent's run limits, like any other run.
 
 - **In the chat**, a thread that another thread started shows a "Spawned from" line linking to its parent. A thread that started others lists them under "Spawned threads" with their status (queued, running, done, failed). A running one refreshes by itself.
-- **In the chat list**, a spawned thread sits under its parent, indented, when both are in the same group. If the parent is somewhere else, the spawned thread stays where it is, marked with an arrow.
-- **Limits.** Threads can nest two levels deep, a single run can start at most 3, and one tree of threads can hold at most 5. When a limit is reached the agent gets a message naming it and nothing starts.
-- **Who sees what.** You see a parent or a spawned thread only if you can open it yourself. A teammate's private thread is never named.
-- **Named agents only.** The built-in assistant cannot start threads yet. This is the one case where an agent starts a run on its own; assigning tasks through the MCP tools still starts nothing (above).
+- **In the chat list**, a spawned thread sits under its parent, indented with an arrow, when both are visible in the same group. If the parent is somewhere else or not visible to you, the spawned thread stays where it is as an ordinary row so nothing is hidden or leaked.
+- **Limits.** By default, started threads cannot start further threads (`AGENT_THREAD_SPAWN_MAX_DEPTH=1`, configurable up to 3), a single run can start at most 3, one tree of threads can hold at most 5, and one person in one workspace can have at most 20 agent-started threads in 24 hours. When a limit is reached the agent gets a message naming it and nothing starts.
+- **Who sees what.** You see a parent or a spawned thread only if you can open it yourself. A teammate's private thread is never named or exposed in the list.
+- **Named agents only.** The built-in assistant cannot start threads. This is the one case where an agent starts a run on its own; assigning tasks through the MCP tools still starts nothing (above).
 
 Compass records the link from what the tool did, not from chat text. Deleting a conversation removes its links.
 

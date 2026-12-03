@@ -11,6 +11,8 @@ type Props = {
   workspaceId: string
   /** The workspace path prefix: /orgSlug/workspaceSlug */
   basePath: string
+  /** Route segment to keep navigation on the current hub ("agent" or "conversations"). */
+  routeSegment?: "agent" | "conversations"
   /** Changes when the chat finished a turn, so a spawn made during it shows without a reload. */
   refreshKey?: unknown
   compact?: boolean
@@ -44,7 +46,10 @@ const POLL_MS = 15_000
 /** Reads one conversation lineage. Null on any failure (not found, offline, aborted), so the strip keeps what it shows. */
 async function fetchLineage(conversationId: string, workspaceId: string, signal: AbortSignal): Promise<Loaded | null> {
   try {
-    const res = await fetch("/api/agent/conversations/" + conversationId + "/lineage?workspaceId=" + encodeURIComponent(workspaceId), { signal })
+    const res = await fetch(
+      "/api/agent/conversations/" + encodeURIComponent(conversationId) + "/lineage?workspaceId=" + encodeURIComponent(workspaceId),
+      { signal },
+    )
     if (!res.ok) return null
     const body = await res.json()
     return { conversationId, parent: body.parent ?? null, children: Array.isArray(body.children) ? body.children : [] }
@@ -59,7 +64,7 @@ async function fetchLineage(conversationId: string, workspaceId: string, signal:
  * their status. The server already limits both to threads the viewer may open. Renders nothing for a thread with no lineage, while
  * loading and on failure, so an ordinary chat shows no empty shell. Children that are still running refresh on a slow poll.
  */
-export function AgentThreadLineage({ conversationId, workspaceId, basePath, refreshKey, compact }: Props) {
+export function AgentThreadLineage({ conversationId, workspaceId, basePath, routeSegment = "agent", refreshKey, compact }: Props) {
   // Tagged with the conversation it was loaded for, so switching chats never shows the previous chat threads.
   const [loaded, setLoaded] = useState(NOTHING_LOADED)
   const current = loaded && loaded.conversationId === conversationId ? loaded : null
@@ -90,7 +95,7 @@ export function AgentThreadLineage({ conversationId, workspaceId, basePath, refr
   }, [conversationId, workspaceId, polling])
 
   if (!current || (!current.parent && current.children.length === 0)) return null
-  const href = (id: string) => basePath + "/agent?c=" + id
+  const href = (id: string) => basePath + "/" + routeSegment + "?c=" + id
 
   return (
     <section aria-label="Thread lineage" data-testid="agent-thread-lineage" className={cn("flex flex-col gap-1.5 border-b border-default bg-surface-inset text-sm", compact ? "px-3 py-2" : "px-4 py-2.5")}>
@@ -98,7 +103,10 @@ export function AgentThreadLineage({ conversationId, workspaceId, basePath, refr
         <p className="flex min-w-0 items-center gap-1.5 text-text-secondary">
           <CornerDownRightIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-subtle" />
           <span className="shrink-0">Spawned from</span>
-          <Link href={href(current.parent.id)} className="min-w-0 truncate font-medium text-text-primary underline-offset-2 hover:underline">
+          <Link
+            href={href(current.parent.id)}
+            className="min-w-0 truncate rounded-sm font-medium text-text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
             {current.parent.title}
           </Link>
         </p>
@@ -116,7 +124,7 @@ export function AgentThreadLineage({ conversationId, workspaceId, basePath, refr
                 <li key={child.id} className="min-w-0">
                   <Link
                     href={href(child.id)}
-                    className="flex max-w-60 items-center gap-1.5 rounded-md border border-default bg-surface-card px-2 py-1 text-xs text-text-primary transition-colors hover:bg-surface-interactive-hover"
+                    className="flex max-w-60 items-center gap-1.5 rounded-md border border-default bg-surface-card px-2 py-1 text-xs text-text-primary transition-colors hover:bg-surface-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", style.dot)} />
                     <span className="min-w-0 truncate">{child.title}</span>

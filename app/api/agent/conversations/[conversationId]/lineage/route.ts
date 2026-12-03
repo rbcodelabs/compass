@@ -7,7 +7,7 @@ import { z } from "zod"
 
 import { auth } from "@/auth"
 import getPrisma from "@/lib/db"
-import { resolveConversationAccess } from "@/lib/agent-conversation-access"
+import { accessibleConversationsWhere, resolveConversationAccess } from "@/lib/agent-conversation-access"
 import { visibleLineage } from "@/lib/links/thread-links"
 
 const uuid = z.string().uuid()
@@ -27,6 +27,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ conv
   const access = await resolveConversationAccess(prisma, { conversationId, workspaceId, userId })
   if (!access) return new Response("Not found", { status: 404 })
 
-  const lineage = await visibleLineage(prisma, { workspaceId, userId, conversationId })
+  // Same access predicate as the chat UI, excluding interview/handoff threads so a private or
+  // inaccessible parent/child is never named to the caller.
+  const visibleWhere = { ...accessibleConversationsWhere(workspaceId, userId), interviewProcessingJson: null }
+  const lineage = await visibleLineage(prisma, { workspaceId, conversationId, visibleWhere })
   return Response.json(lineage)
 }
