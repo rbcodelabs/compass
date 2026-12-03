@@ -62,6 +62,13 @@ export type SandboxStatus = string
  */
 export type RunChannelEndpoint = { url: string; headers: Record<string, string> }
 
+/**
+ * A port inside a sandbox, reachable through the preview tunnel contract documented in the header of lib/preview-proxy.ts: `endpoint` is the
+ * run channel endpoint of the sandbox (its URL path ends in `/run`), and the tunnel is its sibling WebSocket `/tunnel?port=<port>`, opened with
+ * the same credential headers. Structurally the `PreviewTarget` that module consumes, so a host can hand this straight to it.
+ */
+export type PortTunnelTarget = { endpoint: RunChannelEndpoint; port: number }
+
 export interface SandboxHandle {
   readonly name: string
   readonly status: SandboxStatus
@@ -84,6 +91,15 @@ export interface SandboxHandle {
    * are minted per call, so call it for each connection attempt.
    */
   runChannel?(): Promise<RunChannelEndpoint>
+
+  /**
+   * Expose a TCP port the agent's app listens on inside the sandbox through the preview tunnel contract (see PortTunnelTarget).
+   * Optional, and its presence is the capability flag (`supportsPortTunnel`): the sandbox must run the server that answers
+   * `/tunnel?port=<n>` next to `/run`, so a provider without one (today Vercel Sandbox and the docker/Podman provider, neither of which
+   * implements `runChannel`) leaves it out. Rejects with PortTunnelError for a port that cannot be tunnelled. Credentials are minted
+   * per call, so call it for each connection attempt. Nothing in Compass calls this yet.
+   */
+  exposePort?(port: number): Promise<PortTunnelTarget>
 
   /** Add to the platform lifetime. */
   extendTimeout(durationMs: number): Promise<void>
