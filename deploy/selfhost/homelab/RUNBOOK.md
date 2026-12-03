@@ -16,6 +16,7 @@ Single-operator, private-network deployment of Compass with LAN sign-in and the 
 | PostgreSQL 16 | `compass-lan-test-pg.service` (Quadlet) | image pinned by digest; data in the named volume `compass-pgdata` |
 | App | `compass-lan-test-app.service` (Quadlet) | image `localhost/compass-lan-test:current`; port 3180; healthcheck on `/api/health`; `Restart=always` |
 | Sandbox Podman API | `compass-sbx-podman.service` | isolated storage `~/compass-lan-test/sbx/root`; socket directory `/run/user/1000/compass-sbx-api`; holds the agent base and golden images |
+| Artifacts | `~/compass-lan-test/artifacts` mounted at `/tmp/compass-artifacts` | with no S3/Blob storage the app keeps capability-pack files, agent session files and import assets here. Without this mount they vanish when the container is recreated and every agent turn fails with `Capability pack artifact not found`. Back it up with the database; the pack can be reinstalled from its settings if lost |
 | Backups | `compass-backup.timer` | daily 03:15, `pg_dump -Fc`, keeps 14, in `~/compass-lan-test/backups` (dir 700, files 600) |
 
 Secrets, all mode 600, never in unit files or the repo: `secrets.env` (LAN access code, allowed emails, and when agents are on `COMPASS_AGENTS_ENABLED`, `AGENT_MODEL_PROVIDER`, `CLAUDE_CODE_OAUTH_TOKEN`), `app.env` (auth secret, migration secret, database URLs), `pg.env` (database password), `generated.env` (source for the last two). Non-secret settings: `app.conf.env` (mode 644). Load order: `app.conf.env`, `app.env`, `secrets.env`; later wins.
@@ -34,6 +35,10 @@ Logs: `journalctl --user -u compass-lan-test-app -f` (container stdout/stderr; a
 
 `bin/enable-agents.sh` prompts for `claude setup-token`'s token with a hidden prompt, writes `secrets.env` (mode 600, no duplicates, previous copy kept as `secrets.env.last-backup`), restarts the app and health-checks it. `--disable` turns agents off and removes the token; `--rollback` restores the previous file. The golden image must exist (`bin/rebuild-golden.sh status`).
 
+
+### Shell and GitHub for developer agents
+
+An agent only gets a Bash tool when the deployment can mint GitHub App tokens and the workspace approved repos (Settings -> Agent GitHub access). On Vercel the connector does this; here run `bin/enable-github.sh --app-id <id> --key-file <downloaded .pem>` yourself (it validates the key with GitHub, writes `secrets.env` mode 600, restarts, never prints the key). Undo with `--rollback` or `--disable`.
 ## Backup and restore
 
 ```
@@ -115,6 +120,7 @@ The build tree is a checkout of `main` (this directory is part of it). Before up
 
 ## Troubleshooting
 
+- Agent turn fails with `Agent request could not start` and the app log says `Capability pack artifact not found`: the artifacts directory is missing or empty (see Layout). Check the `/tmp/compass-artifacts` mount in the app unit, then reinstall the pack from the capability-pack settings.
 - Chat turn fails immediately with `401 OAuth access token is invalid`: the token is rejected; run `claude setup-token` again and `bin/enable-agents.sh`.
 - Chat spins with no events: the sandbox cannot reach the app. Check `AGENT_SANDBOX_DOCKER_APP_URL` (rootless Podman cannot reach the host's own LAN IP; `http://host.containers.internal:3180` works).
 - `ENOSPC` during a build or golden image commit: free space (`podman image prune` only touches images nothing uses; never `podman system prune -a` on this host, which also runs other projects' containers).

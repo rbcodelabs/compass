@@ -23,6 +23,8 @@ Volume=%t/compass-sbx-api:/run/podman-sbx
 Environment=CONTAINER_HOST=unix:///run/podman-sbx/podman.sock
 # Health check script (a quoted inline `node -e` loses its closing quote in Quadlet).
 Volume=%h/compass-lan-test/healthcheck.js:/healthcheck.js:ro
+# Local artifact storage (capability packs, agent sessions, import assets) must survive container recreation.
+Volume=%h/compass-lan-test/artifacts:/tmp/compass-artifacts
 LogDriver=journald
 HealthCmd=node /healthcheck.js
 HealthInterval=30s
