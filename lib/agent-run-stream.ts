@@ -12,6 +12,7 @@
  */
 
 import { humanizeToolName } from "@/lib/agent-tools"
+import { sanitizeSubagentLabel, sanitizeSubagentText, type SubagentStatus } from "@/lib/agent-subagents"
 
 export type StepStatus = "running" | "done" | "error"
 
@@ -30,6 +31,12 @@ export type PlanItemStatus = "pending" | "in_progress" | "completed"
 /** One entry of the agent's TodoWrite list. */
 export type PlanItem = { content: string; activeForm: string; status: PlanItemStatus; /** Set when the item is a Compass task (the server-read plan), so the card can link to it. */ taskId?: string }
 
+/**
+ * What the run reported about a read-only subagent (lib/agent-subagents.ts SubagentSummary): compact and already bounded. The summary
+ * is written by a model reading untrusted content, so the UI labels it as such and renders it as plain text.
+ */
+export type SubagentReport = { status: SubagentStatus; durationMs: number; costUsd?: number; summary: string }
+
 export type Subagent = {
   /** The id of the Task/Agent tool_use that spawned it; children point back here via parent_tool_use_id. */
   id: string
@@ -42,6 +49,8 @@ export type Subagent = {
   steps: ToolStep[]
   /** The subagent's final report, once its tool_result lands. */
   summary?: string
+  /** Present only for runs with the subagent fan-out on; absent means the card renders exactly as it always did. */
+  report?: SubagentReport
 }
 
 export type AgentTurnState = {
@@ -121,6 +130,34 @@ function settleStep(steps: ToolStep[], id: string, isError: boolean, result: str
   )
 }
 
+const REPORT_STATUSES: readonly string[] = ["running", "done", "failed", "stopped"]
+
+/** Reads a `{ type: "subagent", subagent }` event defensively: it is JSON from the run log, so every field is checked. */
+function parseSubagentEvent(payload: unknown): { id: string; label: string; agentType?: string; report: SubagentReport } | null {
+  const envelope = payload as { type?: unknown; subagent?: Record<string, unknown> | null } | null | undefined
+  if (envelope?.type !== "subagent" || !envelope.subagent || typeof envelope.subagent !== "object") return null
+  const raw = envelope.subagent
+  if (typeof raw.id !== "string" || !raw.id || typeof raw.status !== "string" || !REPORT_STATUSES.includes(raw.status)) return null
+  const durationMs = typeof raw.durationMs === "number" && Number.isFinite(raw.durationMs) && raw.durationMs >= 0 ? raw.durationMs : 0
+  const costUsd = typeof raw.costUsd === "number" && Number.isFinite(raw.costUsd) && raw.costUsd >= 0 ? raw.costUsd : undefined
+  return {
+    id: raw.id,
+    label: sanitizeSubagentLabel(raw.label),
+    ...(typeof raw.agentType === "string" && raw.agentType ? { agentType: sanitizeSubagentLabel(raw.agentType) } : {}),
+    report: { status: raw.status as SubagentStatus, durationMs, ...(costUsd !== undefined ? { costUsd } : {}), summary: sanitizeSubagentText(raw.summary) },
+  }
+}
+
+/** A subagent report settles the card's own status, so a finished child stops showing a spinner even if its tool_result is never seen. */
+function mergeSubagentReport(state: AgentTurnState, event: NonNullable<ReturnType<typeof parseSubagentEvent>>): AgentTurnState {
+  const status: StepStatus = event.report.status === "running" ? "running" : event.report.status === "done" ? "done" : "error"
+  const existing = state.subagents.find((agent) => agent.id === event.id)
+  const subagents = existing
+    ? state.subagents.map((agent) => (agent === existing ? { ...agent, status, report: event.report } : agent))
+    : [...state.subagents, { id: event.id, description: event.label, agentType: event.agentType ?? "subagent", status, steps: [], report: event.report }]
+  return { ...state, subagents }
+}
+
 /**
  * Fold one `agent` event into the turn state.
  *
@@ -132,6 +169,8 @@ function settleStep(steps: ToolStep[], id: string, isError: boolean, result: str
  * tool calls nest under it and their text is not part of the reply.
  */
 export function applyAgentSdkEvent(payload: unknown, state: AgentTurnState): AgentTurnState {
+  const subagentEvent = parseSubagentEvent(payload)
+  if (subagentEvent) return mergeSubagentReport(state, subagentEvent)
   const envelope = payload as { message?: { type?: string; suggestion?: unknown; parent_tool_use_id?: unknown; message?: { content?: unknown } } } | null | undefined
   if (envelope?.message?.type === "prompt_suggestion") {
     const suggestion = typeof envelope.message.suggestion === "string" ? envelope.message.suggestion.trim() : ""

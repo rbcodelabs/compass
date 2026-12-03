@@ -29,11 +29,8 @@ function maxCostUsdPerWindow(): number {
 
 export type LimitResult = { allowed: true } | { allowed: false; reason: string }
 
-/**
- * Check whether `userId` may start another agent turn. Counts this user's
- * assistant turns and summed cost in the trailing 24h window.
- */
-export async function checkAgentUsageLimit(userId: string): Promise<LimitResult> {
+/** Same trailing-24h aggregate checkAgentUsageLimit reads, shared so the two cannot drift apart. */
+async function trailingUsage(userId: string): Promise<{ turns: number; cost: number }> {
   const prisma = getPrisma()
   const since = new Date(Date.now() - WINDOW_MS)
   const sum = { _count: { _all: true }, _sum: { costUsd: true } } as const
@@ -56,8 +53,15 @@ export async function checkAgentUsageLimit(userId: string): Promise<LimitResult>
         ...sum,
       })
     })
-  const turns = agg._count._all
-  const cost = agg._sum.costUsd ?? 0
+  return { turns: agg._count._all, cost: agg._sum.costUsd ?? 0 }
+}
+
+/**
+ * Check whether `userId` may start another agent turn. Counts this user's
+ * assistant turns and summed cost in the trailing 24h window.
+ */
+export async function checkAgentUsageLimit(userId: string): Promise<LimitResult> {
+  const { turns, cost } = await trailingUsage(userId)
 
   const turnCap = maxTurnsPerWindow()
   if (turns >= turnCap) {
@@ -68,6 +72,16 @@ export async function checkAgentUsageLimit(userId: string): Promise<LimitResult>
     return { allowed: false, reason: `Daily agent spend limit reached ($${costCap}/day). Try again tomorrow.` }
   }
   return { allowed: true }
+}
+
+/**
+ * What `userId` may still spend in the trailing 24h window (never negative). Used to bound a run's subagent spend (lib/agent-subagents.ts
+ * planSubagentRun) by the same allowance checkAgentUsageLimit enforces. THROWS on a database error: the caller treats that as
+ * "unknown" and runs without subagents rather than guessing.
+ */
+export async function remainingAgentSpendUsd(userId: string): Promise<number> {
+  const { cost } = await trailingUsage(userId)
+  return Math.max(0, maxCostUsdPerWindow() - cost)
 }
 
 // ── Per-agent run caps (cloud agents, phase 4) ──────────────────────────────
