@@ -116,7 +116,31 @@ function checkPattern(value: unknown): string | null {
   return null
 }
 
-export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot: string, opts: { readOnlyRoots?: string[] } = {}): GuardDecision {
+/**
+ * The Claude Code CLI writes a backgrounded Bash command's output to `<tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output`
+ * and tells the model to open it with Read. That file is outside the docs tree, so without this the model is told to read a
+ * file the guard refuses. Only Read, only that file shape, only under the CLI's own directory (symlinks resolved first).
+ */
+function isBackgroundTaskOutput(toolName: string, input: Record<string, unknown>, taskOutputRoot: string | undefined): boolean {
+  if (toolName !== "Read" || !taskOutputRoot) return false
+  const target = input.file_path
+  if (typeof target !== "string" || target.length === 0 || !path.isAbsolute(target)) return false
+  if (target.split(/[\\/]/).includes("..")) return false
+  let realRoot: string
+  try {
+    realRoot = realpathSync(taskOutputRoot)
+  } catch {
+    return false
+  }
+  const real = resolveReal(target)
+  if (real === null || !insideRoot(realRoot, real)) return false
+  return /\/tasks\/[A-Za-z0-9_-]+\.output$/.test(real)
+}
+
+export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot: string, opts: { readOnlyRoots?: string[]; taskOutputRoot?: string } = {}): GuardDecision {
+  if (isBackgroundTaskOutput(toolName, toolInput && typeof toolInput === "object" ? (toolInput as Record<string, unknown>) : {}, opts.taskOutputRoot)) {
+    return { allowed: true }
+  }
   let realRoot: string
   try {
     realRoot = realpathSync(docsRoot)
@@ -160,7 +184,7 @@ export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot:
 }
 
 /** The PreToolUse hook the Agent SDK calls before every matched tool use. */
-export function createDocsPreToolUseHook(docsRoot: string, opts: { readOnlyRoots?: string[] } = {}) {
+export function createDocsPreToolUseHook(docsRoot: string, opts: { readOnlyRoots?: string[]; taskOutputRoot?: string } = {}) {
   return async function docsPreToolUse(input: unknown): Promise<Record<string, unknown>> {
     let decision: GuardDecision
     try {

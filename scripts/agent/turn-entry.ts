@@ -105,7 +105,8 @@ import { askUserQuestionsInRun } from "./interactive-questions.ts"
 import { accumulateResultUsage, applySubagentOptions, createSubagentWiring, subagentPlanFromEnv, subagentToolsFor, type TurnResultUsage } from "./agent-subagents.ts"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { basename, resolve as resolvePath } from "node:path"
+import { tmpdir } from "node:os"
+import { basename, join as joinPath, resolve as resolvePath } from "node:path"
 import { gunzipSync, gzipSync } from "node:zlib"
 
 const MCP_BASE_URL = process.env.MCP_BASE_URL
@@ -820,7 +821,11 @@ async function main(): Promise<void> {
         ...(docsSession && docsRoot
           ? [
               // The cloned-repo workdir is readable (never writable) by the native file tools.
-              { matcher: DOCS_GUARDED_TOOLS_MATCHER, hooks: [createDocsPreToolUseHook(docsRoot, { readOnlyRoots: [...(githubShell ? [REPOS_DIR] : []), resolvePath(docsRoot, "..", "uploads")] })] },
+              { matcher: DOCS_GUARDED_TOOLS_MATCHER, hooks: [createDocsPreToolUseHook(docsRoot, {
+                  readOnlyRoots: [...(githubShell ? [REPOS_DIR] : []), resolvePath(docsRoot, "..", "uploads")],
+                  // A backgrounded Bash command's output file, which the CLI tells the model to Read (see isBackgroundTaskOutput).
+                  taskOutputRoot: githubShell ? joinPath(process.env.CLAUDE_CODE_TMPDIR || tmpdir(), `claude-${process.getuid?.() ?? 0}`) : undefined,
+                })] },
               ...(githubShell ? [{ matcher: BASH_MATCHER, hooks: [createBashPreToolUseHook(process.env)] }] : []),
             ]
           : []),

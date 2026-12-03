@@ -569,3 +569,35 @@ describe("Compass-hosted web_fetch is gated by the same exact-URL allowlist", ()
     expect(out.hookSpecificOutput.permissionDecisionReason).toMatch(/web_fetch only opens URLs the user gave you or that web_search returned/)
   })
 })
+
+describe("background task output files", () => {
+  let cliTmp: string
+  let taskFile: string
+  beforeAll(() => {
+    cliTmp = path.join(base, "tmp", "claude-1000")
+    const tasksDir = path.join(cliTmp, "-vercel-sandbox-docs", "79df7774-10f2-4519-89c2-da9a9714bc51", "tasks")
+    mkdirSync(tasksDir, { recursive: true })
+    taskFile = path.join(tasksDir, "b0si7hhzp.output")
+    writeFileSync(taskFile, "out\n")
+    writeFileSync(path.join(cliTmp, "secret.txt"), "not a task output")
+    symlinkSync("/etc/passwd", path.join(tasksDir, "link.output"))
+  })
+
+  const read = (file: string, tool = "Read") => checkDocsToolUse(tool, { file_path: file }, root, { taskOutputRoot: cliTmp })
+
+  it("lets Read open a task output file under the CLI's directory", () => {
+    expect(read(taskFile)).toEqual({ allowed: true })
+  })
+  it("does not open the rest of that directory, other tools, or dot-dot paths", () => {
+    expect(read(path.join(cliTmp, "secret.txt")).allowed).toBe(false)
+    expect(read(taskFile, "Write").allowed).toBe(false)
+    expect(read(taskFile, "Glob").allowed).toBe(false)
+    expect(read(path.join(path.dirname(taskFile), "..", "..", "secret.txt")).allowed).toBe(false)
+  })
+  it("does not follow a symlink out of the directory", () => {
+    expect(read(path.join(path.dirname(taskFile), "link.output")).allowed).toBe(false)
+  })
+  it("grants nothing unless the turn configured the root", () => {
+    expect(checkDocsToolUse("Read", { file_path: taskFile }, root).allowed).toBe(false)
+  })
+})
