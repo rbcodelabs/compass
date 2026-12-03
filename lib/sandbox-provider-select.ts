@@ -20,3 +20,25 @@ export function getSandboxProvider(env: NodeJS.ProcessEnv = process.env): Sandbo
   // The docker provider is built per call so its settings are read live, like the choice itself.
   return sandboxProviderId(env) === "docker" ? createDockerSandboxProvider({ env }) : vercelSandboxProvider
 }
+
+/**
+ * The origin a sandbox should use to call back into Compass (events, heartbeat, MCP). On Vercel that is the origin the request arrived on, unchanged.
+ * A docker/podman sandbox often cannot reach the host's own LAN address (rootless networking refuses connections from a container to its host's
+ * external IP), so the operator can name the address the containers CAN use with `AGENT_SANDBOX_DOCKER_APP_URL`, for example
+ * `http://host.containers.internal:3180` on Podman. Only honoured when the docker provider is selected.
+ */
+export function sandboxAppOrigin(defaultOrigin: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (sandboxProviderId(env) !== "docker") return defaultOrigin
+  const raw = env.AGENT_SANDBOX_DOCKER_APP_URL?.trim()
+  if (!raw) return defaultOrigin
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error("AGENT_SANDBOX_DOCKER_APP_URL is not a valid URL")
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+    throw new Error("AGENT_SANDBOX_DOCKER_APP_URL must be an http(s) origin without credentials")
+  }
+  return url.origin
+}

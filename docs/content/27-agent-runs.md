@@ -302,4 +302,4 @@ Limits of this provider, stated plainly:
 - **Egress is fail-closed.** Agent runs ask for a hostname allowlist and Docker cannot express one, so the provider **refuses to boot** (`DockerEgressUnenforceableError`)
   until `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted` is set deliberately. Setting it accepts that agents can reach anything the host can reach, including the LAN (logged once). `deny-all` is enforced, at boot.
 - **One sandbox per run.** Conversation sandbox reuse is turned off under this provider; it depends on the Vercel provider's persistent-stop confirmation.
-- The in-sandbox agent calls back to the app over HTTP, so the app's URL must be reachable from the container's network.
+- The in-sandbox agent calls back to the app over HTTP (events, heartbeat, MCP), so the app must be reachable from the container's network. Rootless runtimes often cannot reach the host's own LAN address from a container; set `AGENT_SANDBOX_DOCKER_APP_URL` to an address the containers can use (for example `http://host.containers.internal:3180` on Podman) and the sandbox uses that instead of the request origin. Unset, the request origin is used.
