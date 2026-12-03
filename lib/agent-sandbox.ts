@@ -164,10 +164,12 @@ export const CHROMIUM_LAUNCH_ARGS: readonly string[] = [
  * what necessitates a golden-snapshot rebuild (via
  * POST /api/admin/rebuild-agent-snapshot).
  *
- * NOTE — `PLAYWRIGHT_BROWSERS_PATH` is deliberately NOT set anywhere. Left
- * unset, the install hook writes to playwright-core's own default cache and the
- * runtime reads from that same default, so build and run agree by construction
- * with no env var to keep in sync across two code paths.
+ * NOTE — `PLAYWRIGHT_BROWSERS_PATH` is NOT set for the build or for host-side
+ * capture. Left unset, the install hook writes to playwright-core's own default
+ * cache and those readers use that same default, so they agree by construction.
+ * The one exception is the unprivileged Bash jail, which cannot read that cache:
+ * it is pointed at the shared copy (SHARED_BROWSERS_PATH, below) for its own
+ * commands only.
  */
 export const SANDBOX_DEPENDENCIES: Record<string, string> = {
   "@anthropic-ai/claude-agent-sdk": "0.3.224",
@@ -246,13 +248,16 @@ export const SHARED_BROWSERS_PATH = "/opt/ms-playwright"
  * user can see the binary. `set -e` plus `pipefail` makes a missing cache or an
  * unreadable copy fail the build rather than ship a snapshot the jail cannot use.
  */
-const SHARE_BROWSER_SCRIPT = [
+export const SHARE_BROWSER_SCRIPT = [
   "set -eo pipefail",
   "test -d ~/.cache/ms-playwright",
   "sudo mkdir -p " + SHARED_BROWSERS_PATH,
   "sudo cp -a ~/.cache/ms-playwright/. " + SHARED_BROWSERS_PATH + "/",
   "sudo chmod -R a+rX " + SHARED_BROWSERS_PATH,
-  "sudo -n -u nobody find " + SHARED_BROWSERS_PATH + " -type f -name chrome -perm -u+x | grep -q .",
+  // Prove an unrelated user can EXECUTE the binary (access(X_OK) as nobody also fails on a noexec mount or an untraversable parent), not merely list it.
+  "CHROME=\"$(find " + SHARED_BROWSERS_PATH + " -type f -name chrome -print -quit)\"",
+  'test -n "$CHROME"',
+  'sudo -n -u nobody test -x "$CHROME"',
   "echo shared browser is readable by other users",
 ].join("\n")
 
