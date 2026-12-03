@@ -107,6 +107,21 @@ sudo tailscale logout && sudo apt-get remove -y tailscale
 ```
 Then delete the `compass-selfhost` machine in the Tailscale admin console (that part is yours; it is not done by the scripts). People sign in again after either change. `migrate-to-vm.sh` (full run) rewrites the URLs to `DST_URL`; with Tailscale on, run it with `DST_URL=https://compass-selfhost.taila7fd11.ts.net` or use `--data-only`, which leaves `app.conf.env` alone.
 
+## Merged to `main` (2026-12-03) and pointing VM 206 at it
+
+| PR | Squash commit on `main` | PR head merged | Production deploy |
+|---|---|---|---|
+| #645 opt-in LAN sign-in | `671bffbe97de1635c8341ee4f04dc8f0fd4d0e47` | `864ce3c8647cfe620ba1b58ffca119c9bd9923be` | `dpl_DA9hzTZfSZMY4ydJASxE8sAQRVu2` READY; `/`, `/login`, `/api/health` 200; feature inert |
+| #652 Podman/Docker sandbox provider | `65170e95091707742e3c9a6d7c819247f6b4c1ec` | `6c208c531fecbfc7dbef24962a8752391538cdc8` | `dpl_GuEEvPdf43dGY4UDGzuArAXEAJsK` READY; same probes; feature inert (`COMPASS_LAN_SIGNIN`, `AGENT_SANDBOX_PROVIDER` unset on the Vercel project) |
+
+VM 206 still runs the **locally merged build** (image label `183d5e3f3ce6`). Plan to move it to merged `main` (**not executed; waits for Rick**):
+
+1. **Build tree.** `deploy/selfhost/` (Dockerfile, this directory) is **not in `main`**: it lives only on branch `feat/selfhost-phase1-deploy`. The build tree is therefore `git archive main` at the target commit **plus** `deploy/selfhost/` from that branch (exactly how the current image was built). Decide separately whether to PR `deploy/selfhost/` into `main`; until then the overlay is part of every upgrade.
+2. **Before touching anything:** `bin/health.sh`; `bin/backup-db.sh` and copy the dump off the VM; `bin/migrate.sh status` and write down the pending list. **Do not apply migrations blindly:** `upgrade.sh` runs `migrate.sh apply` with `{}`, which applies every pending *non-explicit* migration that `main` has gained since the build on the VM (the 14 explicit-only ones stay pending). Review the names first; if any should not run yet, skip `apply` by running the upgrade steps by hand.
+3. **Sync and build:** `git archive <main sha> | ssh rick@192.168.68.247 'cd ~/compass-lan-test/src && tar -x --overwrite -f -'`, overlay `deploy/selfhost/`, then `bin/upgrade.sh <full main sha>` (needs >= 8 GB free; the VM has 8 GiB RAM + 4 GB swap, so the Next build is slower than on dev-builder). It tags the image by sha, sets `previous` to the current one, pins it (`bin/pin-previous.sh`), restarts, waits up to 3 minutes for health and **rolls back by itself** if it never becomes healthy.
+4. **Verify:** `bin/health.sh`; `https://compass-selfhost.taila7fd11.ts.net/api/health` and `/login`; `bin/e2e-turn.sh` (plain reply) and `bin/e2e-turn.sh --expect opportunit "<list_opportunities prompt>"`; restart the app and the sandbox service; `bin/rebuild-golden.sh status` (rebuild only if it says stale; needs >= 6 GB free).
+5. **Rollback:** `bin/rollback.sh` swaps `current` and `previous` and restarts. If a migration ran that the old build cannot read, also `bin/restore-db.sh --replace <pre-upgrade dump>`. Nothing in this procedure touches Proxmox, the tailnet admin, or the Tailscale serve configuration.
+
 ## Troubleshooting
 
 - Chat turn fails immediately with `401 OAuth access token is invalid`: the token is rejected; run `claude setup-token` again and `bin/enable-agents.sh`.
