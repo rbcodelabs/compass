@@ -1,5 +1,5 @@
 import type { SandboxProvider } from "@/lib/sandbox-provider"
-import { createDockerSandboxProvider } from "@/lib/sandbox-provider-docker"
+import { createDockerSandboxProvider, reapStoppedConversationContainers, type ReapStoppedContainersResult } from "@/lib/sandbox-provider-docker"
 import { vercelSandboxProvider } from "@/lib/sandbox-provider-vercel"
 
 export type SandboxProviderId = "vercel" | "docker"
@@ -41,4 +41,17 @@ export function sandboxAppOrigin(defaultOrigin: string, env: NodeJS.ProcessEnv =
     throw new Error("AGENT_SANDBOX_DOCKER_APP_URL must be an http(s) origin without credentials")
   }
   return url.origin
+}
+
+/**
+ * Housekeeping for the docker provider's stopped conversation containers (see reapStoppedConversationContainers). Inert, and runs no CLI, unless
+ * the docker provider is selected: returns null for Vercel. Never throws, since the sweeper calls it alongside work that must not be skipped.
+ */
+export async function reapStoppedSandboxContainers(env: NodeJS.ProcessEnv = process.env): Promise<ReapStoppedContainersResult | { error: string } | null> {
+  try {
+    if (sandboxProviderId(env) !== "docker") return null
+    return await reapStoppedConversationContainers({ env })
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
 }

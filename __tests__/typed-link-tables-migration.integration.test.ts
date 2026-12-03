@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyMigrations, getMigrationStatus } from "@/lib/migrations/runner";
 import { TYPED_LINK_BACKFILL_BATCH_SIZE, getTypedLinkStatus } from "@/lib/migrations/typed-link-tables";
 import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database"
+import type { Prisma } from "@prisma/client"
 
 const MIGRATION = "071_typed_link_tables";
 const PREREQUISITE = "068_workspace_id_on_solution_objective";
@@ -417,7 +418,7 @@ describe.skipIf(!databaseUrl)("existing CRUD works against a schema without the 
     const { PrismaClient } = await import("@prisma/client");
     const { PrismaPg } = await import("@prisma/adapter-pg");
     const statements: string[] = [];
-    const prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
+    const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
     (prisma as unknown as { $on(event: "query", cb: (e: { query: string }) => void): void }).$on("query", (e) => statements.push(e.query));
     try {
       const workspaceId = randomUUID(); // relationMode = "prisma": no FK, the workspace row is not needed

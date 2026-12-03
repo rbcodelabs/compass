@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { getActiveSchema } from "../lib/schema.ts"
 
 if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required.")
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
-const prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema: process.env.COMMENT_BACKFILL_SCHEMA ?? getActiveSchema() }) })
+const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema: process.env.COMMENT_BACKFILL_SCHEMA ?? getActiveSchema() }) })
 
 async function main() {
   const [legacyDocs, sharedDocs, legacySolutions, sharedSolutions, missingAnchors, missingPlans, invalidReplies] = await Promise.all([
