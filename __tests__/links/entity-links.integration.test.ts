@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AppPrismaClient } from "@/lib/db";
+import type { Prisma } from "@prisma/client"
 
 const holder = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/db", () => ({ default: () => holder.client }));
@@ -67,7 +68,7 @@ describe.skipIf(!databaseUrl)("entity_links against a real Prisma client and uni
     // The repo's own client setup (lib/db.ts): PrismaClient on a PrismaPg adapter bound to the schema, plus the updatedAt extension.
     const { PrismaClient } = await import("@prisma/client");
     const { PrismaPg } = await import("@prisma/adapter-pg");
-    const base = new PrismaClient({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
+    const base = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
     (base as unknown as { $on(event: "query", cb: (e: { query: string; params: string }) => void): void }).$on("query", (e) => statements.push({ query: e.query, params: e.params }));
     prisma = base.$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient;
     holder.client = prisma;

@@ -25,6 +25,7 @@ import {
   runTypedLinkTransaction,
 } from "@/lib/typed-links";
 import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database"
+import type { Prisma } from "@prisma/client"
 
 const databaseUrl = integrationDatabaseUrl;
 
@@ -57,7 +58,7 @@ describe.skipIf(!databaseUrl)("typed links against a real Prisma client and uniq
     // The repo's own client setup (lib/db.ts): PrismaClient on a PrismaPg adapter bound to the schema, plus the updatedAt extension.
     const { PrismaClient } = await import("@prisma/client");
     const { PrismaPg } = await import("@prisma/adapter-pg");
-    const base = new PrismaClient({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
+    const base = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }), log: [{ emit: "event", level: "query" }] });
     (base as unknown as { $on(event: "query", cb: (e: { query: string; params: string }) => void): void }).$on("query", (e) => statements.push({ query: e.query, params: e.params }));
     prisma = base.$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient;
   });

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Pool } from "pg"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { applyMigrations } from "@/lib/migrations/runner"
@@ -59,7 +59,7 @@ describe.skipIf(!databaseUrl)("portal home layout registered migration", () => {
   })
 
   it("saves a draft, keeps it private until published, and enforces one row per workspace", async () => {
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
     const app = prisma as unknown as AppPrismaClient
     const workspaceId = randomUUID()
 
