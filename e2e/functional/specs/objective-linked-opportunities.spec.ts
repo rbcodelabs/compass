@@ -15,6 +15,7 @@ import getPrisma from "../../../lib/db";
 import pg from "pg";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures/index";
+import { linkExisting, relationRow } from "../fixtures/link-dialog";
 
 // Direct links are made through the Opportunity page's objective picker (the app's own writer, lib/typed-links.ts). Raw SQL here may
 // only delete link rows (afterAll), never insert them, as in optional-cycle-thinking-model.spec.ts.
@@ -23,10 +24,8 @@ async function linkViaPicker(page: Page, base: string, opportunityId: string, ob
   await page.goto(`${base}/discovery/${opportunityId}`);
   const picker = page.getByTestId("opportunity-objective-picker");
   await expect(picker).toBeVisible({ timeout: 60_000 });
-  await picker.getByRole("button", { name: /^Choose/ }).click();
-  await page.getByRole("menuitemcheckbox", { name: new RegExp(objectiveTitle) }).click();
-  await expect(picker.getByRole("listitem")).toContainText(objectiveTitle, { timeout: 15_000 });
-  await page.keyboard.press("Escape");
+  await linkExisting(page, picker, objectiveTitle);
+  await expect(relationRow(picker, objectiveTitle)).toBeVisible({ timeout: 15_000 });
 }
 
 const TAG = `LinkedOpps ${Date.now()}`;
@@ -146,8 +145,10 @@ test("20 linked rows are bounded, scrollable and sorted by raw score with unscor
   const directScored = await createOpportunity(`${TAG} opp direct 250`, 250, seed.modelId);
   const directUnscored = await createOpportunity(`${TAG} opp u-1 direct`, null, seed.modelId);
   const both = await createOpportunity(`${TAG} opp both`, 100, seed.modelId);
-  await pointAt(both.id, keyResult.id, objective.id);
+  // "Both" must be linked directly FIRST: once the Key Result pointer derives the link, the standard dialog (rightly) no longer offers
+  // an objective the opportunity already has, so the direct link would be impossible to add afterwards.
   for (const o of [directScored, directUnscored, both]) await linkViaPicker(page, base, o.id, `${TAG} busy objective`);
+  await pointAt(both.id, keyResult.id, objective.id);
 
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto(`${base}/okrs?detail=${encodeURIComponent(`objective:${objective.id}`)}`);

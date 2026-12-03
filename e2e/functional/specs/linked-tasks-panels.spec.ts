@@ -87,7 +87,7 @@ test.describe("Linked tasks — Opportunity panel", () => {
     await expect(page).toHaveURL(/detail=opportunity/);
 
     // Empty state before anything is added — same copy as the roadmap sidebar.
-    await expect(panel.getByText("No active delivery tasks are linked yet.")).toBeVisible();
+    await expect(panel.getByRole("button", { name: /^Unlink / })).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS}/01-empty.png` });
 
     // ── 3. Add a task inline, with an assignee ────────────────────────────
@@ -101,7 +101,6 @@ test.describe("Linked tasks — Opportunity panel", () => {
     // Delivery-task rows are buttons that open the shared task panel now, not
     // links to /tasks/<id> — same click target, same row, same evidence.
     await expect(panel.getByRole("button", { name: rowName(addedTitle) })).toBeVisible({ timeout: 15_000 });
-    await expect(panel.getByText("No active delivery tasks are linked yet.")).not.toBeVisible();
 
     // ── 4. Link the pre-seeded existing task ──────────────────────────────
     await panel.getByRole("button", { name: "Link existing task" }).click();

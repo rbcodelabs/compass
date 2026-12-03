@@ -4,7 +4,7 @@ import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { renderToString } from "react-dom/server";
 import "@testing-library/jest-dom/vitest";
 
-import { Section } from "@/components/panels/panel-parts";
+import { Section, SectionActions, SectionIconButton } from "@/components/panels/panel-parts";
 import {
   PANEL_SECTION_COOKIE_NAME,
   panelSectionStateKey,
@@ -174,5 +174,57 @@ describe("Section disclosure", () => {
     // markup proves the stored state was read synchronously while rendering —
     // the thing that prevents an open-then-collapse flip after hydration.
     expect(html).toContain('aria-expanded="false"');
+  });
+});
+
+describe("Section header actions", () => {
+  beforeEach(() => {
+    document.cookie = `${PANEL_SECTION_COOKIE_NAME}=; path=/; max-age=0`;
+  });
+  afterEach(cleanup);
+
+  it("puts a child's icon actions in the title row, beside the label and not below the content", () => {
+    render(
+      <Section label="Evidence" count={2}>
+        <SectionActions>
+          <SectionIconButton label="Link existing evidence"><span /></SectionIconButton>
+        </SectionActions>
+        <p>body</p>
+      </Section>
+    );
+
+    const action = screen.getByRole("button", { name: "Link existing evidence" });
+    const label = screen.getByText(/Evidence/, { selector: "p" });
+    expect(action.parentElement?.parentElement).toBe(label.parentElement); // same title row
+    expect(action).toHaveAttribute("title", "Link existing evidence");
+    expect(label.parentElement).toHaveClass("justify-between");
+  });
+
+  it("keeps a Section without actions byte-for-byte unchanged (no empty slot)", () => {
+    const { container } = render(<Section label="Evidence"><p>body</p></Section>);
+    expect(container.querySelector(".justify-between")).toBeNull();
+  });
+
+  it("keeps the actions outside a collapsible trigger, since a button cannot contain buttons", () => {
+    render(
+      <Section label="Evidence" collapsible panelType="solution" defaultOpen>
+        <SectionActions>
+          <SectionIconButton label="Add evidence"><span /></SectionIconButton>
+        </SectionActions>
+        <p>body</p>
+      </Section>
+    );
+
+    const trigger = screen.getByRole("button", { name: /Evidence/, expanded: true });
+    expect(trigger).not.toContainElement(screen.getByRole("button", { name: "Add evidence" }));
+  });
+
+  it("falls back to a short right-aligned row outside any Section", () => {
+    render(
+      <SectionActions>
+        <SectionIconButton label="Link existing task"><span /></SectionIconButton>
+      </SectionActions>
+    );
+    expect(screen.getByRole("button", { name: "Link existing task" }).parentElement).toHaveClass("justify-end");
   });
 });

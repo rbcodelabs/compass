@@ -62,7 +62,6 @@ import { ThinkingModelProvider } from "@/components/thinking-model/thinking-mode
 import { resolveThinkingModel } from "@/lib/thinking-model/resolve"
 import { SolutionPanel } from "@/components/panels/solution-panel"
 import { KeyResultPanel } from "@/components/panels/key-result-panel"
-import { SolutionKeyResultPicker } from "@/components/discovery/solution-key-result-picker"
 import { OpportunityComposer } from "@/components/discovery/opportunity-composer"
 import { LinkedObjectivesStrip } from "@/components/discovery/linked-objectives-strip"
 import { DiscoveryRail } from "@/components/discovery/discovery-rail"
@@ -142,7 +141,7 @@ describe("Solution panel: Solution <-> Key Result picker", () => {
     expect(screen.getByText("Linked Success metrics")).toBeInTheDocument()
     const picker = screen.getByTestId("solution-key-result-picker")
     expect(within(picker).getByText("Activation to 40%")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Choose success metrics" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Link existing success metric" })).toBeInTheDocument()
     expect(picker.textContent).not.toMatch(/key result|objective/i)
   })
 
@@ -150,7 +149,7 @@ describe("Solution panel: Solution <-> Key Result picker", () => {
     detail.data = withLinkData()
     render(withModel(OFO, <SolutionPanel id="sol-1" {...common} />))
     expect(screen.getByText("Linked Key Results")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Choose key results" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Link existing key result" })).toBeInTheDocument()
   })
 
   it("an override renames the words in the picker", () => {
@@ -162,7 +161,7 @@ describe("Solution panel: Solution <-> Key Result picker", () => {
       ),
     )
     expect(screen.getByText("Linked Signals")).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "Choose signals" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Link existing signal" })).toBeInTheDocument()
   })
 
   it("CLASSIC, NULL and no provider: byte-identical render whether or not link data is passed, and no link UI", () => {
@@ -190,53 +189,51 @@ describe("Solution panel: Solution <-> Key Result picker", () => {
   })
 })
 
-describe("SolutionKeyResultPicker", () => {
-  const renderPicker = (props: Partial<React.ComponentProps<typeof SolutionKeyResultPicker>> = {}, source = TORRES) =>
-    render(
-      withModel(
-        source,
-        <SolutionKeyResultPicker solutionId="sol-1" linked={[]} available={KEY_RESULTS} onChanged={refresh} {...props} />,
-      ),
-    )
+describe("Solution panel: linking success metrics", () => {
+  const renderPanel = (linked: Array<{ id: string; title: string; objectiveId: string }> = []) => {
+    detail.data = solutionData({ linkedKeyResults: linked, availableKeyResults: KEY_RESULTS })
+    return render(withModel(TORRES, <SolutionPanel id="sol-1" {...common} />))
+  }
+  /** Opens "Link existing success metric", picks the candidate by name and confirms. */
+  async function linkThroughDialog(candidate: RegExp) {
+    fireEvent.click(screen.getByRole("button", { name: "Link existing success metric" }))
+    fireEvent.click(await screen.findByRole("combobox"))
+    fireEvent.click(await screen.findByRole("option", { name: candidate }))
+    fireEvent.click(screen.getByRole("button", { name: "Link success metric" }))
+  }
 
   it("links a chosen key result through the action with only the two ids (no workspace id), then refreshes", async () => {
-    renderPicker()
-    expect(screen.getByText("No success metrics linked.")).toBeInTheDocument()
-    fireEvent.click(screen.getByRole("button", { name: "Choose success metrics" }))
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Activation to 40%/ }))
+    renderPanel()
+    expect(screen.queryByRole("button", { name: /^Unlink / })).toBeNull()
+    await linkThroughDialog(/Activation to 40%/)
     await waitFor(() => expect(link).toHaveBeenCalledWith("sol-1", "kr-1"))
     expect(link.mock.calls[0]).toHaveLength(2)
     await waitFor(() => expect(refresh).toHaveBeenCalled())
-    expect(within(screen.getByTestId("solution-key-result-picker")).getAllByText("Activation to 40%").length).toBeGreaterThan(0)
   })
 
   it("unlinks a linked key result", async () => {
-    renderPicker({ linked: [{ id: "kr-1", title: "Activation to 40%" }] })
-    fireEvent.click(screen.getByRole("button", { name: "Choose success metrics" }))
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Activation to 40%/ }))
+    renderPanel([{ id: "kr-1", title: "Activation to 40%", objectiveId: "o1" }])
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Activation to 40%" }))
     await waitFor(() => expect(unlink).toHaveBeenCalledWith("sol-1", "kr-1"))
-    await waitFor(() => expect(screen.getByText("No success metrics linked.")).toBeInTheDocument())
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
   })
 
-  it("shows the action's error and keeps the list unchanged", async () => {
+  it("does not offer a key result that is already linked", async () => {
+    renderPanel([{ id: "kr-1", title: "Activation to 40%", objectiveId: "o1" }])
+    fireEvent.click(screen.getByRole("button", { name: "Link existing success metric" }))
+    fireEvent.click(await screen.findByRole("combobox"))
+    expect(await screen.findByRole("option", { name: /Churn under 2%/ })).toBeInTheDocument()
+    expect(screen.queryByRole("option", { name: /Activation to 40%/ })).toBeNull()
+  })
+
+  it("shows the action's error in the dialog and keeps the list unchanged", async () => {
     link.mockResolvedValueOnce({ ok: false, error: "Entity not found or access denied" })
-    renderPicker()
-    fireEvent.click(screen.getByRole("button", { name: "Choose success metrics" }))
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Churn under 2%/ }))
+    renderPanel()
+    await linkThroughDialog(/Churn under 2%/)
     expect(await screen.findByRole("alert")).toHaveTextContent("Entity not found or access denied")
-    expect(screen.getByText("No success metrics linked.")).toBeInTheDocument()
     expect(refresh).not.toHaveBeenCalled()
-  })
-
-  it("a generic write failure is shown as is and the picker stays usable (no read-only degradation mode)", async () => {
-    link.mockResolvedValueOnce({ ok: false, error: "Something went wrong. Please try again." })
-    renderPicker()
-    fireEvent.click(screen.getByRole("button", { name: "Choose success metrics" }))
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Activation to 40%/ }))
-    expect(await screen.findByRole("alert")).toHaveTextContent("Something went wrong. Please try again.")
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" })
-    await waitFor(() => expect(screen.getByRole("button", { name: "Choose success metrics", hidden: true })).toBeEnabled())
-    expect(screen.queryByTestId("solution-links-unavailable")).toBeNull()
+    // The dialog stays open on a denial, so the page behind it is aria-hidden; nothing got linked.
+    expect(screen.queryByRole("button", { name: /^Unlink /, hidden: true })).toBeNull()
   })
 })
 
@@ -257,15 +254,19 @@ describe("Key Result panel: Linked solutions", () => {
       fireEvent.click(within(section).getByRole("button", { name: /^Self-serve export$/ }))
       expect(openPanel).toHaveBeenCalledWith("solution", "sol-1")
       expect(within(section).queryByRole("combobox")).toBeNull()
+      // The link action is an icon in the section's title row, with the section.
       expect(within(section).getByRole("button", { name: "Link existing solution" })).toBeInTheDocument()
       cleanup()
     }
   })
 
-  it("says so when there are none", () => {
+  it("shows no rows and no placeholder text when there are none, only the link icon in the header", () => {
     detail.data = keyResultData({ linkedSolutions: [] })
     render(withModel(TORRES, <KeyResultPanel id="kr-1" {...common} />))
-    expect(screen.getByText("No solutions linked.")).toBeInTheDocument()
+    expect(screen.queryByText("No solutions linked.")).toBeNull()
+    const section = screen.getByTestId("linked-solutions")
+    expect(within(section).getAllByRole("button")).toHaveLength(1)
+    expect(within(section).getByRole("button", { name: "Link existing solution" })).toBeInTheDocument()
   })
 
   it("CLASSIC, NULL and no provider: byte-identical render whether or not link data is passed", () => {

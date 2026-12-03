@@ -30,6 +30,7 @@ vi.mock("@/app/[orgSlug]/[workspaceSlug]/roadmap/actions", () => ({ archiveItem:
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/actions", () => ({ linkOpportunityToKeyResult: vi.fn() }));
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/key-result-link-actions", () => ({ listKeyResultLinkCandidates: vi.fn() }));
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/discovery/solution-link-actions", () => ({ linkSolutionToKeyResultAction: vi.fn(), unlinkSolutionFromKeyResultAction: vi.fn() }));
+vi.mock("@/app/[orgSlug]/[workspaceSlug]/okrs/hierarchy-link-actions", () => ({ listSupportingObjectiveCandidates: vi.fn(), listParentKeyResultCandidates: vi.fn(), setSupportingObjectiveLink: vi.fn(), setObjectiveParentLink: vi.fn() }));
 vi.mock("@/app/[orgSlug]/[workspaceSlug]/okrs/actions", () => ({ listKeyResultMoveTargets: vi.fn(), moveKeyResult: vi.fn() }));
 vi.mock("@/components/custom-fields/custom-fields-panel", () => ({ CustomFieldsPanel: () => null }));
 

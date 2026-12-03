@@ -18,6 +18,7 @@ import type { MemberData } from "@/lib/types";
 import { useLabels, useThinkingModel } from "@/components/thinking-model/thinking-model-provider";
 import { LinkedSolutionsSection } from "./linked-solutions-section";
 import { LinkedRelations } from "./linked-relations";
+import { listSupportingObjectiveCandidates, setSupportingObjectiveLink } from "@/app/[orgSlug]/[workspaceSlug]/okrs/hierarchy-link-actions";
 import { listKeyResultLinkCandidates } from "@/app/[orgSlug]/[workspaceSlug]/discovery/key-result-link-actions";
 import { linkOpportunityToKeyResult } from "@/app/[orgSlug]/[workspaceSlug]/discovery/actions";
 import { cycleRouteSegment, noCycleLabel } from "@/lib/okr-cycle-scope";
@@ -262,17 +263,26 @@ export function KeyResultPanel({
         <MoveKeyResultControl keyResultId={id} orgSlug={orgSlug} workspaceSlug={workspaceSlug} onMoved={refresh} />
       </Section>
 
-      <Section label={`Supporting ${labels.objective.plural}`} count={data.supportingObjectives.length}>
-        <RelationList items={supportingItems} empty={`No supporting ${labels.objective.plural} linked.`} />
+      <Section label={`Supporting ${labels.objective.plural}`} count={data.supportingObjectives.length} testId="kr-supporting-objectives">
+        <LinkedRelations
+          type="objective"
+          linked={supportingItems}
+          noun={labels.objective.lower}
+          plural={labels.objective.lowerPlural}
+          help={`Search by name. Only ${labels.objective.lowerPlural} that fit inside this ${labels.keyResult.lower}'s ${labels.cycle.lower} and don't already support another are listed.`}
+          loadCandidates={() => listSupportingObjectiveCandidates(id)}
+          onAdd={(objectiveId) => setSupportingObjectiveLink(orgSlug, workspaceSlug, id, objectiveId, true)}
+          onRemove={(objectiveId) => setSupportingObjectiveLink(orgSlug, workspaceSlug, id, objectiveId, false)}
+          onChanged={refresh}
+        />
       </Section>
 
-      <Section label={`Linked ${labels.opportunity.plural}`} count={data.opportunities.length}>
+      <Section label={`Linked ${labels.opportunity.plural}`} count={data.opportunities.length} testId="kr-linked-opportunities">
         <LinkedRelations
           type="opportunity"
           linked={data.opportunities}
           noun={labels.opportunity.lower}
           plural={labels.opportunity.lowerPlural}
-          empty={`No ${labels.opportunity.lowerPlural} linked.`}
           loadCandidates={async () =>
             (await listKeyResultLinkCandidates(id)).opportunities.map((o) => ({
               id: o.id,

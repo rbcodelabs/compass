@@ -42,7 +42,8 @@ import { LinkedTasksSection, type LinkedTaskData } from "@/components/tasks/link
 import { LinkedConversationsSection } from "@/components/links/linked-conversations-section";
 import { CustomFieldsPanel } from "@/components/custom-fields/custom-fields-panel";
 import { LinkedSpecsSection } from "@/components/specs/linked-specs-section";
-import { SolutionKeyResultPicker } from "@/components/discovery/solution-key-result-picker";
+import { LinkedRelations } from "@/components/panels/linked-relations";
+import { linkSolutionToKeyResultAction, unlinkSolutionFromKeyResultAction } from "@/app/[orgSlug]/[workspaceSlug]/discovery/solution-link-actions";
 import { useLabels, useThinkingModel } from "@/components/thinking-model/thinking-model-provider";
 import type { CustomFieldWithValue } from "@/lib/custom-field-definitions";
 import { usePanelHeaderActions } from "./panel-header-actions";
@@ -185,11 +186,16 @@ export function SolutionPanel({
 
       {/* Phase 4B: the Solution <-> Key Result picker, only for presets that offer it (the fetcher sends its options only then). */}
       {offersKeyResultLinks && data.availableKeyResults && (
-        <Section {...SECTION} defaultOpen label={`Linked ${labels.keyResult.plural}`} count={data.linkedKeyResults?.length}>
-          <SolutionKeyResultPicker
-            solutionId={data.id}
+        <Section {...SECTION} defaultOpen label={`Linked ${labels.keyResult.plural}`} count={data.linkedKeyResults?.length} testId="solution-key-result-picker">
+          <LinkedRelations
+            type="keyResult"
+            testId="solution-key-result-relations"
             linked={data.linkedKeyResults ?? []}
-            available={data.availableKeyResults}
+            noun={labels.keyResult.lower}
+            plural={labels.keyResult.lowerPlural}
+            loadCandidates={async () => (data.availableKeyResults ?? []).map((kr) => ({ id: kr.id, title: kr.title, hint: kr.objectiveTitle ?? null }))}
+            onAdd={(id) => linkSolutionToKeyResultAction(data.id, id)}
+            onRemove={(id) => unlinkSolutionFromKeyResultAction(data.id, id)}
             onChanged={refresh}
           />
         </Section>

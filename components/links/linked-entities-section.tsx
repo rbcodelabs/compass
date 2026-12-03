@@ -7,7 +7,9 @@ import type { LinkedEntitiesView } from "@/lib/links/read-models"
 import { entityPath } from "@/lib/links/entity-routes"
 import { Button } from "@/components/ui/button"
 import { StatusBadge } from "@/components/patterns/status-badge"
-import { LinkExistingDialog, TOUCH, capitalize } from "./link-existing-dialog"
+import { LinkIcon, UnlinkIcon } from "lucide-react"
+import { SectionIconButton } from "@/components/panels/panel-parts"
+import { LinkExistingDialog, TOUCH } from "./link-existing-dialog"
 
 const statusLabel = (status: string) => status.toLowerCase().replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase())
 
@@ -101,16 +103,16 @@ export function LinkedEntitiesSection({ orgSlug, workspaceSlug, target, title, r
   const unlinkLabel = (item: { id: string; title: string }) => (titleCounts.get(item.title) ?? 0) > 1 ? `Unlink ${item.title} (${item.id.slice(0, 8)})` : `Unlink ${item.title}`
 
   return <section role="region" aria-labelledby={headingId} data-link-type={linkType} className={`flex flex-col gap-3 rounded-lg border p-4${fullWidth ? "" : " max-w-3xl bg-surface-panel"}`}>
-    <div>
+    <div className="flex items-center justify-between gap-2">
       {/* tabIndex -1: focus lands here after an unlink removes the row that had it. */}
       <h2 id={headingId} ref={headingRef} tabIndex={-1} aria-label={title ? undefined : `${heading} ${plural}`} className="text-base font-semibold outline-none">{heading}</h2>
-      {/* Only once loaded: before that the noun is unknown and would read "Items…" then change. */}
-      {view && <p className="text-xs text-muted-foreground">{capitalize(plural)} linked to this record. Linking doesn&apos;t change either record.</p>}
+      {view?.canLink && <SectionIconButton label={`Link existing ${noun}`} disabled={pending} onClick={() => { setSelected(null); setSearch(""); setOpen(true) }}><LinkIcon /></SectionIconButton>}
     </div>
     {/* Always mounted: a live region that appears together with its text is often not announced. */}
-    <p role="status" className={statusText ? "text-sm text-muted-foreground" : "sr-only"}>{statusText}</p>
+    {/* Only "Saving link…" takes visible space: a visible "Loading links…" line that vanishes on load shifts everything below it up (the Research page's synthesis heading scrolled out of view). */}
+    <p role="status" className={pending ? "text-sm text-muted-foreground" : "sr-only"}>{statusText}</p>
     {view && <>
-      {view.linked.length === 0 ? <p className="text-sm text-muted-foreground">No {plural} linked yet.</p> : <ul className="flex flex-col gap-2">
+      {view.linked.length > 0 && <ul className="flex flex-col gap-2">
         {view.linked.map((item) => {
           const path = entityPath(item.type, item.id)
           return <li key={item.id} className="flex min-w-0 items-start justify-between gap-2 rounded-lg border p-3">
@@ -118,15 +120,14 @@ export function LinkedEntitiesSection({ orgSlug, workspaceSlug, target, title, r
               {path ? <Link className="block break-words text-sm font-medium underline underline-offset-2" href={`/${orgSlug}/${workspaceSlug}/${path}`}>{item.title}</Link> : <span className="block break-words text-sm font-medium">{item.title}</span>}
               {item.status && <StatusBadge status="neutral">{statusLabel(item.status)}</StatusBadge>}
             </div>
-            <Button className={TOUCH} size="sm" variant="ghost" disabled={pending} aria-label={unlinkLabel(item)} onClick={() => mutate(item.id, "unlink")}>Unlink</Button>
+            <Button className="shrink-0 text-muted-foreground hover:text-foreground max-sm:size-11" size="icon-xs" variant="ghost" disabled={pending} aria-label={unlinkLabel(item)} title="Unlink" onClick={() => mutate(item.id, "unlink")}><UnlinkIcon /></Button>
           </li>
         })}
       </ul>}
-      {view.canLink && <Button className={`self-start ${TOUCH}`} size="sm" variant="outline" disabled={pending} onClick={() => { setSelected(null); setSearch(""); setOpen(true) }}>Link existing {noun}</Button>}
     </>}
     {/* One error, in one place: inside the dialog while it is open, otherwise here. */}
     {error && !open && <div><p role="alert" className="text-sm text-destructive">{error}</p><Button className={TOUCH} size="sm" variant="ghost" onClick={() => void load(search)}>Retry</Button></div>}
-    <LinkExistingDialog open={open} onOpenChange={setOpen} idBase={idBase} noun={noun} plural={plural} selected={selected} onSelectedChange={setSelected} search={search} searching={searching} pending={pending} error={error} onSubmit={(id) => mutate(id, "link")}
+    <LinkExistingDialog open={open} onOpenChange={setOpen} idBase={idBase} noun={noun} plural={plural} selected={selected} onSelectedChange={setSelected} search={search} searching={searching} pending={pending} error={error} onSubmit={(id) => mutate(id, "link")} help="Search by name. Up to 50 matches are shown; records that are already linked or cannot take a new link are excluded. Linking doesn't change either record."
       candidates={(view?.candidates ?? []).map((item) => ({ id: item.id, title: item.title, detail: `${item.status ? `${statusLabel(item.status)} · ` : ""}${item.id}` }))}
       onSearchChange={(value) => { setSearch(value); setSearching(true); setSelected(null) }} />
   </section>

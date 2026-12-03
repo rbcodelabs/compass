@@ -338,7 +338,7 @@ const EARLIER: Surface[] = [
   {
     name: "opportunity-header unlinked",
     ui: () => <OpportunityHeader opportunity={{ id: "o", title: "Opp", description: null, customerSegment: null, status: "EXPLORING", squadId: null, linkedKeyResult: null } as never} availableKeyResults={[{ id: "k1", title: "Reach", objectiveTitle: "Grow" }]} squads={[]} revalidatePathStr="/x" />,
-    custom: ["No signal linked.", "Link to signal"],
+    custom: ["Driving Signal"],
   },
 ]
 
@@ -363,7 +363,7 @@ const PANELS: Array<{ name: string; data: unknown; ui: (labels: ResolvedLabels) 
     name: "feedback-panel",
     data: { id: "f1", title: "Slow", description: null, type: "IDEA", status: "NEW", voteCount: 0, submitterName: null, opportunity: null, attachments: [], _count: { votes: 0 }, deliveryTasks: [], linkableTasks: [], members: [] },
     ui: () => <FeedbackPanel id="f1" {...common} />,
-    custom: ["Linked Problem", "Not linked to problem."],
+    custom: ["Linked Problem"],
   },
 ]
 
