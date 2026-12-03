@@ -18,6 +18,8 @@
 import { createHash } from "node:crypto"
 import type { SandboxHandle } from "@/lib/sandbox-provider"
 import { bootSandboxFromSnapshot, computeDepsFingerprint, runStep } from "@/lib/agent-sandbox"
+import { DEVELOPER_APT_PACKAGES, PGDG_KEY_FINGERPRINT, developerAptInstallScript } from "@/lib/agent-sandbox-developer-apt"
+import { sandboxProviderId } from "@/lib/sandbox-provider-select"
 
 const BUILD_TIMEOUT_MS = 15 * 60_000
 
@@ -63,7 +65,8 @@ export function extraNodeInstallScript(): string {
 export function bakePostgresScript(): string {
   return [
     "set -euo pipefail",
-    'INITDB="$(command -v initdb || ls /usr/bin/initdb /usr/pgsql-16/bin/initdb 2>/dev/null | head -1)"',
+    // `|| true`: with pipefail, `ls` of a path list where some entries do not exist exits non-zero; `test -x` below reports a missing initdb clearly.
+    'INITDB="$(command -v initdb || ls /usr/bin/initdb /usr/pgsql-16/bin/initdb /usr/lib/postgresql/16/bin/initdb 2>/dev/null | head -1 || true)"',
     'test -x "$INITDB"',
     `rm -rf ${BAKED_PG_DIR}`,
     `"$INITDB" -D ${BAKED_PG_DIR} --auth=trust --encoding=UTF8 --no-locale`,
@@ -77,7 +80,7 @@ export function bakePostgresScript(): string {
 export function developerSmokeScript(): string {
   return [
     "set -euo pipefail",
-    'PGBIN="$(dirname "$(command -v initdb || ls /usr/bin/initdb /usr/pgsql-16/bin/initdb | head -1)")"',
+    'PGBIN="$(dirname "$(command -v initdb || ls /usr/bin/initdb /usr/pgsql-16/bin/initdb /usr/lib/postgresql/16/bin/initdb 2>/dev/null | head -1 || true)")"',
     'RUN="$(mktemp -d)/pgdata"',
     `cp -r ${BAKED_PG_DIR} "$RUN"`,
     'chmod 700 "$RUN"',
@@ -94,6 +97,11 @@ export function developerSmokeScript(): string {
 /** Bumped when the build steps change in a way the lists above cannot express. */
 const DEVELOPER_RECIPE_VERSION = 1
 
+/** The docker provider's golden image is Debian (apt); the Vercel one is Amazon Linux (dnf). */
+function usesApt(): boolean {
+  return sandboxProviderId() === "docker"
+}
+
 function developerRecipe(): string {
   return JSON.stringify({
     recipeVersion: DEVELOPER_RECIPE_VERSION,
@@ -102,6 +110,8 @@ function developerRecipe(): string {
     pnpm: PNPM_VERSION,
     extraNode: EXTRA_NODE,
     bakedPgDir: BAKED_PG_DIR,
+    // Only present for the docker provider (Debian base, apt), so the Vercel fingerprint and every stored one stay as they are.
+    ...(usesApt() ? { provider: "docker", aptPackages: DEVELOPER_APT_PACKAGES, pgdgKey: PGDG_KEY_FINGERPRINT } : {}),
   })
 }
 
@@ -124,7 +134,7 @@ function parsePostgresVersion(output: string): string {
 }
 
 /**
- * Build the DEVELOPER snapshot on top of `baseSnapshotId`: boot the base → dnf → pnpm → extra Node → bake the
+ * Build the DEVELOPER snapshot on top of `baseSnapshotId`: boot the base → dnf (apt on the docker provider) → pnpm → extra Node → bake the
  * Postgres cluster → smoke check → snapshot → boot the result and smoke check again. Like the STANDARD build,
  * a failure here throws before anything is persisted, so the previous snapshot stays live.
  */
@@ -143,7 +153,8 @@ export async function buildDeveloperSnapshot(opts: {
     emit(`sandbox booted from base ${opts.baseSnapshotId}: ${sandbox.name} (${createMs}ms)`)
 
     const installStart = Date.now()
-    await runStep(sandbox, "dnf", { cmd: "dnf", args: ["-y", "install", ...DEVELOPER_SYSTEM_PACKAGES], sudo: true }, emit)
+    if (usesApt()) await runStep(sandbox, "apt", { cmd: "bash", args: ["-c", developerAptInstallScript()] }, emit)
+    else await runStep(sandbox, "dnf", { cmd: "dnf", args: ["-y", "install", ...DEVELOPER_SYSTEM_PACKAGES], sudo: true }, emit)
     await runStep(sandbox, "pnpm", { cmd: "npm", args: ["install", "-g", `pnpm@${PNPM_VERSION}`], sudo: true }, emit)
     await runStep(sandbox, "node", { cmd: "bash", args: ["-c", extraNodeInstallScript()] }, emit)
     await runStep(sandbox, "pg-bake", { cmd: "bash", args: ["-c", bakePostgresScript()] }, emit)
