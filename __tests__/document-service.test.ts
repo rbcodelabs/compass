@@ -167,6 +167,19 @@ describe("immutable document service", () => {
     expect(mocks.db.doc.create).not.toHaveBeenCalled()
   })
 
+  it("rejects invalid BASE content before any write and keeps valid content verbatim", async () => {
+    const { updateDocument, createDocument } = await import("@/lib/document-service")
+    mocks.db.doc.findUnique.mockResolvedValue({ ...current, docType: "BASE", storageProvider: null, contentRef: null, content: "views:\n  - type: table\n", revision: "rev-a" })
+    await expect(updateDocument("doc-a", { content: "views: [\n" }, opts)).rejects.toThrow("invalid-base")
+    expect(mocks.db.doc.update).not.toHaveBeenCalled()
+    mocks.db.doc.update.mockResolvedValue(current)
+    const valid = "# keep comment\nx-unknown: 1\nviews:\n  - type: board\n"
+    await updateDocument("doc-a", { content: valid }, opts)
+    expect(mocks.db.doc.updateMany.mock.calls[0][0].data.content).toBe(valid)
+    await expect(createDocument({ workspaceId: "ws-legacy", title: "b", docType: "BASE", content: "- not a mapping" }, opts)).rejects.toThrow("invalid-base")
+    expect(mocks.db.doc.create).not.toHaveBeenCalled()
+  })
+
   it("replays create despite sibling reordering and refuses changed payload or actor", async () => {
     const { createDocument } = await import("@/lib/document-service")
     mocks.db.doc.create.mockResolvedValue(current)

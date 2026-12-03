@@ -161,7 +161,7 @@ describe("update never retypes", () => {
 })
 
 describe("DOC_TYPES is unchanged (QA report is a Doc.kind, not a docType)", () => {
-  it("lists exactly the four stored types", () => {
-    expect([...DOC_TYPES]).toEqual(["STANDARD", "GTM_POSITIONING_BRIEF", "CANVAS", "SPEC"])
+  it("lists exactly the five stored types", () => {
+    expect([...DOC_TYPES]).toEqual(["STANDARD", "GTM_POSITIONING_BRIEF", "CANVAS", "SPEC", "BASE"])
   })
 })
