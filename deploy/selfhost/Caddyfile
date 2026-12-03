@@ -1,0 +1,8 @@
+# {$COMPASS_HOST} is a LAN hostname (e.g. compass.lan) or a Tailscale name.
+# `tls internal` issues certs from Caddy's local CA: trust it once on each client (see README),
+# or replace with a public hostname and drop this line for automatic Let's Encrypt.
+{$COMPASS_HOST} {
+	tls internal
+	encode zstd gzip
+	reverse_proxy app:3000
+}

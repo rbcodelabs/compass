@@ -1,0 +1,59 @@
+# Compass self-hosted, Phase 1: app + Postgres 16 + Caddy. Agents are OFF (no sandbox provider yet).
+# Every secret comes from ./.env (copy env.example; never commit .env). Required vars fail fast if unset.
+name: compass
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: compass
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: compass
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"   # loopback only, for backups/psql on the VM
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U compass -d compass"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/selfhost/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      COMPASS_ENV: production
+      PGSCHEMA: compass
+      DATABASE_URL: postgresql://compass:${POSTGRES_PASSWORD}@db:5432/compass?sslmode=disable
+      DATABASE_MIGRATION_URL: postgresql://compass:${POSTGRES_PASSWORD}@db:5432/compass?sslmode=disable
+      DATABASE_POOLER_MODE: session
+      COMPASS_AGENTS_ENABLED: "0"
+      AUTH_TRUST_HOST: "true"
+    ports:
+      - "127.0.0.1:3000:3000"   # reached via Caddy; loopback for local curl
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      COMPASS_HOST: ${COMPASS_HOST:?set COMPASS_HOST in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
