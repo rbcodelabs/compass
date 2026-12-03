@@ -1,20 +1,13 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { TrendingUp } from "lucide-react";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
 } from "@/components/ui/select";
-import {
-  Combobox,
-  ComboboxContent,
-  ComboboxTrigger,
-} from "@/components/ui/combobox";
 import { SquadPicker } from "@/components/squads/squad-picker";
-import { keyResultComboboxItems } from "@/components/discovery/key-result-options";
 import {
   updateOpportunityStatus,
   linkOpportunityToKeyResult,
@@ -22,9 +15,8 @@ import {
 import type { OpportunityStatus, SquadData } from "@/lib/types";
 import { OPPORTUNITY_STATUSES, OPPORTUNITY_STATUS_DEFINITIONS, opportunityStatusTooltip } from "@/lib/opportunity-status";
 import { MarkdownContent } from "@/components/markdown-content";
-import { usePanelContext } from "@/components/panels/panel-context";
 import { useLabels, useThinkingModel } from "@/components/thinking-model/thinking-model-provider";
-import { OpportunityObjectivePicker, type PickerObjective } from "@/components/discovery/opportunity-objective-picker";
+import { OpportunityDrivingKeyResult, OpportunityObjectives, type AvailableObjective } from "@/components/discovery/opportunity-links";
 import { EditableText, patchEntityField, type EditContext } from "@/components/panels/panel-parts";
 
 const STATUS_LABELS: Record<OpportunityStatus, string> = Object.fromEntries(
@@ -66,7 +58,7 @@ type Props = {
    * this link primary (the picker); CLASSIC renders nothing extra whatever is passed.
    */
   linkedObjectives?: Array<{ id: string; title: string }>;
-  availableObjectives?: PickerObjective[];
+  availableObjectives?: AvailableObjective[];
   squads: SquadData[];
   revalidatePathStr: string;
   edit?: EditContext;
@@ -87,7 +79,6 @@ export function OpportunityHeader({
   const showObjectivePicker = useThinkingModel().links.oppToObjective === "primary" && availableObjectives !== undefined;
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const { openPanel } = usePanelContext();
 
   async function saveField(field: string, value: string | null) {
     if (!edit) return;
@@ -107,15 +98,15 @@ export function OpportunityHeader({
     });
   }
 
-  function handleKRLink(value: string | null) {
-    startTransition(async () => {
-      setError(null);
-      try {
-        if (edit) { await saveField("linkedKeyResultId", value === "__none__" ? null : value); return; }
-        await linkOpportunityToKeyResult(opportunity.id, value === "__none__" ? null : value, revalidatePathStr);
-        onChanged?.();
-      } catch (err) { setError(err instanceof Error ? err.message : `Could not link ${labels.keyResult.lower}.`); }
-    });
+  /** Set or clear the driving Key Result. Patches in place inside the panel, posts the action elsewhere. */
+  async function setKeyResult(keyResultId: string | null): Promise<{ ok: boolean; error?: string }> {
+    try {
+      if (edit) await saveField("linkedKeyResultId", keyResultId);
+      else await linkOpportunityToKeyResult(opportunity.id, keyResultId, revalidatePathStr);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : `Could not link ${labels.keyResult.lower}.` };
+    }
   }
 
   return (
@@ -181,57 +172,21 @@ export function OpportunityHeader({
       )}
 
       {showObjectivePicker && (
-        <OpportunityObjectivePicker
+        <OpportunityObjectives
           opportunityId={opportunity.id}
           linked={linkedObjectives}
-          available={availableObjectives}
-          onChanged={onChanged}
+          available={availableObjectives ?? []}
+          onChanged={() => onChanged?.()}
         />
       )}
 
-      {/* KR row */}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border-default bg-surface-inset p-3">
-        <p className="w-full text-xs font-medium text-text-subtle">Driving {labels.keyResult.singular}</p>
-        {opportunity.linkedKeyResult ? (
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <TrendingUp className="size-3.5 shrink-0 text-indigo-500" />
-            <span className="text-xs text-muted-foreground">
-              {opportunity.linkedKeyResult.objective.title}
-            </span>
-            <span className="text-xs text-muted-foreground">/</span>
-            <button
-              type="button"
-              onClick={() => openPanel("keyResult", opportunity.linkedKeyResult!.id)}
-              className="text-left text-xs font-medium text-foreground underline underline-offset-2 rounded-sm focus-visible:outline-2 focus-visible:outline-ring break-words"
-            >
-              {opportunity.linkedKeyResult.title}
-            </button>
-          </div>
-        ) : <p className="text-xs text-muted-foreground">No {labels.keyResult.lower} linked.</p>}
-
-        {availableKeyResults.length > 0 && (
-          <Combobox
-            items={keyResultComboboxItems(availableKeyResults)}
-            value={opportunity.linkedKeyResult?.id ?? "__none__"}
-            onValueChange={handleKRLink}
-            disabled={isPending}
-          >
-            <ComboboxTrigger size="sm" variant="inline">
-              <span className="underline underline-offset-2 decoration-dashed">
-                {opportunity.linkedKeyResult ? `change ${labels.keyResult.short}` : `Link to ${labels.keyResult.lower}`}
-              </span>
-            </ComboboxTrigger>
-            <ComboboxContent />
-          </Combobox>
-        )}
-        {opportunity.linkedKeyResult?.current !== undefined && opportunity.linkedKeyResult.target !== undefined && (
-          <div className="flex w-full items-center gap-2">
-            {opportunity.linkedKeyResult.target > 0 && <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary" style={{ width: `${Math.max(0, Math.min(100, opportunity.linkedKeyResult.current / opportunity.linkedKeyResult.target * 100))}%` }} /></div>}
-            <span className="shrink-0 text-xs tabular-nums text-text-subtle">{opportunity.linkedKeyResult.current}/{opportunity.linkedKeyResult.target}{opportunity.linkedKeyResult.unit ? ` ${opportunity.linkedKeyResult.unit}` : ""}</span>
-          </div>
-        )}
-      </div>
+      <OpportunityDrivingKeyResult
+        linkedKeyResult={opportunity.linkedKeyResult}
+        availableKeyResults={availableKeyResults}
+        setKeyResult={setKeyResult}
+        onChanged={() => onChanged?.()}
+      />
     </div>
   );
 }

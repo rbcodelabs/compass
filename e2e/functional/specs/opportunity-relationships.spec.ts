@@ -85,7 +85,7 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
     await expect(panel.getByText("Linked feedback (2)", { exact: true })).toBeVisible();
     await expect(panel.getByText("Private other-workspace feedback")).toHaveCount(0);
     await page.screenshot({ path: `public/screenshots/docs/opportunity-links-panel-${size}.png`, fullPage: true });
-    const krButton = panel.getByRole("button", { name: krTitle, exact: true });
+    const krButton = panel.getByRole("button", { name: new RegExp(`^${krTitle}`) });
     await krButton.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`detail=keyResult%3A${ids.kr}`));
@@ -97,7 +97,7 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
     await expect(page).toHaveURL(new RegExp(`detail=feedback%3A${ids.feedback}`));
 
     await page.goto(`${base}/discovery/${ids.opportunity}?view=table`);
-    await page.getByRole("button", { name: krTitle, exact: true }).focus();
+    await page.getByRole("button", { name: new RegExp(`^${krTitle}`) }).focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`detail=keyResult%3A${ids.kr}`));
     await expect(panel.getByText(krTitle, { exact: true })).toBeVisible();
@@ -109,6 +109,6 @@ for (const [size, viewport] of Object.entries({ desktop: { width: 1280, height: 
     await expect(page.getByText("No feedback linked.")).toBeVisible();
     await page.goto(`${base}/discovery?detail=opportunity:${ids.empty}`);
     await expect(panel.getByText("No feedback linked.")).toBeVisible();
-    await expect(panel.getByText("No key result linked.")).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Link existing key result" })).toBeVisible();
   });
 }

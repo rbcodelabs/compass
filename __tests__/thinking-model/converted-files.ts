@@ -63,9 +63,8 @@ export const CONVERTED_FILES = [
   "app/[orgSlug]/[workspaceSlug]/discovery/tree/page.tsx",
   "components/discovery/outcome-tree-view.tsx",
   "components/okrs/outcomes-index.tsx",
-  "components/discovery/opportunity-objective-picker.tsx",
+  "components/discovery/opportunity-links.tsx",
   // Phase 4B: link authoring surfaces, label-driven from the start (they render nothing under CLASSIC, so there is no baseline).
-  "components/discovery/solution-key-result-picker.tsx",
   "components/discovery/composer-objective-field.tsx",
   "components/discovery/linked-objectives-strip.tsx",
   "components/panels/linked-solutions-section.tsx",
@@ -197,7 +196,6 @@ export const ENTITY_SCREENS = {
     "components/solutions/solution-table-view.tsx",
     "components/solutions/new-solution-dialog.tsx",
     "components/solutions/solution-group-by-toggle.tsx",
-    "components/discovery/solution-key-result-picker.tsx",
     "components/discovery/ost-tree-view.tsx",
     "components/discovery/opportunity-detail.tsx",
     "components/discovery/opportunity-experiments-tab.tsx",

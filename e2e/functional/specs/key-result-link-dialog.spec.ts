@@ -10,6 +10,7 @@ import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { test, expect } from "../fixtures/index";
+import { expectNoRelations } from "../fixtures/link-dialog";
 import { E2E_SCHEMA, isolatedE2EConnectionString } from "../fixtures/isolated-database";
 
 const S = `"${E2E_SCHEMA}"`;
@@ -68,7 +69,7 @@ test.describe.serial("Key Result panel link dialog", () => {
     await page.waitForLoadState("networkidle");
     const section = page.getByTestId("linked-solutions");
     await expect(section).toBeVisible({ timeout: 30_000 });
-    await expect(section).toContainText("No solutions linked.");
+    await expectNoRelations(section);
     await page.screenshot({ path: `${SHOTS}/01-panel-empty.png` });
 
     await section.getByRole("button", { name: /Link existing/ }).click();
@@ -89,7 +90,7 @@ test.describe.serial("Key Result panel link dialog", () => {
     await page.screenshot({ path: `${SHOTS}/04-panel-linked.png` });
 
     await section.getByRole("button", { name: `Unlink ${tag} solution` }).click();
-    await expect(section).toContainText("No solutions linked.", { timeout: 15_000 });
+    await expectNoRelations(section, 15_000);
     expect(await solutionLinks()).toBe(0);
     await page.screenshot({ path: `${SHOTS}/05-panel-unlinked.png` });
   });
@@ -97,7 +98,7 @@ test.describe.serial("Key Result panel link dialog", () => {
   test("link and unlink an opportunity, filtering by search", async ({ page }) => {
     await page.goto(`${base}/discovery?detail=keyResult:${ids.kr}`);
     await page.waitForLoadState("networkidle");
-    const section = page.getByTestId("linked-relations-opportunity");
+    const section = page.getByTestId("kr-linked-opportunities");
     await expect(section).toBeVisible({ timeout: 30_000 });
 
     await section.getByRole("button", { name: /Link existing/ }).click();

@@ -11,14 +11,17 @@
  * counts and deletes link rows, link rows first on cleanup (no foreign keys reach them).
  */
 import pg from "pg";
+import { mkdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { test, expect } from "../fixtures/index";
+import { expectNoRelations, linkExisting, relationRow } from "../fixtures/link-dialog";
 import { E2E_SCHEMA, isolatedE2EConnectionString } from "../fixtures/isolated-database";
 
 const S = `"${E2E_SCHEMA}"`;
 
 test.describe.serial("Link authoring (Phase 4B)", () => {
   test.setTimeout(180_000);
+  test.beforeAll(() => mkdirSync("test-results/solution-links", { recursive: true }));
   const suffix = randomUUID().slice(0, 8);
   const orgSlug = `link-ui-org-${suffix}`;
   const workspaceSlug = `link-ui-ws-${suffix}`;
@@ -86,12 +89,13 @@ test.describe.serial("Link authoring (Phase 4B)", () => {
     const picker = page.getByTestId("solution-key-result-picker");
     await expect(picker).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Linked Success metrics")).toBeVisible();
-    await expect(picker).toContainText("No success metrics linked.");
+    await expectNoRelations(picker);
+
     expect(await count("SOLUTION_TARGETS_KEY_RESULT", "from_id = $2", [ids.solution])).toBe(0);
 
-    await picker.getByRole("button", { name: "Choose success metrics" }).click();
-    await page.getByRole("menuitemcheckbox", { name: new RegExp(`${tag} metric`) }).click();
-    await expect(picker.getByRole("listitem")).toContainText(`${tag} metric`, { timeout: 15_000 });
+    await linkExisting(page, picker, `${tag} metric`);
+    await expect(relationRow(picker, `${tag} metric`)).toBeVisible({ timeout: 15_000 });
+    await page.screenshot({ path: "test-results/solution-links/linked.png" });
 
     // The write is a typed link stamped with the solution's workspace and the UI source.
     expect(await count("SOLUTION_TARGETS_KEY_RESULT", "from_id = $2 AND to_id = $3 AND source = 'UI'", [ids.solution, ids.kr])).toBe(1);
@@ -142,9 +146,9 @@ test.describe.serial("Link authoring (Phase 4B)", () => {
     await setModel(null);
     await page.goto(`${base}/discovery/${ids.legacyOpp}`);
     await page.waitForLoadState("networkidle");
-    await page.getByText("Link to key result").click();
-    await page.getByRole("option", { name: new RegExp(`${tag} metric`) }).click();
-    await expect(page.getByText("change KR")).toBeVisible({ timeout: 15_000 });
+    const driving = page.getByTestId("opportunity-driving-kr");
+    await linkExisting(page, driving, `${tag} metric`);
+    await expect(relationRow(driving, `${tag} metric`)).toBeVisible({ timeout: 15_000 });
     expect(await count("OPPORTUNITY_TARGETS_OBJECTIVE", "from_id = $2 AND origin = 'LEGACY'", [ids.legacyOpp])).toBe(1);
     expect(await count("OPPORTUNITY_TARGETS_KEY_RESULT", "from_id = $2 AND to_id = $3", [ids.legacyOpp, ids.kr])).toBe(1);
   });
@@ -173,7 +177,7 @@ test.describe.serial("Link authoring (Phase 4B)", () => {
     await page.waitForLoadState("networkidle");
     await expect(page.getByTestId("solution-key-result-picker")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText("Linked Key Results")).toBeVisible();
-    await expect(page.getByTestId("solution-key-result-picker").getByRole("listitem")).toContainText(`${tag} metric`);
+    await expect(relationRow(page.getByTestId("solution-key-result-picker"), `${tag} metric`)).toBeVisible();
   });
 
   test("TORRES_OST: unlinking through the picker removes the edge", async ({ page }) => {
@@ -182,9 +186,9 @@ test.describe.serial("Link authoring (Phase 4B)", () => {
     await page.waitForLoadState("networkidle");
     const picker = page.getByTestId("solution-key-result-picker");
     await expect(picker).toBeVisible({ timeout: 30_000 });
-    await picker.getByRole("button", { name: "Choose success metrics" }).click();
-    await page.getByRole("menuitemcheckbox", { name: new RegExp(`${tag} metric`) }).click();
-    await expect(picker).toContainText("No success metrics linked.", { timeout: 15_000 });
+    await picker.getByRole("button", { name: `Unlink ${tag} metric` }).click();
+    await expectNoRelations(picker, 15_000);
+
     expect(await count("SOLUTION_TARGETS_KEY_RESULT", "from_id = $2", [ids.solution])).toBe(0);
   });
 });

@@ -76,17 +76,20 @@ describe("LinkedEntitiesSection for artifact -> experiment", () => {
       expect(await screen.findByRole("region", { name: "Attached to experiments" })).toBeTruthy()
     })
 
-    it("uses plain helper copy", async () => {
+    it("keeps the header to the title and an icon, with the reassurance in the dialog instead of a line of copy", async () => {
       mocks.read.mockResolvedValue({ ok: true, view: view(true) })
       render(<LinkedEntitiesSection orgSlug="acme" workspaceSlug="compass" target={target} title="Linked experiments" />)
-      expect(await screen.findByText("Experiments linked to this record. Linking doesn't change either record.")).toBeTruthy()
+      await screen.findByRole("button", { name: "Link existing experiment" })
+      expect(screen.queryByText(/linked to this record/)).toBeNull()
+      fireEvent.click(screen.getByRole("button", { name: "Link existing experiment" }))
+      expect(await screen.findByText(/Linking doesn't change either record/)).toBeTruthy()
     })
 
     it("gives every action at least a 44px touch target below the sm breakpoint", async () => {
       mocks.read.mockResolvedValue({ ok: true, view: view(true) })
       render(<LinkedEntitiesSection orgSlug="acme" workspaceSlug="compass" target={target} title="Linked experiments" />)
       for (const name of ["Unlink Onboarding test", "Link existing experiment"]) {
-        expect((await screen.findByRole("button", { name })).className).toContain("max-sm:min-h-11")
+        expect((await screen.findByRole("button", { name })).className).toContain("max-sm:size-11")
       }
     })
 

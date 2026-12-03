@@ -8,7 +8,7 @@
  * Asserts text and DOM, not layout.
  */
 import { type ReactNode } from "react"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import "@testing-library/jest-dom/vitest"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -209,40 +209,40 @@ describe("Opportunity header picker", () => {
     expect(screen.queryByTestId("opportunity-objective-picker")).toBeNull()
   })
 
+  /** Opens "Link existing <noun>", picks the candidate by name and confirms. */
+  async function linkThroughDialog(noun: string, candidate: RegExp) {
+    fireEvent.click(screen.getByRole("button", { name: `Link existing ${noun}` }))
+    fireEvent.click(await screen.findByRole("combobox"))
+    fireEvent.click(await screen.findByRole("option", { name: candidate }))
+    fireEvent.click(screen.getByRole("button", { name: `Link ${noun}` }))
+  }
+
   it("links and unlinks through the server actions, sending only the two ids", async () => {
     const onChanged = vi.fn()
     render(withModel({ thinkingModel: "TORRES_OST" }, header({ ...picker, onChanged })))
-    fireEvent.click(screen.getByRole("button", { name: "Choose outcomes" }))
-    const cutCosts = await screen.findByRole("menuitemcheckbox", { name: /Cut costs/ })
-    fireEvent.click(cutCosts)
+    await linkThroughDialog("outcome", /Cut costs/)
     await waitFor(() => expect(link).toHaveBeenCalledWith("opp-1", "o2"))
     await waitFor(() => expect(onChanged).toHaveBeenCalled())
-    // The callback can run before React commits the selection and re-enables the menu items.
-    await screen.findByRole("menuitemcheckbox", { name: /Cut costs/, checked: true })
-    const retention = await waitFor(() => {
-      const item = screen.getByRole("menuitemcheckbox", { name: /Grow retention/ })
-      expect(item).not.toHaveAttribute("aria-disabled", "true")
-      return item
-    })
-    fireEvent.click(retention)
+    const unlinkRetention = screen.getByRole("button", { name: "Unlink Grow retention" })
+    await waitFor(() => expect(unlinkRetention).toBeEnabled())
+    fireEvent.click(unlinkRetention)
     await waitFor(() => expect(unlink).toHaveBeenCalledWith("opp-1", "o1"))
   })
 
   it("shows the server's message when a call is denied and leaves the selection alone", async () => {
     link.mockResolvedValueOnce({ ok: false, error: "Entity not found or access denied" } as never)
     render(withModel({ thinkingModel: "TORRES_OST" }, header(picker)))
-    fireEvent.click(screen.getByRole("button", { name: "Choose outcomes" }))
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Cut costs/ }))
+    await linkThroughDialog("outcome", /Cut costs/)
     expect(await screen.findByRole("alert")).toHaveTextContent("Entity not found or access denied")
-    expect(screen.getByTestId("opportunity-objective-picker").querySelectorAll("li")).toHaveLength(1)
+    // The dialog stays open on a denial, so the page behind it is aria-hidden.
+    expect(within(screen.getByTestId("opportunity-objective-picker")).getAllByRole("button", { name: /^Unlink /, hidden: true })).toHaveLength(1)
   })
 
   it("explains a link that comes from the driving key result and keeps it", async () => {
     unlink.mockResolvedValueOnce({ ok: true, changed: false, stillLinkedViaKeyResult: true })
     render(withModel({ thinkingModel: "TORRES_OST" }, header(picker)))
-    fireEvent.click(screen.getByRole("button", { name: "Choose outcomes" }))
-    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Grow retention/ }))
-    expect(await screen.findByRole("status")).toHaveTextContent("Still linked through its driving success metric")
-    expect(screen.getByTestId("opportunity-objective-picker").querySelectorAll("li")).toHaveLength(1)
+    fireEvent.click(screen.getByRole("button", { name: "Unlink Grow retention" }))
+    expect(await screen.findByRole("alert")).toHaveTextContent("Still linked through its driving success metric")
+    expect(within(screen.getByTestId("opportunity-objective-picker")).getAllByRole("button", { name: /^Unlink / })).toHaveLength(1)
   })
 })

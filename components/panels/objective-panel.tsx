@@ -19,6 +19,8 @@ import type { MemberData, CustomFieldDefinitionData, CustomFieldValue } from "@/
 import { CustomFieldsPanel } from "@/components/custom-fields/custom-fields-panel";
 import { useLabels, useThinkingModel } from "@/components/thinking-model/thinking-model-provider";
 import { LinkedOpportunitiesSection } from "./linked-opportunities-section";
+import { LinkedRelations } from "./linked-relations";
+import { listParentKeyResultCandidates, setObjectiveParentLink } from "@/app/[orgSlug]/[workspaceSlug]/okrs/hierarchy-link-actions";
 import type { LinkedOpportunities } from "@/lib/objective-linked-opportunities";
 import { cycleRouteSegment, noCycleLabel } from "@/lib/okr-cycle-scope";
 import { usePanelHeaderActions } from "./panel-header-actions";
@@ -159,8 +161,18 @@ export function ObjectivePanel({
         <LinkedOpportunitiesSection data={data.linkedOpportunities} orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
       )}
 
-      <Section label="Supports">
-        <RelationList items={parentItems} empty={`No higher-level ${labels.keyResult.singular}.`} />
+      <Section label="Supports" testId="objective-supports">
+        <LinkedRelations
+          type="keyResult"
+          linked={parentItems}
+          noun={labels.keyResult.lower}
+          plural={labels.keyResult.lowerPlural}
+          help={`Search by name. Linking replaces the ${labels.keyResult.lower} this ${labels.objective.lower} supports now.`}
+          loadCandidates={() => listParentKeyResultCandidates(data.id)}
+          onAdd={(keyResultId) => setObjectiveParentLink(orgSlug, workspaceSlug, data.id, keyResultId)}
+          onRemove={(keyResultId) => setObjectiveParentLink(orgSlug, workspaceSlug, data.id, null, keyResultId)}
+          onChanged={refresh}
+        />
       </Section>
 
       <Section label="Delivery tasks" count={data.deliveryTasks.length}>
