@@ -283,3 +283,24 @@ Two settings matter for a deployed environment:
   run, and interrupted runs stay visible as in-progress until it is configured.
 - The scheduled job is declared in `vercel.json`. A deployment that drops that
   file keeps working, but nothing cleans up after a failed run.
+
+### Reading run events over a WebSocket (experimental)
+
+By default a run's sandbox reports to Compass over HTTP callbacks, which is what the Vercel sandbox does. A sandbox that cannot reach
+Compass's origin (a private network, a local address) can instead host a small run server that Compass connects to. This is an
+experimental, off-by-default reader for that case.
+
+- **Flag:** set `AGENT_RUN_CHANNEL=1` (exactly `1`; unset, the default, means off). With it off, nothing in this section runs, nothing
+  reads or writes the table below, and nothing about a run changes.
+- **What it does when on:** after the turn route starts a run's command, and only if the sandbox handle offers `runChannel()`
+  (the Vercel handle does not), the Compass server opens one WebSocket per run to the sandbox, stores the events it receives in order
+  (the same append path the HTTP callback uses), acknowledges them, records heartbeats, tells the sandbox to cancel when the run is
+  stopped, and finalizes the run on the terminal `result` or `error` event, through the same outcome function the HTTP callback uses.
+  A dropped connection reconnects and resumes from the last stored sequence number.
+- **One reader per run:** each run has a lease row in `agent_run_channels` with an epoch that the sandbox's run server also honors, so
+  two Compass servers never read the same run at once. If a server stops (a deploy, a scale-in), another adopts its runs once the
+  lease lapses; a periodic adopter starts with the server when the flag is on.
+- **Migration:** needs `132_agent_run_channels` (one table, one async index) before the flag is turned on.
+- **What is not included:** the sandbox side. The run server and the agent-side publisher that speak this protocol are a separate piece;
+  with the flag on and a provider whose handle has no `runChannel()`, the flag has no effect. Callback environment and URLs given to
+  the sandbox are unchanged.

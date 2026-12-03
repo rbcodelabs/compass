@@ -1181,3 +1181,37 @@ describe("131 import recovery DSQL retry after index creation", () => {
     expect(trace).toEqual(state === "valid" ? ["catalog", "receipt"] : ["catalog"])
   })
 })
+
+describe("132 agent_run_channels ASYNC receipt", () => {
+  const run = async (job: "completed" | "none", ready: boolean) => {
+    delete process.env.DATABASE_URL
+    const fallback = mocks.query.getMockImplementation()!
+    const trace: string[] = []
+    mocks.query.mockImplementation(async (value: unknown, params?: unknown[]) => {
+      const sql = String(value)
+      if (sql.includes("INDEX ASYNC") && sql.includes("idx_agent_run_channels_expires")) return { rows: job === "none" ? [] : [{ job_id: "job" }] }
+      if (sql === "CALL sys.wait_for_job($1)") trace.push("wait")
+      if (sql === "SELECT status FROM sys.jobs WHERE job_id = $1") return { rows: [{ status: "completed" }] }
+      if (sql.includes("information_schema.columns") && params?.[1] === undefined && sql.includes("table_name='agent_run_channels'")) {
+        const type = (name: string) => (name === "run_id" ? "uuid" : name === "owner_id" ? "character varying" : name === "epoch" ? "integer" : "timestamp without time zone")
+        return { rows: ["run_id", "owner_id", "epoch", "expires_at", "created_at", "updated_at"].map((column_name) => ({ column_name, data_type: type(column_name), is_nullable: "NO" })) }
+      }
+      if (sql.includes("information_schema.table_constraints") && sql.includes("agent_run_channels")) return { rows: [{ column_name: "run_id" }] }
+      if (sql.includes("pg_get_expr") && params?.[1] === "idx_agent_run_channels_expires") {
+        trace.push("catalog")
+        return { rows: [{ valid: ready, ready, unique: false, table_name: "agent_run_channels", columns: ["expires_at"], column_count: 1, predicate: null, expression: null }] }
+      }
+      if (sql.includes("SET finished_at = CURRENT_TIMESTAMP")) trace.push("receipt")
+      return fallback(value, params)
+    })
+    const result = await applyMigrations(new (class { connect = mocks.connect })() as never, "compass_preview", "132_agent_run_channels")
+    return { status: result.status, trace }
+  }
+  it("waits for the index build, then checks the catalog, then writes the receipt", async () => {
+    expect(await run("completed", true)).toEqual({ status: 200, trace: ["wait", "catalog", "receipt"] })
+  })
+  it("on a no-job replay (index already exists) still requires a ready catalog before the receipt", async () => {
+    expect(await run("none", true)).toEqual({ status: 200, trace: ["catalog", "receipt"] })
+    expect(await run("none", false)).toEqual({ status: 500, trace: ["catalog"] })
+  })
+})

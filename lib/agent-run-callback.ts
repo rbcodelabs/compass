@@ -107,6 +107,35 @@ async function readCallbackBody(request: Request) {
 type IncomingEvent = z.infer<typeof eventSchema>
 
 /**
+ * What a run's terminal event means for the run row: a `result` event succeeds it, an `error` event fails it (or, for
+ * AWAITING_USER, pauses it). Shared by the HTTP callback below and the app's own run channel (lib/agent-run-channel.ts) so both
+ * finalize identically. Throws ZodError on a malformed payload.
+ */
+export function agentRunOutcomeFromTerminalEvent(terminal: { type: string; payload?: unknown }) {
+  if (terminal.type === "result") {
+    const payload = resultPayloadSchema.parse(terminal.payload)
+    return { status: "SUCCEEDED" as const, text: payload.text, usage: payload.usage ?? null }
+  }
+  const payload = errorPayloadSchema.parse(terminal.payload ?? {})
+  if (payload.code === "AWAITING_USER") {
+    return {
+      status: "INTERRUPTED" as const,
+      error:
+        payload.message ??
+        "Paused waiting for your answer — submit your answer to resume where the agent left off.",
+      errorCode: "AWAITING_USER",
+      usage: payload.usage ?? null,
+    }
+  }
+  return {
+    status: "FAILED" as const,
+    error: payload.message ?? "The agent reported an error.",
+    errorCode: "WORKER_REPORTED",
+    usage: payload.usage ?? null,
+  }
+}
+
+/**
  * The terminal event in a batch, if any. Searched from the end so a worker that
  * somehow reported twice in one batch is finalized by its last word.
  */
@@ -156,31 +185,7 @@ export async function handleAgentRunCallback(
     // leave the run RUNNING until the sweeper collected it, even though its result
     // is already on disk. `finalizeAgentRun` is first-write-wins, so calling it on
     // a replay is free.
-    const outcome =
-      terminal.type === "result"
-        ? (() => {
-            const payload = resultPayloadSchema.parse(terminal.payload)
-            return { status: "SUCCEEDED" as const, text: payload.text, usage: payload.usage ?? null }
-          })()
-        : (() => {
-            const payload = errorPayloadSchema.parse(terminal.payload ?? {})
-            if (payload.code === "AWAITING_USER") {
-              return {
-                status: "INTERRUPTED" as const,
-                error:
-                  payload.message ??
-                  "Paused waiting for your answer — submit your answer to resume where the agent left off.",
-                errorCode: "AWAITING_USER",
-                usage: payload.usage ?? null,
-              }
-            }
-            return {
-              status: "FAILED" as const,
-              error: payload.message ?? "The agent reported an error.",
-              errorCode: "WORKER_REPORTED",
-              usage: payload.usage ?? null,
-            }
-          })()
+    const outcome = agentRunOutcomeFromTerminalEvent(terminal)
     const finalized = await finalizeAgentRun({ prisma, runId, rawToken, ...outcome, cleanup })
 
     return respond({
