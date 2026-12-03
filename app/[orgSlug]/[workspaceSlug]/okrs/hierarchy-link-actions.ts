@@ -52,12 +52,35 @@ async function run(write: () => Promise<void>): Promise<HierarchyLinkResult> {
   }
 }
 
-/** Make `objectiveId` support `keyResultId`, or stop supporting it. */
-export async function setSupportingObjectiveLink(orgSlug: string, workspaceSlug: string, keyResultId: string, objectiveId: string, linked: boolean): Promise<HierarchyLinkResult> {
-  return run(() => setObjectiveParentKR(objectiveId, linked ? keyResultId : null, orgSlug, workspaceSlug))
+/**
+ * Stops `objectiveId` supporting `expectedKeyResultId`, but only while it still does. An Unlink from a panel that went stale
+ * (the objective was re-pointed to another Key Result, or already cleared) must not clear the other link: an already
+ * cleared link is a no-op success, a different one is refused with a message that asks for a refresh.
+ */
+async function clearParentIfStill(orgSlug: string, workspaceSlug: string, objectiveId: string, expectedKeyResultId: string): Promise<HierarchyLinkResult> {
+  return run(async () => {
+    const { workspaceId } = await requireProductEntity("objective", objectiveId)
+    const current = await getPrisma().objective.findFirst({ where: { id: objectiveId, workspaceId }, select: { parentKeyResultId: true } })
+    if (!current || current.parentKeyResultId === null) return
+    if (current.parentKeyResultId !== expectedKeyResultId) throw new Error("This link changed since the panel loaded. Refresh and try again.")
+    await setObjectiveParentKR(objectiveId, null, orgSlug, workspaceSlug)
+  })
 }
 
-/** Set or clear (`null`) the Key Result this Objective supports. */
-export async function setObjectiveParentLink(orgSlug: string, workspaceSlug: string, objectiveId: string, keyResultId: string | null): Promise<HierarchyLinkResult> {
+/** Make `objectiveId` support `keyResultId`, or stop supporting it (only if it still supports exactly that Key Result). */
+export async function setSupportingObjectiveLink(orgSlug: string, workspaceSlug: string, keyResultId: string, objectiveId: string, linked: boolean): Promise<HierarchyLinkResult> {
+  if (!linked) return clearParentIfStill(orgSlug, workspaceSlug, objectiveId, keyResultId)
+  return run(() => setObjectiveParentKR(objectiveId, keyResultId, orgSlug, workspaceSlug))
+}
+
+/**
+ * Set the Key Result this Objective supports, or clear it (`keyResultId` null). Clearing requires `expectedKeyResultId` (the one
+ * the panel showed) and only clears while the Objective still supports it.
+ */
+export async function setObjectiveParentLink(orgSlug: string, workspaceSlug: string, objectiveId: string, keyResultId: string | null, expectedKeyResultId?: string): Promise<HierarchyLinkResult> {
+  if (keyResultId === null) {
+    if (!expectedKeyResultId) return { ok: false, error: "Could not update the hierarchy." }
+    return clearParentIfStill(orgSlug, workspaceSlug, objectiveId, expectedKeyResultId)
+  }
   return run(() => setObjectiveParentKR(objectiveId, keyResultId, orgSlug, workspaceSlug))
 }

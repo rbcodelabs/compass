@@ -8,7 +8,7 @@ const { mockRequireProductEntity, mockRequireWorkspaceBySlug, mockEligibleObject
   mockSetParent: vi.fn(),
   prisma: {
     keyResult: { findUnique: vi.fn() },
-    objective: { findUnique: vi.fn() },
+    objective: { findUnique: vi.fn(), findFirst: vi.fn() },
     opportunity: { findMany: vi.fn() },
   },
 }))
@@ -87,6 +87,7 @@ describe("listParentKeyResultCandidates", () => {
 describe("setSupportingObjectiveLink / setObjectiveParentLink", () => {
   it("links an objective under a Key Result and unlinks by clearing the parent", async () => {
     mockSetParent.mockResolvedValue(undefined)
+    prisma.objective.findFirst.mockResolvedValue({ parentKeyResultId: "kr-1" })
     expect(await setSupportingObjectiveLink("acme", "core", "kr-1", "obj-1", true)).toEqual({ ok: true })
     expect(mockSetParent).toHaveBeenLastCalledWith("obj-1", "kr-1", "acme", "core")
     expect(await setSupportingObjectiveLink("acme", "core", "kr-1", "obj-1", false)).toEqual({ ok: true })
@@ -97,8 +98,31 @@ describe("setSupportingObjectiveLink / setObjectiveParentLink", () => {
     mockSetParent.mockResolvedValue(undefined)
     await setObjectiveParentLink("acme", "core", "obj-1", "kr-9")
     expect(mockSetParent).toHaveBeenLastCalledWith("obj-1", "kr-9", "acme", "core")
-    await setObjectiveParentLink("acme", "core", "obj-1", null)
+    prisma.objective.findFirst.mockResolvedValue({ parentKeyResultId: "kr-9" })
+    await setObjectiveParentLink("acme", "core", "obj-1", null, "kr-9")
     expect(mockSetParent).toHaveBeenLastCalledWith("obj-1", null, "acme", "core")
+  })
+
+  describe("stale Unlink (TASK-248 shape)", () => {
+    it("does not clear a different Key Result the objective was re-pointed to", async () => {
+      prisma.objective.findFirst.mockResolvedValue({ parentKeyResultId: "kr-other" })
+      expect(await setObjectiveParentLink("acme", "core", "obj-1", null, "kr-9")).toEqual({ ok: false, error: "This link changed since the panel loaded. Refresh and try again." })
+      expect(await setSupportingObjectiveLink("acme", "core", "kr-1", "obj-1", false)).toEqual({ ok: false, error: "This link changed since the panel loaded. Refresh and try again." })
+      expect(mockSetParent).not.toHaveBeenCalled()
+    })
+
+    it("treats an already cleared link as done and writes nothing", async () => {
+      prisma.objective.findFirst.mockResolvedValue({ parentKeyResultId: null })
+      expect(await setObjectiveParentLink("acme", "core", "obj-1", null, "kr-9")).toEqual({ ok: true })
+      expect(mockSetParent).not.toHaveBeenCalled()
+    })
+
+    it("refuses a clear that names no expected Key Result, and authorizes the objective before reading it", async () => {
+      expect(await setObjectiveParentLink("acme", "core", "obj-1", null)).toEqual({ ok: false, error: "Could not update the hierarchy." })
+      mockRequireProductEntity.mockRejectedValue(new Error("Entity not found or access denied"))
+      expect(await setObjectiveParentLink("acme", "core", "obj-x", null, "kr-9")).toEqual({ ok: false, error: "Entity not found or access denied" })
+      expect(prisma.objective.findFirst).not.toHaveBeenCalled()
+    })
   })
 
   it("turns a rejected hierarchy rule into { ok: false } with the rule's message instead of throwing", async () => {

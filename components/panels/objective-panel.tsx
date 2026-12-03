@@ -170,7 +170,7 @@ export function ObjectivePanel({
           help={`Search by name. Linking replaces the ${labels.keyResult.lower} this ${labels.objective.lower} supports now.`}
           loadCandidates={() => listParentKeyResultCandidates(data.id)}
           onAdd={(keyResultId) => setObjectiveParentLink(orgSlug, workspaceSlug, data.id, keyResultId)}
-          onRemove={() => setObjectiveParentLink(orgSlug, workspaceSlug, data.id, null)}
+          onRemove={(keyResultId) => setObjectiveParentLink(orgSlug, workspaceSlug, data.id, null, keyResultId)}
           onChanged={refresh}
         />
       </Section>
