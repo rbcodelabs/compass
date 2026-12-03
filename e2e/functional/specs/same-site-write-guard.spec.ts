@@ -104,7 +104,8 @@ test("same-origin writes still work; a same-site cross-origin write is refused; 
     expect(importSameOrigin.status()).not.toBe(403)
 
     // 7. A cookieless same-site write (a widget on a sibling host calling a bearer route) is not the guard's 403.
-    const cookieless = await (await import("@playwright/test")).request.newContext()
+    // The functional project applies the signed-in storageState to every request context, so pass an explicitly empty one.
+    const cookieless = await (await import("@playwright/test")).request.newContext({ storageState: { cookies: [], origins: [] } })
     const embed = await cookieless.post(`${baseURL}/api/oauth/register`, { headers: { "content-type": "application/json", "sec-fetch-site": "same-site" }, data: "{}", failOnStatusCode: false })
     expect(await embed.text()).not.toBe("Forbidden")
     await cookieless.dispose()
