@@ -35,6 +35,10 @@ Logs: `journalctl --user -u compass-lan-test-app -f` (container stdout/stderr; a
 
 `bin/enable-agents.sh` prompts for `claude setup-token`'s token with a hidden prompt, writes `secrets.env` (mode 600, no duplicates, previous copy kept as `secrets.env.last-backup`), restarts the app and health-checks it. `--disable` turns agents off and removes the token; `--rollback` restores the previous file. The golden image must exist (`bin/rebuild-golden.sh status`).
 
+
+### Shell and GitHub for developer agents
+
+An agent only gets a Bash tool when the deployment can mint GitHub App tokens and the workspace approved repos (Settings -> Agent GitHub access). On Vercel the connector does this; here run `bin/enable-github.sh --app-id <id> --key-file <downloaded .pem>` yourself (it validates the key with GitHub, writes `secrets.env` mode 600, restarts, never prints the key). Undo with `--rollback` or `--disable`.
 ## Backup and restore
 
 ```
