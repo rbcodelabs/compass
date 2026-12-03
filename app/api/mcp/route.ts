@@ -3631,7 +3631,7 @@ const _handler = createMcpHandler(
           operationId: z.string().uuid().optional().describe("Stable retry ID; required for Geode pilot documents"),
           expectedRevision: z.string().optional().describe("Revision from a prior read of this path; when supplied, a concurrent edit since then is refused rather than overwritten"),
           kind: z.enum(DOC_KINDS).nullable().optional().describe("The doc's Library type: ADR, QA_REPORT, DESIGN or NOTE. Optional and independent of docType: omit it to leave the type unset on create or unchanged on update, pass null to clear it. A doc with no type is always valid. It is read back as compass_kind in the docs:// frontmatter and filterable with list_docs."),
-          docType: z.enum(["STANDARD", "CANVAS"]).optional().describe("Create-only; ignored when the path already exists. CANVAS creates a JSON Canvas 1.0 doc: the body (after any frontmatter) must be a JSON Canvas JSON string (blank canvas if empty); Compass object cards are link nodes with url \"compass://<kind>/<id>\" and a compass field {kind, id, title?}. Defaults to STANDARD."),
+          docType: z.enum(["STANDARD", "CANVAS", "BASE"]).optional().describe("Create-only; ignored when the path already exists. BASE creates an Obsidian .base YAML doc: the body must be .base YAML (filters, formulas, properties, views; unknown keys are preserved; max 256000 bytes; a default one-table-view Base if empty). CANVAS creates a JSON Canvas 1.0 doc: the body (after any frontmatter) must be a JSON Canvas JSON string (blank canvas if empty); Compass object cards are link nodes with url \"compass://<kind>/<id>\" and a compass field {kind, id, title?}. Defaults to STANDARD."),
         },
         outputSchema: TOOL_OUTPUT_SCHEMA,
       },

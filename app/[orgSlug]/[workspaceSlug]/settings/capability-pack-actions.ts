@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache"
 import { auth } from "@/auth"
 import { getCapabilityPackArtifactStorage } from "@/lib/artifact-storage"
-import { configureWorkspaceCapabilityPack, installCapabilityPack } from "@/lib/capability-pack-service"
+import { configureWorkspaceCapabilityPack, installCapabilityPack, removeWorkspaceCapabilityPack } from "@/lib/capability-pack-service"
 import { resolveWorkspaceAdmin } from "@/lib/permissions"
 import { parseGithubPackSource } from "@/lib/capability-pack"
 import { resolveAgenticPmPackSource } from "@/lib/capability-pack-github"
@@ -93,7 +93,7 @@ export async function installAgenticPmCapabilityPack(orgSlug: string, workspaceS
   }
 }
 
-function logFailure(operation: "install" | "configure" | "check" | "update", cause: unknown) {
+function logFailure(operation: "install" | "configure" | "check" | "update" | "remove", cause: unknown) {
   // Names are allowlisted: custom provider names/messages can contain input or credentials.
   const knownNames = new Set(["Error", "TypeError", "BlobError", "BlobAccessError", "BlobStoreNotFoundError", "BlobServiceNotAvailable", "BlobServiceRateLimited", "PrismaClientKnownRequestError", "PrismaClientUnknownRequestError"])
   const errorName = cause instanceof Error && knownNames.has(cause.name) ? cause.name : "UnknownError"
@@ -132,5 +132,16 @@ export async function updateWorkspaceCapabilityPack(orgSlug: string, workspaceSl
   } catch (cause) {
     logFailure("configure", cause)
     return { error: "Unable to save capability pack settings. Reload to confirm the current selection, then ask an administrator to check the selected version and private pack storage." }
+  }
+}
+
+export async function removeWorkspaceCapabilityPackAction(orgSlug: string, workspaceSlug: string, input: { packVersionId: string }) {
+  const { prisma, workspaceId } = await resolveWorkspaceAdmin(orgSlug, workspaceSlug)
+  try {
+    await removeWorkspaceCapabilityPack({ workspaceId, packVersionId: input.packVersionId }, prisma)
+    revalidatePath(`/${orgSlug}/${workspaceSlug}/settings`)
+  } catch (cause) {
+    logFailure("remove", cause)
+    return { error: "Unable to remove this capability pack. Reload and try again." }
   }
 }

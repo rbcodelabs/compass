@@ -422,12 +422,54 @@ html[data-panel-resizing] * {
    bordered cells, emphasised header row — but expressed in semantic tokens so
    it adapts to dark mode, matching the rest of this .ProseMirror block.
 
-   The table node view wraps every table in a .tableWrapper div; that wrapper,
-   not the table, owns horizontal overflow, so a wide table (the docs that
-   triggered this have 8 columns) scrolls within the editor column instead of
-   pushing the whole page sideways. Cells carry a min-width so columns stay
-   readable rather than collapsing to fit a narrow viewport. */
-.ProseMirror .tableWrapper { @apply overflow-x-auto mb-3; }
+   MarkdownAlignedTable wraps every .tableWrapper in a .doc-table-frame div.
+   The inner .tableWrapper owns horizontal overflow; the outer frame stays
+   fixed in place to render subtle left/right edge scroll shadows whenever
+   content extends beyond the visible box. */
+.ProseMirror .doc-table-frame {
+  position: relative;
+  margin-bottom: 0.75rem;
+}
+.ProseMirror .doc-table-frame::before,
+.ProseMirror .doc-table-frame::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.75rem;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  z-index: 2;
+}
+.ProseMirror .doc-table-frame::before {
+  left: 0;
+  border-left: 1px solid var(--border-default);
+  background: linear-gradient(
+    to right,
+    var(--surface-app) 0%,
+    color-mix(in oklch, var(--foreground) 8%, transparent) 30%,
+    transparent 100%
+  );
+}
+.ProseMirror .doc-table-frame::after {
+  right: 0;
+  border-right: 1px solid var(--border-default);
+  background: linear-gradient(
+    to left,
+    var(--surface-app) 0%,
+    color-mix(in oklch, var(--foreground) 8%, transparent) 30%,
+    transparent 100%
+  );
+}
+.ProseMirror .doc-table-frame[data-scroll-left="true"]::before { opacity: 1; }
+.ProseMirror .doc-table-frame[data-scroll-right="true"]::after { opacity: 1; }
+.ProseMirror .tableWrapper {
+  @apply overflow-x-auto mb-3;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.ProseMirror .doc-table-frame > .tableWrapper { margin-bottom: 0; }
 .ProseMirror table { @apply w-full text-sm border-collapse; }
 .ProseMirror th,
 .ProseMirror td {
@@ -544,15 +586,52 @@ html[data-panel-resizing] * {
 }
 .doc-prose .ProseMirror pre code { padding: 0; background: transparent; font-size: inherit; color: inherit; }
 
-/* Tables: no header fill, hairline row dividers, a gentle row hover. */
+/* Tables: no header fill, hairline row dividers, a gentle row hover.
+   Wide tables break out symmetrically beyond the 764px reading column up to
+   the available editor pane width (--doc-pane-width set by doc-editor.tsx),
+   then scroll horizontally inside .tableWrapper with edge shadows on the
+   outer .doc-table-frame. Short tables stay flush with the reading column. */
+.doc-prose .ProseMirror .doc-table-frame {
+  --doc-table-max-width: max(100%, calc(var(--doc-pane-width, 100%) - 4rem));
+  margin: 1.8em 0;
+  width: max-content;
+  min-width: 100%;
+  max-width: var(--doc-table-max-width);
+  left: 50%;
+  transform: translateX(-50%);
+}
+@media (max-width: 639px) {
+  .doc-prose .ProseMirror .doc-table-frame {
+    --doc-table-max-width: max(100%, calc(var(--doc-pane-width, 100%) - 2rem));
+  }
+}
 .doc-prose .ProseMirror .tableWrapper { margin: 1.8em 0; }
-.doc-prose .ProseMirror table { font-size: 0.9375rem; line-height: 1.5; }
+.doc-prose .ProseMirror .doc-table-frame > .tableWrapper {
+  margin: 0;
+  width: 100%;
+}
+.doc-prose .ProseMirror table {
+  width: max-content;
+  min-width: 100%;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  table-layout: auto;
+}
 .doc-prose .ProseMirror th,
 .doc-prose .ProseMirror td {
   border: 0;
   border-bottom: 1px solid var(--border-default);
   padding: 0.65rem 0.875rem;
-  min-width: 7rem;
+  min-width: 8.5rem;
+  max-width: 24rem;
+  overflow-wrap: break-word;
+}
+@media (max-width: 639px) {
+  .doc-prose .ProseMirror th,
+  .doc-prose .ProseMirror td {
+    min-width: 7.5rem;
+    max-width: 18rem;
+  }
 }
 .doc-prose .ProseMirror th {
   background: transparent;
