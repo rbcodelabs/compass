@@ -67,7 +67,13 @@ export function createPrismaRunChannelStore(prisma: AppPrismaClient, now: () => 
 
     async listAdoptable(limit) {
       const at = now()
-      const lapsed = await prisma.agentRunChannel.findMany({ where: { expiresAt: { lt: at } }, select: { runId: true }, take: limit * 4, orderBy: { expiresAt: "asc" } })
+      // Exclude released rows (expiresAt = epoch 0) and scan newest-lapsed first so old terminal rows cannot starve live runs.
+      const lapsed = await prisma.agentRunChannel.findMany({
+        where: { expiresAt: { gt: new Date(0), lt: at } },
+        select: { runId: true },
+        take: limit * 4,
+        orderBy: { expiresAt: "desc" },
+      })
       if (lapsed.length === 0) return []
       const running = await prisma.agentRun.findMany({
         where: { id: { in: lapsed.map((row) => row.runId) }, status: { in: ["QUEUED", "RUNNING"] } },

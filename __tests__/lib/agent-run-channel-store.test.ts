@@ -106,13 +106,18 @@ describe("reads and run writes", () => {
 })
 
 describe("adoption", () => {
-  it("lists lapsed leases whose run is still queued or running, oldest first", async () => {
+  it("lists lapsed leases whose run is still queued or running, excluding released rows", async () => {
     const prisma = prismaWith(
       { findMany: vi.fn().mockResolvedValue([{ runId: "r1" }, { runId: "r2" }]) },
       { findMany: vi.fn().mockResolvedValue([{ id: "r2" }]) },
     )
     await expect(createPrismaRunChannelStore(prisma, () => NOW).listAdoptable(5)).resolves.toEqual(["r2"])
-    expect(prisma.agentRunChannel.findMany).toHaveBeenCalledWith({ where: { expiresAt: { lt: NOW } }, select: { runId: true }, take: 20, orderBy: { expiresAt: "asc" } })
+    expect(prisma.agentRunChannel.findMany).toHaveBeenCalledWith({
+      where: { expiresAt: { gt: new Date(0), lt: NOW } },
+      select: { runId: true },
+      take: 20,
+      orderBy: { expiresAt: "desc" },
+    })
     expect(prisma.agentRun.findMany).toHaveBeenCalledWith({ where: { id: { in: ["r1", "r2"] }, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true }, take: 5 })
   })
 
@@ -120,5 +125,74 @@ describe("adoption", () => {
     const prisma = prismaWith({ findMany: vi.fn().mockResolvedValue([]) })
     await expect(createPrismaRunChannelStore(prisma, () => NOW).listAdoptable(5)).resolves.toEqual([])
     expect(prisma.agentRun.findMany).not.toHaveBeenCalled()
+  })
+
+  it("does not let >40 released terminal rows starve an orphaned live run", async () => {
+    type ChannelRow = { runId: string; ownerId: string; epoch: number; expiresAt: Date }
+    const channels = new Map<string, ChannelRow>()
+    const runs = new Map<string, { id: string; status: string }>()
+    let clock = new Date(NOW.getTime() - 60_000)
+
+    const prisma = {
+      agentRunChannel: {
+        createMany: vi.fn(async ({ data }: { data: ChannelRow[] }) => {
+          let count = 0
+          for (const row of data) {
+            if (!channels.has(row.runId)) {
+              channels.set(row.runId, { ...row })
+              count += 1
+            }
+          }
+          return { count }
+        }),
+        updateMany: vi.fn(async ({ where, data }: Any) => {
+          const cur = channels.get(where.runId)
+          if (!cur) return { count: 0 }
+          if (where.ownerId !== undefined && cur.ownerId !== where.ownerId) return { count: 0 }
+          if (where.epoch !== undefined && cur.epoch !== where.epoch) return { count: 0 }
+          if (data.expiresAt !== undefined) cur.expiresAt = data.expiresAt
+          return { count: 1 }
+        }),
+        findMany: vi.fn(async ({ where, take, orderBy }: Any) => {
+          const gt: Date | undefined = where?.expiresAt?.gt
+          const lt: Date | undefined = where?.expiresAt?.lt
+          const dir = orderBy?.expiresAt === "desc" ? -1 : 1
+          return [...channels.values()]
+            .filter((row) => (gt ? row.expiresAt > gt : true) && (lt ? row.expiresAt < lt : true))
+            .sort((a, b) => (a.expiresAt.getTime() - b.expiresAt.getTime()) * dir)
+            .slice(0, take)
+            .map((row) => ({ runId: row.runId }))
+        }),
+      },
+      agentRun: {
+        findMany: vi.fn(async ({ where, take }: Any) => {
+          const ids = new Set<string>(where.id.in)
+          const statuses = new Set<string>(where.status.in)
+          return [...runs.values()]
+            .filter((run) => ids.has(run.id) && statuses.has(run.status))
+            .slice(0, take)
+            .map((run) => ({ id: run.id }))
+        }),
+      },
+    } as Any
+
+    const store = createPrismaRunChannelStore(prisma, () => clock)
+
+    // 50 finished runs that claimed and released their lease (setting expiresAt = 1970-01-01).
+    for (let i = 0; i < 50; i += 1) {
+      const id = `finished-${i}`
+      runs.set(id, { id, status: "SUCCEEDED" })
+      const claimed = await store.claim(id, "container-a", 45_000)
+      expect(claimed).toEqual({ epoch: 1 })
+      await store.release(id, "container-a", claimed!.epoch)
+    }
+
+    // 1 genuinely orphaned live run whose lease expires before NOW.
+    const orphanId = "orphan-live-run"
+    runs.set(orphanId, { id: orphanId, status: "RUNNING" })
+    await store.claim(orphanId, "dead-container", 30_000)
+
+    clock = NOW
+    await expect(store.listAdoptable(10)).resolves.toEqual([orphanId])
   })
 })
