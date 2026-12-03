@@ -4,7 +4,7 @@
  * in-memory evaluator, so a handler that drops or weakens the predicate fails on behaviour (cross-workspace, cross-user,
  * removed member, interview thread), not on a string match.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest"
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
 
 const actor = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock("@/lib/mcp-authz", () => ({ getMcpActor: actor.get }))
@@ -84,7 +84,7 @@ vi.mock("@/lib/db", () => ({ default: () => mockPrisma }))
 
 import { listAgentThreads, readAgentThread } from "@/lib/agent-thread-tool-handlers"
 
-const asUser = (userId: string) => actor.get.mockReturnValue({ userId, purpose: "AGENT_TURN" })
+const asUser = (userId: string) => actor.get.mockReturnValue({ userId, purpose: "USER" })
 const titles = async (ws: string) => {
   const res = await listAgentThreads({ workspaceId: ws })
   return (res.structuredContent.data as { items: { title: string }[] }).items.map(i => i.title).sort()
@@ -166,6 +166,8 @@ describe("agent identities", () => {
     actor.get.mockReturnValue({ userId, purpose: "AGENT_TURN", agentId: "agent-1" })
     agents.find.mockResolvedValue(agent)
   }
+  beforeEach(() => { process.env.AGENT_THREADS_READ_PRIVATE = "1" })
+  afterEach(() => { delete process.env.AGENT_THREADS_READ_PRIVATE })
 
   it("lets a personal (USER-owned) agent see what its owner sees", async () => {
     asAgent(ALICE, { ownerType: "USER", ownerUserId: ALICE })
@@ -189,5 +191,61 @@ describe("agent identities", () => {
   it("still never returns interview threads to a shared agent", async () => {
     asAgent(ALICE, { ownerType: "WORKSPACE", ownerWorkspaceId: WS_A })
     expect((await readAgentThread({ workspaceId: WS_A, threadId: id(5) })).structuredContent.ok).toBe(false)
+  })
+})
+
+describe("agent turns: workspace-visible by default, private reads are an explicit opt-in", () => {
+  afterEach(() => { delete process.env.AGENT_THREADS_READ_PRIVATE })
+  const asTurn = (userId: string, agentId?: string, agent: Record<string, unknown> | null = null) => {
+    actor.get.mockReturnValue({ userId, purpose: "AGENT_TURN", ...(agentId ? { agentId } : {}) })
+    agents.find.mockResolvedValue(agent)
+  }
+
+  it("hides the running user's own, invited and other private threads by default (read = not found)", async () => {
+    asTurn(ALICE)
+    expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+    for (const n of [1, 3, 2]) expect((await readAgentThread({ workspaceId: WS_A, threadId: id(n) })).structuredContent.ok).toBe(false)
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(8) })).structuredContent.ok).toBe(true)
+  })
+
+  it("also hides them from a personal (USER-owned) agent identity by default", async () => {
+    asTurn(ALICE, "agent-1", { ownerType: "USER", ownerUserId: ALICE })
+    expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+  })
+
+  it("shows the running user's own, invited and workspace threads when AGENT_THREADS_READ_PRIVATE=1", async () => {
+    process.env.AGENT_THREADS_READ_PRIVATE = "1"
+    asTurn(ALICE)
+    expect(await titles(WS_A)).toEqual(["alice-own", "bob-shared-with-alice", "bob-workspace-visible"])
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(1) })).structuredContent.ok).toBe(true)
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(2) })).structuredContent.ok).toBe(false) // someone else's private
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(5) })).structuredContent.ok).toBe(false) // interview, even own
+  })
+
+  it("only an exact value of 1 opts in", async () => {
+    for (const v of ["0", "true", ""]) {
+      process.env.AGENT_THREADS_READ_PRIVATE = v
+      asTurn(ALICE)
+      expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+    }
+  })
+
+  it("never shows a shared agent the invoker's private threads, even with the opt-in", async () => {
+    process.env.AGENT_THREADS_READ_PRIVATE = "1"
+    asTurn(ALICE, "agent-2", { ownerType: "WORKSPACE", ownerWorkspaceId: WS_A })
+    expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(1) })).structuredContent.ok).toBe(false)
+  })
+
+  it("leaves a person's own key (USER) unchanged with the flag off", async () => {
+    asUser(ALICE)
+    expect(await titles(WS_A)).toEqual(["alice-own", "bob-shared-with-alice", "bob-workspace-visible"])
+  })
+
+  it("keeps the page cap and not-found text for agents", async () => {
+    asTurn(ALICE)
+    const hidden = await readAgentThread({ workspaceId: WS_A, threadId: id(1) })
+    expect(hidden.structuredContent.message).toBe('Thread "' + id(1) + '" not found or access denied.')
+    expect(mockPrisma.agentMessage.findMany).not.toHaveBeenCalled()
   })
 })

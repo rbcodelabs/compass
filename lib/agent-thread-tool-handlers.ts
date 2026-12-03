@@ -7,9 +7,11 @@
  * cannot be probed for. Handoff/interview conversations (interviewProcessingJson set) are never returned
  * over MCP, even to their owner.
  *
- * A shared (WORKSPACE-owned) agent has no inherited authority: its reach is its workspace grants, never the invoker's own
- * access (lib/agent-access.ts agentWorkspaceWhere). It therefore sees only WORKSPACE-visibility threads, not the invoker's
- * private or invited ones, and an agent whose owner cannot be established fails closed to the same narrower scope.
+ * Agent turns (AGENT / AGENT_TURN) see only WORKSPACE-visibility threads by default: thread text is untrusted input, and an
+ * agent steered by it must not be able to reach the running user's private chats. Setting AGENT_THREADS_READ_PRIVATE=1 (default
+ * off) opts agent turns in to the running user's own, invited and workspace threads. A shared (WORKSPACE-owned) agent has no
+ * inherited authority (lib/agent-access.ts agentWorkspaceWhere), so it sees only workspace-visible threads whatever the flag
+ * says, and an agent whose owner cannot be established fails closed to the same scope. A human's own key (USER) is unchanged.
  *
  * The shared service key and any actor without a user cannot read threads: there is no user to scope by.
  * Message text is user- and model-authored content: it is returned as data and never interpreted here.
@@ -34,11 +36,15 @@ const looksLikeUuid = (value: string) => value.length === 36 && /^[0-9a-fA-F-]{3
 
 type Caller = { userId: string; workspaceOnly: boolean }
 
+/** Opt-in (default off): let agent turns read the running user's own private and invited threads. */
+const agentMayReadPrivate = () => process.env.AGENT_THREADS_READ_PRIVATE === "1"
+
 async function resolveCaller(): Promise<Caller | null> {
   const actor = getMcpActor()
   if (actor.purpose === "SERVICE" || !actor.userId) return null
-  let workspaceOnly = false
-  if (isAgentIdentityActor(actor)) {
+  const isAgentTurn = actor.purpose === "AGENT" || actor.purpose === "AGENT_TURN"
+  let workspaceOnly = isAgentTurn && !agentMayReadPrivate()
+  if (!workspaceOnly && isAgentIdentityActor(actor)) {
     const agent = actor.agentId ? await findAgentById(getPrisma(), actor.agentId) : null
     workspaceOnly = !agent || agentOwner(agent)?.type !== "USER"
   }

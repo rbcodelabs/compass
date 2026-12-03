@@ -35,7 +35,7 @@ const when = new Date("2026-11-03T12:00:00.000Z")
 
 beforeEach(() => {
   vi.clearAllMocks()
-  actor.get.mockReturnValue({ userId: USER, purpose: "AGENT_TURN" })
+  actor.get.mockReturnValue({ userId: USER, purpose: "USER" })
 })
 
 describe("list_agent_threads", () => {
