@@ -704,6 +704,7 @@ export async function importWorkspaceBundle(client: Client, bytes: Uint8Array, o
       throw error
     }
     await rollbackImport(client, reader, importKey, newWorkspaceId, uploaded, opts.blobs, mutation => write("rolling_back", mutation)).catch((rollbackError) => {
+      console.error("[workspace-import] rollback failed", { originalError: error, rollbackError })
       throw new WorkspaceImportRecoveryRequired("Workspace import rollback needs reconciliation", { cause: rollbackError })
     })
     await opts.rollbackComplete?.()
@@ -771,6 +772,26 @@ async function rollbackImport(
       for (const row of reader.rows(parent.model)) if (typeof row.id === "string") parentIds.push(deriveId(importKey, row.id))
       for (const group of chunks(parentIds, 500)) await deleteScopedImportRows({ [parent.fk]: { in: group } }, delegate.deleteMany)
     }
+  }
+  // Break mutual onDelete: Restrict cycles before deleting children/parents so Prisma's
+  // relationMode="prisma" delete emulation cannot deadlock on P2014:
+  //   Artifact.currentRevisionId <-> ArtifactRevision.artifactId
+  //   ReviewRequest.currentRevisionId <-> ReviewRevision.requestId
+  //   Objective.parentKeyResultId <-> KeyResult.objectiveId
+  for (const [model, field] of [
+    ["Artifact", "currentRevisionId"],
+    ["ReviewRequest", "currentRevisionId"],
+    ["Objective", "parentKeyResultId"],
+  ] as const) {
+    await write(async tx => {
+      const delegate = delegateFor(tx, model) as unknown as { updateMany?: (args: Row) => Promise<{ count: number }> }
+      if (typeof delegate.updateMany === "function") {
+        await delegate.updateMany({
+          where: { workspaceId: newWorkspaceId, [field]: { not: null } },
+          data: { [field]: null },
+        })
+      }
+    })
   }
   // Prisma emulates required relations (relationMode "prisma"), so a delete can be refused while another model
   // still points at the row (P2014). Repeat passes until everything is gone or no pass makes progress.
