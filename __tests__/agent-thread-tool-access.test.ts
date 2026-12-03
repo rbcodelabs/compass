@@ -79,6 +79,8 @@ const mockPrisma = {
     findFirst: vi.fn(async ({ where }: { where: Record<string, unknown> }) => ROWS.find(r => matches(r, where)) ?? null),
   },
   agentMessage: { findMany: vi.fn(async () => messages) },
+  entityLink: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
+  agentRun: { findMany: vi.fn(async () => []) },
 }
 vi.mock("@/lib/db", () => ({ default: () => mockPrisma }))
 

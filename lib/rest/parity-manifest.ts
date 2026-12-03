@@ -1,7 +1,7 @@
 /** Auditable MCP → REST ledger. It documents parity but never drives routing. */
 export const MCP_PARITY_CATALOG = {
-  toolCount: 238,
-  sortedToolNamesSha256: "0d4a4a58f6188692e13b475e7020ec5ef3c81db6a4b5a5d65a4844f458004b0f",
+  toolCount: 239,
+  sortedToolNamesSha256: "87e7a17546768cfe8cfdacf1b7a0c3312394d6e5ff2509b59e1aef9ee4a4e634",
 } as const
 
 export type McpRestParityDisposition =
