@@ -516,3 +516,88 @@ export function createDockerPersistentStopHooks(opts?: { cli?: ContainerCli; env
     },
   }
 }
+
+/** Default retention for a stopped conversation container: the same 7 days a Vercel persistent sandbox's snapshot is kept (lib/agent-sandbox-reuse.ts). */
+export const DOCKER_CONTAINER_RETENTION_MS = 7 * 24 * 60 * 60_000
+/** Name prefix of every reusable conversation sandbox (lib/agent-runs.ts CONVERSATION_SANDBOX_PREFIX, repeated here so this file stays free of app imports). */
+const CONVERSATION_CONTAINER_PREFIX = "compass-agent-conv-"
+
+export type ReapedContainer = { container: string; sandboxName: string; stoppedAt: string }
+export type ReapStoppedContainersResult = {
+  /** Containers this provider created that were considered. */
+  examined: number
+  removed: ReapedContainer[]
+  failed: { container: string; error: string }[]
+}
+
+/** Retention in ms from AGENT_SANDBOX_DOCKER_RETENTION_DAYS (optional; a positive number of days). Anything else falls back to the default. */
+export function dockerContainerRetentionMs(env: NodeJS.ProcessEnv = process.env): number {
+  const days = Number(env.AGENT_SANDBOX_DOCKER_RETENTION_DAYS?.trim())
+  return Number.isFinite(days) && days > 0 ? Math.round(days * 24 * 60 * 60_000) : DOCKER_CONTAINER_RETENTION_MS
+}
+
+/**
+ * Removes conversation sandbox containers that have been stopped longer than the retention age, so they stop piling up on a self-hosted host.
+ *
+ * Safety, in layers (a container must pass every one):
+ *   1. the runtime is asked only for containers carrying this provider's `compass.sandbox=1` label;
+ *   2. each is inspected, and must carry a `compass.sandbox-name` label starting with `compass-agent-conv-` and its actual container name must be exactly
+ *      what this provider derives from that label (so a lookalike, or a container someone relabelled, is left alone);
+ *   3. it must be stopped (`exited`/`stopped`, never `running`, `paused`, `created` or `restarting`) with a parseable FinishedAt older than the retention;
+ *   4. removal is `rm -v` WITHOUT `-f`, so the runtime itself refuses if the container started again in the meantime.
+ * Per-run containers (`compass-agent-run-*`) are not touched: they are non-persistent and remove themselves. Idempotent: a container that is already gone is skipped.
+ */
+export async function reapStoppedConversationContainers(opts?: {
+  cli?: ContainerCli
+  env?: NodeJS.ProcessEnv
+  now?: Date
+  retentionMs?: number
+  limit?: number
+  log?: (message: string, detail: unknown) => void
+}): Promise<ReapStoppedContainersResult> {
+  const env = opts?.env ?? process.env
+  const cli = opts?.cli ?? spawnContainerCli(settings(env).bin)
+  const now = opts?.now ?? new Date()
+  const retentionMs = opts?.retentionMs ?? dockerContainerRetentionMs(env)
+  const limit = opts?.limit ?? 50
+  const log = opts?.log ?? ((message, detail) => console.info(message, detail))
+  const result: ReapStoppedContainersResult = { examined: 0, removed: [], failed: [] }
+
+  const listed = await cli(["ps", "-a", "-q", "--no-trunc", "--filter", `label=${LABEL_MANAGED}=1`])
+  if (listed.code !== 0) throw failure("list sandbox containers", listed)
+  const ids = listed.stdout.toString("utf8").split("\n").map((line) => line.trim()).filter(Boolean)
+
+  for (const id of ids) {
+    if (result.removed.length >= limit) break
+    let parsed: { Name?: string; State?: { Status?: string; FinishedAt?: string }; Config?: { Labels?: Record<string, string> | null } }
+    try {
+      const inspected = await cli(["inspect", "--type", "container", "--format", "{{json .}}", id])
+      if (inspected.code !== 0) {
+        if (isMissingContainer(inspected)) continue // removed since the listing
+        throw failure("inspect sandbox container", inspected)
+      }
+      parsed = JSON.parse(inspected.stdout.toString("utf8"))
+    } catch (error) {
+      result.failed.push({ container: id.slice(0, 12), error: error instanceof Error ? error.message : String(error) })
+      continue
+    }
+    const labels = parsed.Config?.Labels ?? {}
+    const sandboxName = labels[LABEL_NAME]
+    const actualName = (parsed.Name ?? "").replace(/^\//, "")
+    if (labels[LABEL_MANAGED] !== "1" || !sandboxName?.startsWith(CONVERSATION_CONTAINER_PREFIX)) continue
+    if (!actualName || actualName !== containerNameFor(sandboxName)) continue
+    result.examined++
+    if (statusFromState(parsed.State?.Status) !== "stopped" || parsed.State?.Status === "paused") continue
+    const finishedMs = Date.parse(parsed.State?.FinishedAt ?? "")
+    // Docker reports a never-finished container as 0001-01-01; an unparseable or pre-epoch time is "unknown", and unknown is kept.
+    if (!Number.isFinite(finishedMs) || finishedMs <= 0 || now.getTime() - finishedMs < retentionMs) continue
+    const removal = await cli(["rm", "-v", actualName])
+    if (removal.code === 0) {
+      result.removed.push({ container: actualName, sandboxName, stoppedAt: new Date(finishedMs).toISOString() })
+    } else if (!isMissingContainer(removal)) {
+      result.failed.push({ container: actualName, error: failure("remove stopped sandbox container", removal).message })
+    }
+  }
+  if (result.removed.length > 0 || result.failed.length > 0) log("[sandbox-provider-docker] reaped stopped conversation containers", { retentionDays: retentionMs / 86_400_000, ...result })
+  return result
+}

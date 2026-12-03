@@ -5,7 +5,7 @@
  * read, never manufactures its result. No shared/preview/production database.
  */
 import { randomUUID } from "node:crypto"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -101,7 +101,7 @@ describe.skipIf(!integrationDatabaseUrl)("numbered doc pins and decision atomici
     owned = true
     const replay = await replayAllMigrations(admin, schema)
     expect(replay.status, JSON.stringify(await replay.json())).toBe(200)
-    base = new PrismaClient({ adapter: new PrismaPg(appPool, { schema }) })
+    base = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(appPool, { schema }) })
     holder.schema = schema
     holder.client = client()
     await admin.query(`INSERT INTO "${schema}".organizations (id,name,slug) VALUES ($1,'Pin QA','pin-qa')`, [orgId])

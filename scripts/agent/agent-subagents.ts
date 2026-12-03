@@ -254,6 +254,78 @@ export function estimateChildCostUsd(totalTokens: unknown): number {
   return (totalTokens / 1_000_000) * SUBAGENT_ESTIMATED_USD_PER_MTOK
 }
 
+/**
+ * Cache-aware USD pricing (per MTok, Claude Sonnet rates) used when the SDK streams detailed `assistant` `message.usage`
+ * for a child (`parent_tool_use_id`). Prevents cheap prompt-cache reads from being charged at flat $30/MTok.
+ */
+export const SUBAGENT_TOKEN_USD_PER_MTOK = {
+  input: 3,
+  cacheCreation: 6,
+  cacheRead: 0.3,
+  output: 15,
+} as const
+
+/** Cache-aware cost for one Anthropic `message.usage` object. Returns 0 when no finite non-negative token fields exist. */
+export function estimateDetailedUsageCostUsd(usage: unknown): number {
+  const u = asRecord(usage)
+  const input = isFiniteNonNegative(u.input_tokens) ? u.input_tokens : 0
+  const cacheCreation = isFiniteNonNegative(u.cache_creation_input_tokens) ? u.cache_creation_input_tokens : 0
+  const cacheRead = isFiniteNonNegative(u.cache_read_input_tokens) ? u.cache_read_input_tokens : 0
+  const output = isFiniteNonNegative(u.output_tokens) ? u.output_tokens : 0
+  return (
+    (input * SUBAGENT_TOKEN_USD_PER_MTOK.input +
+      cacheCreation * SUBAGENT_TOKEN_USD_PER_MTOK.cacheCreation +
+      cacheRead * SUBAGENT_TOKEN_USD_PER_MTOK.cacheRead +
+      output * SUBAGENT_TOKEN_USD_PER_MTOK.output) /
+    1_000_000
+  )
+}
+
+export type TurnResultUsage = {
+  durationMs: number
+  durationApiMs: number
+  numTurns: number
+  totalCostUsd: number
+  usage?: { input_tokens?: number; output_tokens?: number; [key: string]: unknown }
+}
+
+/**
+ * Fold an SDK `result` message into the running attempt's usage. In multi-result turns (e.g. parent paused for async
+ * subagents and resumed on task notifications), `duration_ms`, `duration_api_ms`, `num_turns`, and main-loop `usage`
+ * tokens are per-result, whereas `total_cost_usd` is cumulative across the `query()` call (read the latest non-zero
+ * value rather than summing).
+ */
+export function accumulateResultUsage(prev: TurnResultUsage | undefined, message: unknown): TurnResultUsage {
+  const m = asRecord(message)
+  const durationMs = isFiniteNonNegative(m.duration_ms) ? m.duration_ms : 0
+  const durationApiMs = isFiniteNonNegative(m.duration_api_ms) ? m.duration_api_ms : 0
+  const numTurns = isFiniteNonNegative(m.num_turns) ? m.num_turns : 0
+  const totalCostUsd = isFiniteNonNegative(m.total_cost_usd) ? m.total_cost_usd : 0
+  const rawUsage = m.usage !== null && typeof m.usage === "object" ? asRecord(m.usage) : undefined
+  const nextIn = rawUsage && isFiniteNonNegative(rawUsage.input_tokens) ? rawUsage.input_tokens : 0
+  const nextOut = rawUsage && isFiniteNonNegative(rawUsage.output_tokens) ? rawUsage.output_tokens : 0
+
+  if (!prev) {
+    return {
+      durationMs,
+      durationApiMs,
+      numTurns,
+      totalCostUsd,
+      ...(rawUsage ? { usage: { ...rawUsage, input_tokens: nextIn, output_tokens: nextOut } } : {}),
+    }
+  }
+  const prevIn = prev.usage && isFiniteNonNegative(prev.usage.input_tokens) ? prev.usage.input_tokens : 0
+  const prevOut = prev.usage && isFiniteNonNegative(prev.usage.output_tokens) ? prev.usage.output_tokens : 0
+  const mergedUsage = rawUsage || prev.usage ? { ...(prev.usage ?? {}), ...(rawUsage ?? {}), input_tokens: prevIn + nextIn, output_tokens: prevOut + nextOut } : undefined
+  return {
+    durationMs: prev.durationMs + durationMs,
+    durationApiMs: prev.durationApiMs + durationApiMs,
+    numTurns: prev.numTurns + numTurns,
+    totalCostUsd: Math.max(prev.totalCostUsd, totalCostUsd),
+    ...(mergedUsage ? { usage: mergedUsage } : {}),
+  }
+}
+
 // ── Untrusted child output ──────────────────────────────────────────────────
 
 export const UNTRUSTED_OPEN_TAG = "<untrusted-subagent-output>"
@@ -347,8 +419,24 @@ type Child = {
   endedAt?: number
   taskId?: string
   tokens: number
+  reportedCostUsd?: number
+  preciseCostUsd: number
+  seenUsageMessageIds: Set<string>
   summary: string
   lastEmittedAt: number
+}
+
+const ASYNC_LAUNCH_RESULT_RE = /^\s*Async agent launched successfully\b/i
+
+/**
+ * The Claude Agent SDK (0.3.224+) can launch a subagent asynchronously even when `run_in_background` is omitted, returning an
+ * immediate `user` `tool_result` with internal launch metadata (`"Async agent launched successfully..."` / `tool_use_result.isAsync`).
+ * That acknowledgement is NOT the child's completion: the real result arrives later via `system/task_notification`.
+ */
+function isAsyncLaunchToolResult(msg: Record<string, unknown>, text: string): boolean {
+  const meta = asRecord(msg.tool_use_result)
+  if (meta.isAsync === true || meta.status === "async_launched") return true
+  return ASYNC_LAUNCH_RESULT_RE.test(text)
 }
 
 type SpawnRequest = { toolUseId: unknown; subagentType: unknown; nested: boolean; background: boolean }
@@ -394,7 +482,7 @@ export class SubagentRun {
 
   spentUsd(): number {
     let total = 0
-    for (const child of this.children.values()) total += estimateChildCostUsd(child.tokens)
+    for (const child of this.children.values()) total += this.childCostUsd(child)
     return total
   }
 
@@ -428,6 +516,8 @@ export class SubagentRun {
       status: "running",
       startedAt: now,
       tokens: 0,
+      preciseCostUsd: 0,
+      seenUsageMessageIds: new Set(),
       summary: "",
       lastEmittedAt: 0,
     })
@@ -467,8 +557,25 @@ export class SubagentRun {
         this.finish(child, msg.status === "completed" ? "done" : msg.status === "stopped" ? "stopped" : "failed")
         this.push(out, child, true)
       }
+    } else if (msg.type === "assistant") {
+      // Child assistant messages carry parent_tool_use_id and exact Anthropic token usage (including cache read/write split).
+      if (typeof msg.parent_tool_use_id === "string") {
+        const child = this.children.get(msg.parent_tool_use_id)
+        if (child) {
+          const inner = asRecord(msg.message)
+          const msgId = typeof inner.id === "string" && inner.id !== "" ? inner.id : undefined
+          if (!msgId || !child.seenUsageMessageIds.has(msgId)) {
+            const delta = estimateDetailedUsageCostUsd(inner.usage)
+            if (delta > 0) {
+              if (msgId) child.seenUsageMessageIds.add(msgId)
+              child.preciseCostUsd += delta
+            }
+          }
+        }
+      }
     } else if (msg.type === "user") {
       // Foreground children may report only through the Agent tool's result, so settle on that too (idempotent).
+      // Ignore SDK async-launch acknowledgements: those arrive ~50-70ms after task_started while the child is still running.
       const content = asRecord(msg.message).content
       if (Array.isArray(content)) {
         for (const block of content) {
@@ -477,6 +584,7 @@ export class SubagentRun {
           const child = this.children.get(part.tool_use_id)
           if (!child || child.status !== "running") continue
           const text = typeof part.content === "string" ? part.content : Array.isArray(part.content) ? part.content.map((b) => asRecord(b).text).filter((t) => typeof t === "string").join("\n") : ""
+          if (part.is_error !== true && isAsyncLaunchToolResult(msg, text)) continue
           if (text) child.summary = text
           this.finish(child, part.is_error === true ? "failed" : "done")
           this.push(out, child, true)
@@ -511,9 +619,18 @@ export class SubagentRun {
   }
 
   private addUsage(child: Child, usage: unknown): void {
-    const tokens = asRecord(usage).total_tokens
+    const u = asRecord(usage)
+    const tokens = u.total_tokens
     // The SDK reports a running total, so keep the largest figure seen rather than summing.
     if (isFiniteNonNegative(tokens) && tokens > child.tokens) child.tokens = tokens
+    const reportedCost = u.cost_usd
+    if (isFiniteNonNegative(reportedCost) && reportedCost > (child.reportedCostUsd ?? 0)) child.reportedCostUsd = reportedCost
+  }
+
+  private childCostUsd(child: Child): number {
+    if (child.reportedCostUsd !== undefined) return child.reportedCostUsd
+    if (child.preciseCostUsd > 0) return child.preciseCostUsd
+    return estimateChildCostUsd(child.tokens)
   }
 
   private finish(child: Child, status: SubagentStatus): void {
@@ -536,13 +653,14 @@ export class SubagentRun {
 
   private toSummary(child: Child): SubagentSummary {
     const end = child.endedAt ?? this.now()
+    const cost = this.childCostUsd(child)
     return {
       id: child.id,
       label: child.label,
       ...(child.agentType ? { agentType: child.agentType } : {}),
       status: child.status,
       durationMs: Math.max(0, Math.round(end - child.startedAt)),
-      ...(child.tokens > 0 ? { costUsd: Math.round(estimateChildCostUsd(child.tokens) * 10_000) / 10_000 } : {}),
+      ...(cost > 0 ? { costUsd: Math.round(cost * 10_000) / 10_000 } : {}),
       summary: sanitizeSubagentText(child.summary),
       untrusted: true,
     }

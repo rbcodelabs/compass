@@ -17,7 +17,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -107,7 +107,7 @@ describe.skipIf(!databaseUrl)("card sort visibility at the route boundary", () =
     } catch {
       throw new Error("Could not prepare the owned local card sort visibility schema")
     }
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(
       injectUpdatedAtExtension
     )
     connection.prisma = prisma

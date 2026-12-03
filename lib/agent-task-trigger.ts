@@ -247,7 +247,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     return { status: "already_running", agentName: runAgent.name, conversationId: existing.id, conversationUrl: conversationUrl(existing.id) }
   }
   // After the in-flight check on purpose: "already running" is the more useful answer when both apply.
-  const usage = await checkAgentUsageLimit(input.actingUserId)
+  const usage = await checkAgentUsageLimit(input.actingUserId, { workspaceId: task.workspaceId })
   if (!usage.allowed) return refused("USER_LIMIT_REACHED", `The task was assigned to ${runAgent.name}, but no run started: ${usage.reason}`, runAgent.name)
   const capped = await checkAgentRunCaps(prisma, runAgent.id)
   if (!capped.allowed) return refused("AGENT_CAP_REACHED", `The task was assigned to ${runAgent.name}, but no run started: ${capped.reason}`, runAgent.name)

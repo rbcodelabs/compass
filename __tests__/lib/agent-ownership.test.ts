@@ -18,6 +18,7 @@ import {
   resetAgentColumnsAvailabilityCache,
   withAgentColumns,
 } from "@/lib/agent-ownership"
+import type { Prisma } from "@prisma/client"
 
 const HOME = "home-ws"
 
@@ -259,7 +260,7 @@ describe("loading, and tolerating an unapplied migration 098", () => {
     it("works with the shape of a real Prisma interactive-transaction client, which still has $transaction", async () => {
       const { PrismaClient } = await import("@prisma/client")
       const { PrismaPg } = await import("@prisma/adapter-pg")
-      const base = new PrismaClient({ adapter: new PrismaPg({ connectionString: "postgres://u:p@127.0.0.1:1/none" }) }) as unknown as {
+      const base = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg({ connectionString: "postgres://u:p@127.0.0.1:1/none" }) }) as unknown as {
         _createItxClient: (transaction: unknown) => Record<string, unknown>
       }
       const itx = base._createItxClient({ kind: "itx", id: "tx-1", payload: {} })

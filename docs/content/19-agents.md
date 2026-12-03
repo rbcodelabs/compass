@@ -302,6 +302,8 @@ A workspace administrator can make the in-app agent run on their own Anthropic a
 
 For operators: every agent run writes one server log line, `agent-run credential source=<label> runId=<id> workspaceId=<id>`, where the label is `platform-api-key`, `workspace-api-key`, `claude-subscription`, `bedrock` or `gateway`. Search the Vercel runtime logs for `agent-run credential source`. The line never contains the key or token, its length or any part of it, and nothing is stored in the database or shown in the app.
 
+For operators: the per-user daily limits are `AGENT_MAX_TURNS_PER_DAY` (default 100) and `AGENT_MAX_COST_USD_PER_DAY` (default 10). A self-hosted deployment running on a Claude subscription (`AGENT_MODEL_PROVIDER=claude-subscription`) has no per-token bill, so set `AGENT_SPEND_CAP_MODE=api-key-only` to stop the dollar cap from applying to subscription turns; turns billed through an API key (the platform key, a workspace's own key, Bedrock or the AI Gateway) keep the cap. `AGENT_SPEND_CAP_MODE=off` never applies the dollar cap; unset (or any other value) keeps it always on. The turn-count cap is not affected by this setting.
+
 ## GitHub access
 
 By default the in-app agent has no shell and cannot reach GitHub. A workspace administrator can change that in **Settings -> Agent GitHub access** by listing the repositories (owner/name, all under one GitHub owner, at most 10) that the Compass GitHub App is installed on.
