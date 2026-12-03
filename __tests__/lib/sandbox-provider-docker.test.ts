@@ -246,7 +246,7 @@ describe("docker sandbox provider: network policy after boot", () => {
 
 describe("docker sandbox provider: lookup, stop and images", () => {
   it("reports a missing sandbox as not found", async () => {
-    const { cli } = fakeCli([(args) => (is("inspect")(args) ? fail(1, "Error: No such container: gone") : undefined)])
+    const { cli } = fakeCli([(args) => (is("inspect")(args) || is("stop")(args) ? fail(1, "Error: No such container: gone") : undefined)])
     const provider = createDockerSandboxProvider({ cli, env: E() })
     const error = await provider.getByName("gone").catch((e) => e)
     expect(error).toBeInstanceOf(DockerSandboxNotFoundError)
