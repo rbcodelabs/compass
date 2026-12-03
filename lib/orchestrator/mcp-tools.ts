@@ -211,9 +211,18 @@ export interface OrchestratorToolDeps {
   pollIntervalMs?: number
 }
 
+// Every threads_* + notify_workspace_orchestrator tool is registered with
+// TOOL_OUTPUT_SCHEMA (lib/mcp-output.ts) as its outputSchema. Per the MCP SDK
+// (see at modelcontextprotocol/sdk validateToolOutput), a tool that declares
+// an outputSchema MUST return a structuredContent that validates against it
+// on every return path, or the SDK rejects the call with an error such as
+// "has an output schema but no structured content was provided". Mirror
+// lib/mcp-output.ts ok()/fail() shape here so that invariant holds too.
 function jsonToolResult(payload: unknown, isError = false) {
+  const text = JSON.stringify(payload, null, 2)
   return {
-    content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }],
+    content: [{ type: "text" as const, text }],
+    structuredContent: { ok: !isError, message: text, data: payload },
     ...(isError ? { isError: true } : {}),
   }
 }
@@ -221,6 +230,7 @@ function jsonToolResult(payload: unknown, isError = false) {
 function textToolResult(text: string, isError = false) {
   return {
     content: [{ type: "text" as const, text }],
+    structuredContent: { ok: !isError, message: text, data: null },
     ...(isError ? { isError: true } : {}),
   }
 }
