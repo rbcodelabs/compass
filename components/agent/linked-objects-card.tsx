@@ -32,23 +32,33 @@ export function LinkedObjectsCard({ items, orgSlug, workspaceSlug }: { items: Co
         Linked objects
         <span className="ml-auto font-normal text-text-subtle tabular-nums">{items.length}</span>
       </header>
-      <ul className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+      <ul className="-mx-2 flex max-h-72 flex-col gap-2 overflow-y-auto px-2 py-1">
         {visible.map((item) => (
           <li key={item.linkId} data-testid="linked-object">
-            <Link href={entityPath({ orgSlug, workspaceSlug, type: URL_TYPE[item.entityType], id: item.entityId })} className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-              <EntityCard
-                interactive
-                className="p-2.5"
-                eyebrow={typeLabel[item.entityType]}
-                title={<span className="line-clamp-2 break-words">{item.title}</span>}
-                status={<Badge variant="secondary">{item.kind === "CREATED" ? "Created" : "Mentioned"}</Badge>}
-              />
-            </Link>
+            <EntityCard
+              interactive
+              className="relative p-2.5 has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-1 has-[:focus-visible]:outline-ring"
+              eyebrow={typeLabel[item.entityType]}
+              title={
+                <Link
+                  href={entityPath({ orgSlug, workspaceSlug, type: URL_TYPE[item.entityType], id: item.entityId })}
+                  className="line-clamp-2 break-words after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none"
+                >
+                  {item.title}
+                </Link>
+              }
+              status={<Badge variant="secondary">{item.kind === "CREATED" ? "Created" : "Mentioned"}</Badge>}
+            />
           </li>
         ))}
       </ul>
       {hidden > 0 && (
-        <button type="button" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded} className="flex items-center gap-1 self-start text-xs text-text-subtle hover:text-text-primary">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex items-center gap-1 self-start rounded text-xs text-text-subtle hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        >
           <ChevronDown className={"size-3.5 transition-transform " + (expanded ? "rotate-180" : "")} aria-hidden="true" />
           {expanded ? "Show less" : "Show all " + items.length}
         </button>

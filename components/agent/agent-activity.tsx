@@ -231,27 +231,27 @@ function ToolStrip({ steps }: { steps: ToolStep[] }) {
   const [open, setOpen] = useState(false)
   const current = [...steps].reverse().find((step) => step.status === "running")
   const failed = steps.filter((step) => step.status === "error").length
-  const dot = current ? "bg-status-warning animate-pulse" : failed ? "bg-status-danger" : "bg-status-success"
+  const dot = current ? "bg-status-warning animate-pulse motion-reduce:animate-none" : failed ? "bg-status-danger" : "bg-status-success"
   return (
-    <div aria-label="Tool calls" className="text-xs text-text-subtle">
+    <section aria-label="Tool calls" className="text-xs text-text-subtle">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 rounded text-left hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded text-left hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
       >
         <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
         <span className={`size-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
-        <span className="shrink-0 text-text-secondary">{summarizeSteps(steps, Boolean(current))}</span>
+        <span className="min-w-0 text-text-secondary">{summarizeSteps(steps, Boolean(current))}</span>
         {failed > 0 && <span className="shrink-0 text-status-danger">· {failed} failed</span>}
-        {current && <span className="min-w-0 truncate text-text-subtle/80">{current.label}{current.detail ? ` · ${current.detail}` : ""}</span>}
+        {current && <span className="min-w-0 flex-1 truncate text-text-subtle/80">{current.label}{current.detail ? ` · ${current.detail}` : ""}</span>}
       </button>
       {open && (
         <ul className="mt-1.5 ml-[7px] flex flex-col gap-1 border-l border-default pl-3">
           {steps.map((step) => <StepRow key={step.id} step={step} />)}
         </ul>
       )}
-    </div>
+    </section>
   )
 }
 

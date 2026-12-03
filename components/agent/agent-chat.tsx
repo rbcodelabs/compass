@@ -1757,7 +1757,7 @@ export function AgentChat({
             )}
             {linkedObjects.length > 0 && (
               <div className="pl-10">
-                <LinkedObjectsCard items={linkedObjects} orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
+                <LinkedObjectsCard key={activeConversationId ?? "none"} items={linkedObjects} orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
               </div>
             )}
             <div ref={bottomRef} />

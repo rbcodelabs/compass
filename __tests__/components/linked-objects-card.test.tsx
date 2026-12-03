@@ -29,7 +29,7 @@ describe("LinkedObjectsCard", () => {
     expect(within(rows[0]).getByText("Created")).toBeInTheDocument()
     expect(within(rows[1]).getByText("Mentioned")).toBeInTheDocument()
     expect(within(rows[1]).getByText("Solution")).toBeInTheDocument()
-    expect(within(rows[0]).getByRole("link")).toHaveAttribute("href", expect.stringContaining("/org/ws/"))
+    expect(within(rows[0]).getByRole("link", { name: "Thing 1", exact: true })).toHaveAttribute("href", expect.stringContaining("/org/ws/"))
     expect(screen.queryByRole("button")).toBeNull()
   })
 
