@@ -201,7 +201,7 @@ describe("visibleLineage (filtered by the SAME scope the reader used)", () => {
 
 describe("parentIdsOf (chat list nesting)", () => {
   it("queries only the given conversations in the given workspace and maps child to parent", async () => {
-    const findMany = vi.fn(async () => [{ fromId: "p", toId: "c" }])
+    const findMany = vi.fn(async (args: { where: Record<string, unknown> }) => (args.where ? [{ fromId: "p", toId: "c" }] : []))
     const out = await parentIdsOf({ entityLink: { findMany } } as never, WS, ["c", "x"])
     expect(out).toEqual({ c: "p" })
     expect(findMany.mock.calls[0][0].where).toMatchObject({ workspaceId: WS, toId: { in: ["c", "x"] } })
