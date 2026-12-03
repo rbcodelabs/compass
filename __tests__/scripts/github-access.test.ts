@@ -19,12 +19,14 @@ import {
   prePushHook,
   prepareBashJail,
   REPOS_DIR,
+  SHARED_BROWSERS_PATH,
   systemGitConfig,
   gitAuthorFromEnv,
   AGENT_GIT_NAME,
   AGENT_GIT_EMAIL,
   type JailRunner,
 } from "../../scripts/agent/github-access"
+import { SHARED_BROWSERS_PATH as BUILD_SHARED_BROWSERS_PATH } from "@/lib/agent-sandbox"
 
 const on = { AGENT_GITHUB_SHELL: "1", GH_TOKEN: "ghs_x", AGENT_GITHUB_REPOS: "rbcodelabs/compass,rbcodelabs/docs" }
 
@@ -286,4 +288,16 @@ describe("pre-push hook (executed against real repositories)", () => {
   })
 
   afterAll(() => rmSync(tmp, { recursive: true, force: true }))
+})
+
+describe("jailed browser path", () => {
+  it("points the jail at the world-readable Chromium the snapshot build installs", () => {
+    // env -i wipes the environment, so Playwright inside the jail would otherwise look in
+    // the empty /home/agentbash/.cache and report a missing executable.
+    expect(buildJailedCommand("true", on)).toContain("PLAYWRIGHT_BROWSERS_PATH=" + SHARED_BROWSERS_PATH)
+  })
+
+  it("agrees with the path lib/agent-sandbox.ts copies the browser to", () => {
+    expect(SHARED_BROWSERS_PATH).toBe(BUILD_SHARED_BROWSERS_PATH)
+  })
 })

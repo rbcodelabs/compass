@@ -122,6 +122,9 @@ export function developerSandboxPrompt(): string {
     `- A shell call must return, so start any long-running process in the background with its output redirected, then check it: ` +
     `\`nohup pnpm dev > /tmp/dev.log 2>&1 &\`, then \`sleep 5; curl -s localhost:3000 | head\` and \`tail /tmp/dev.log\`. Stop what you started before you finish (\`pkill -f <name>\` stops only your own processes).\n` +
     `- PostgreSQL 16 is installed (\`initdb\`, \`pg_ctl\`, \`psql\`). Make your own cluster, for example \`initdb -D /tmp/pgdata --auth=trust -U postgres && pg_ctl -D /tmp/pgdata -o "-c listen_addresses=127.0.0.1 -c unix_socket_directories=/tmp" -l /tmp/pg.log start\`, then use \`postgres://postgres@127.0.0.1:5432/postgres\`. Never point a project at any other database, and never use a database URL found in a repository.\n` +
+    // The path and flags below are pinned to SHARED_BROWSERS_PATH and CHROMIUM_LAUNCH_ARGS (lib/agent-sandbox.ts) by a test.
+    `- A headless Chromium is already installed in \`/opt/ms-playwright\`, and your shell commands run with \`PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright\`. Do NOT run \`playwright install\` or try to download a browser (the download host is not reachable). ` +
+    `Use \`playwright-core\` or your project's Playwright and launch with \`args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]\`. If your Playwright version wants a different Chromium build than the one installed, pass \`executablePath\` pointing at the \`chrome\` binary under \`/opt/ms-playwright/chromium-*/\`. You can screenshot an app you started with it.\n` +
     `- Do not print, echo or write the npm token, and do not publish packages.\n`
   )
 }

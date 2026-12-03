@@ -3,6 +3,7 @@ import { withImportHeartbeat } from "@/lib/workspace-export/heartbeat"
 import { withRetry } from "@/lib/workspace-export/leaf-first"
 import { createHash } from "node:crypto"
 import { NextResponse } from "next/server"
+import { refuseSameSiteWrite } from "@/lib/same-site-write-guard"
 import { auth } from "@/auth"
 import { getArtifactStorage } from "@/lib/artifact-storage"
 import { importProviderIdentity } from "@/lib/workspace-export/provider-identity"
@@ -25,6 +26,9 @@ export const maxDuration = 300
  * Retrying with the same nonce resumes/returns the same import instead of creating a second copy.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ orgSlug: string }> }) {
+  // This path is outside the proxy matcher, so proxy.ts does not see it: apply the same-site write guard here.
+  const sameSiteRefusal = refuseSameSiteWrite(req)
+  if (sameSiteRefusal) return sameSiteRefusal
   const { orgSlug } = await params
   let organizationId: string
   let prisma: Awaited<ReturnType<typeof resolveOrgAdmin>>["prisma"]

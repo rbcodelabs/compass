@@ -218,6 +218,7 @@ class DockerCommandHandle implements CommandHandle {
   }
 }
 
+/** No `exposePort`: the sandbox runs no server answering /tunnel (this provider has no run channel yet). See SandboxHandle.exposePort. */
 class DockerSandboxHandle implements SandboxHandle {
   constructor(
     private readonly cli: ContainerCli,

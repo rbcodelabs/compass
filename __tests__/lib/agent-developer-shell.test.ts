@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { buildAgentEnv } from "@/lib/agent-run-sandbox"
 import { resolveAgentModel } from "@/lib/agent-model"
 import { agentEgressPolicy, developerNpmToken, developerSandboxEnv, githubShellPrompt } from "@/lib/agent-github-access"
+import { CHROMIUM_LAUNCH_ARGS, SHARED_BROWSERS_PATH } from "@/lib/agent-sandbox"
 import { buildJailedCommand, prepareBashJail, JAIL_HOME, type JailRunner } from "../../scripts/agent/github-access"
 import { scrubbedAgentEnv } from "../../scripts/agent/docs-path-guard"
 
@@ -33,6 +34,24 @@ describe("githubShellPrompt", () => {
     expect(prompt).toContain("nohup")
     expect(prompt).toContain("initdb")
     expect(prompt).toContain("never print")
+  })
+})
+
+describe("developer prompt: preinstalled Chromium", () => {
+  it("names the shared browser path the golden build and the jail actually use, and the launch flags", () => {
+    const prompt = githubShellPrompt(repos, true)
+    expect(prompt).toContain(SHARED_BROWSERS_PATH)
+    expect(prompt).toContain(`PLAYWRIGHT_BROWSERS_PATH=${SHARED_BROWSERS_PATH}`)
+    expect(prompt).toContain("playwright install")
+    for (const flag of CHROMIUM_LAUNCH_ARGS) expect(prompt).toContain(`"${flag}"`)
+  })
+
+  it("only claims PLAYWRIGHT_BROWSERS_PATH because the jail really sets it", () => {
+    expect(buildJailedCommand("true", {})).toContain(`PLAYWRIGHT_BROWSERS_PATH=${SHARED_BROWSERS_PATH}`)
+  })
+
+  it("does not tell the standard class about a browser", () => {
+    expect(githubShellPrompt(repos)).not.toContain("playwright")
   })
 })
 
