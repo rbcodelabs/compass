@@ -66,7 +66,7 @@ describe.skipIf(!databaseUrl)("computeOpportunityExportScope", () => {
     const squad = await prisma.squad.create({ data: { workspaceId, name: "Migration Squad" } })
     squadId = squad.id
 
-    const objective = await prisma.objective.create({ data: { workspaceId, title: "Get teams actually using Compass" } })
+    const objective = await prisma.objective.create({ data: { workspaceId: ws.id, title: "Get teams actually using Compass" } })
     objectiveId = objective.id
     const keyResult = await prisma.keyResult.create({ data: { objectiveId, title: "Reach 50 Active Discovery Teams", target: 50 } })
     keyResultId = keyResult.id
@@ -76,9 +76,9 @@ describe.skipIf(!databaseUrl)("computeOpportunityExportScope", () => {
 
     const opportunity = await prisma.opportunity.create({ data: { workspaceId, squadId, title: "Scoped opportunity under test" } })
     opportunityId = opportunity.id
-    const solutionA = await prisma.solution.create({ data: { workspaceId, opportunityId, title: "Solution A" } })
+    const solutionA = await prisma.solution.create({ data: { workspaceId: opportunity.workspaceId, opportunityId, title: "Solution A" } })
     solutionAId = solutionA.id
-    const solutionB = await prisma.solution.create({ data: { workspaceId, opportunityId, title: "Solution B" } })
+    const solutionB = await prisma.solution.create({ data: { workspaceId: opportunity.workspaceId, opportunityId, title: "Solution B" } })
     solutionBId = solutionB.id
     const assumption = await prisma.assumption.create({ data: { workspaceId, solutionId: solutionAId, title: "Riskiest assumption" } })
     assumptionId = assumption.id
@@ -116,7 +116,7 @@ describe.skipIf(!databaseUrl)("computeOpportunityExportScope", () => {
 
     const siblingOpportunity = await prisma.opportunity.create({ data: { workspaceId, title: "Unrelated sibling opportunity" } })
     siblingOpportunityId = siblingOpportunity.id
-    const siblingSolution = await prisma.solution.create({ data: { workspaceId, opportunityId: siblingOpportunityId, title: "Unrelated sibling solution" } })
+    const siblingSolution = await prisma.solution.create({ data: { workspaceId: siblingOpportunity.workspaceId, opportunityId: siblingOpportunityId, title: "Unrelated sibling solution" } })
     siblingSolutionId = siblingSolution.id
   })
 
