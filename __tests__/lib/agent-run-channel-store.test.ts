@@ -106,28 +106,28 @@ describe("reads and run writes", () => {
 })
 
 describe("adoption", () => {
-  it("lists lapsed leases whose run is still queued or running, excluding released rows", async () => {
+  it("lists lapsed leases whose run is still queued or running, oldest first", async () => {
     const prisma = prismaWith(
-      { findMany: vi.fn().mockResolvedValue([{ runId: "r1" }, { runId: "r2" }]) },
-      { findMany: vi.fn().mockResolvedValue([{ id: "r2" }]) },
+      { findMany: vi.fn().mockResolvedValue([{ runId: "r2" }]) },
+      { findMany: vi.fn().mockResolvedValue([{ id: "r1" }, { id: "r2" }]) },
     )
     await expect(createPrismaRunChannelStore(prisma, () => NOW).listAdoptable(5)).resolves.toEqual(["r2"])
+    expect(prisma.agentRun.findMany).toHaveBeenCalledWith({ where: { status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true } })
     expect(prisma.agentRunChannel.findMany).toHaveBeenCalledWith({
-      where: { expiresAt: { gt: new Date(0), lt: NOW } },
+      where: { runId: { in: ["r1", "r2"] }, expiresAt: { lt: NOW } },
       select: { runId: true },
-      take: 20,
-      orderBy: { expiresAt: "desc" },
+      take: 5,
+      orderBy: { expiresAt: "asc" },
     })
-    expect(prisma.agentRun.findMany).toHaveBeenCalledWith({ where: { id: { in: ["r1", "r2"] }, status: { in: ["QUEUED", "RUNNING"] } }, select: { id: true }, take: 5 })
   })
 
-  it("does not look at runs when no lease has lapsed", async () => {
-    const prisma = prismaWith({ findMany: vi.fn().mockResolvedValue([]) })
+  it("does not look at channel leases when no run is queued or running", async () => {
+    const prisma = prismaWith({}, { findMany: vi.fn().mockResolvedValue([]) })
     await expect(createPrismaRunChannelStore(prisma, () => NOW).listAdoptable(5)).resolves.toEqual([])
-    expect(prisma.agentRun.findMany).not.toHaveBeenCalled()
+    expect(prisma.agentRunChannel.findMany).not.toHaveBeenCalled()
   })
 
-  it("does not let >40 released terminal rows starve an orphaned live run", async () => {
+  it("makes a released live run immediately adoptable and prevents >40 released terminal rows from starving an orphaned live run", async () => {
     type ChannelRow = { runId: string; ownerId: string; epoch: number; expiresAt: Date }
     const channels = new Map<string, ChannelRow>()
     const runs = new Map<string, { id: string; status: string }>()
@@ -154,11 +154,12 @@ describe("adoption", () => {
           return { count: 1 }
         }),
         findMany: vi.fn(async ({ where, take, orderBy }: Any) => {
+          const ids = where?.runId?.in ? new Set<string>(where.runId.in) : null
           const gt: Date | undefined = where?.expiresAt?.gt
           const lt: Date | undefined = where?.expiresAt?.lt
           const dir = orderBy?.expiresAt === "desc" ? -1 : 1
           return [...channels.values()]
-            .filter((row) => (gt ? row.expiresAt > gt : true) && (lt ? row.expiresAt < lt : true))
+            .filter((row) => (ids ? ids.has(row.runId) : true) && (gt ? row.expiresAt > gt : true) && (lt ? row.expiresAt < lt : true))
             .sort((a, b) => (a.expiresAt.getTime() - b.expiresAt.getTime()) * dir)
             .slice(0, take)
             .map((row) => ({ runId: row.runId }))
@@ -166,12 +167,12 @@ describe("adoption", () => {
       },
       agentRun: {
         findMany: vi.fn(async ({ where, take }: Any) => {
-          const ids = new Set<string>(where.id.in)
+          const ids = where?.id?.in ? new Set<string>(where.id.in) : null
           const statuses = new Set<string>(where.status.in)
-          return [...runs.values()]
-            .filter((run) => ids.has(run.id) && statuses.has(run.status))
-            .slice(0, take)
+          const matched = [...runs.values()]
+            .filter((run) => (ids ? ids.has(run.id) : true) && statuses.has(run.status))
             .map((run) => ({ id: run.id }))
+          return take !== undefined ? matched.slice(0, take) : matched
         }),
       },
     } as Any
@@ -187,12 +188,20 @@ describe("adoption", () => {
       await store.release(id, "container-a", claimed!.epoch)
     }
 
-    // 1 genuinely orphaned live run whose lease expires before NOW.
+    // Case 1: A live RUNNING run whose lease was explicitly released is adoptable at once.
+    const releasedLiveId = "released-live-run"
+    runs.set(releasedLiveId, { id: releasedLiveId, status: "RUNNING" })
+    const liveClaim = await store.claim(releasedLiveId, "shutting-down", 45_000)
+    expect(await store.listAdoptable(10)).toEqual([])
+    await store.release(releasedLiveId, "shutting-down", liveClaim!.epoch)
+    expect(await store.listAdoptable(10)).toEqual([releasedLiveId])
+
+    // Case 2: An orphaned live RUNNING run whose lease lapsed naturally is also returned (not starved by the 50 released terminal rows).
     const orphanId = "orphan-live-run"
     runs.set(orphanId, { id: orphanId, status: "RUNNING" })
     await store.claim(orphanId, "dead-container", 30_000)
 
     clock = NOW
-    await expect(store.listAdoptable(10)).resolves.toEqual([orphanId])
+    await expect(store.listAdoptable(10)).resolves.toEqual([releasedLiveId, orphanId])
   })
 })
