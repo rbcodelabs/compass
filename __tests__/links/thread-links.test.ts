@@ -144,8 +144,11 @@ describe("writers", () => {
   })
 })
 
-describe("visibleLineage (access-filtered)", () => {
+describe("visibleLineage (filtered by the SAME scope the reader used)", () => {
   const OTHER = "99999999-9999-4999-8999-999999999999"
+  const personScope = { workspaceId: WS, workspace: { members: { some: { userId: OTHER } } }, interviewProcessingJson: null }
+  const workspaceOnlyScope = { workspaceId: WS, visibility: "WORKSPACE", interviewProcessingJson: null }
+  const idsOf = (where: Record<string, unknown>) => ((where.AND as { id?: { in: string[] } }[]).find((part) => part.id)!.id as { in: string[] }).in
   const prismaFor = (pairs: [string, string][], visible: string[]) => {
     return {
       entityLink: {
@@ -156,24 +159,38 @@ describe("visibleLineage (access-filtered)", () => {
         findMany: vi.fn(async ({ where }: { where: { fromId: string } }) => pairs.filter(([parent]) => parent === where.fromId).map(([, child]) => ({ toId: child }))),
       },
       agentConversation: {
-        findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => ((where.id as { in: string[] }).in).filter((id) => visible.includes(id)).map((id) => ({ id, title: "T-" + id }))),
+        findMany: vi.fn(async ({ where }: { where: Record<string, unknown> }) => idsOf(where).filter((id) => visible.includes(id)).map((id) => ({ id, title: "T-" + id }))),
       },
       agentRun: { findMany: vi.fn(async () => []) },
     }
   }
 
-  it("applies the viewer access predicate (workspace membership, interview exclusion) to parent and children", async () => {
+  it("applies the caller's scope (a person's access rules, interview exclusion) to parent and children, composed with the id filter", async () => {
     const db = prismaFor([["p", "c"]], ["p", "c"])
-    await visibleLineage(db as never, { workspaceId: WS, userId: OTHER, conversationId: "c" })
-    const where = db.agentConversation.findMany.mock.calls[0][0].where as Record<string, unknown>
-    expect(where.workspace).toEqual({ members: { some: { userId: OTHER } } })
-    expect(where.workspaceId).toBe(WS)
-    expect(where.interviewProcessingJson).toBeNull()
+    await visibleLineage(db as never, { workspaceId: WS, conversationId: "c", visibleWhere: personScope })
+    const where = db.agentConversation.findMany.mock.calls[0][0].where as { AND: unknown[] }
+    expect(where.AND[0]).toEqual(personScope)
+    expect(idsOf(where as never).sort()).toEqual(["p"])
+  })
+
+  it("an agent turn's workspace-only scope is applied too: a private parent or child is never named", async () => {
+    const db = prismaFor([["p", "c"], ["c", "k1"]], [])
+    const lineage = await visibleLineage(db as never, { workspaceId: WS, conversationId: "c", visibleWhere: workspaceOnlyScope })
+    expect(lineage).toEqual({ parent: null, children: [] })
+    expect((db.agentConversation.findMany.mock.calls[0][0].where as { AND: unknown[] }).AND[0]).toEqual(workspaceOnlyScope)
+  })
+
+  it("does not let the scope's own AND clauses be overwritten", async () => {
+    const db = prismaFor([["p", "c"]], ["p"])
+    const scope = { workspaceId: WS, AND: [{ archivedAt: null }] }
+    const lineage = await visibleLineage(db as never, { workspaceId: WS, conversationId: "c", visibleWhere: scope })
+    expect(lineage.parent?.id).toBe("p")
+    expect((db.agentConversation.findMany.mock.calls[0][0].where as { AND: unknown[] }).AND[0]).toEqual(scope)
   })
 
   it("leaves out, never names, a parent or child the viewer cannot open", async () => {
     const db = prismaFor([["p", "c"], ["c", "k1"], ["c", "k2"]], ["c", "k1"])
-    const lineage = await visibleLineage(db as never, { workspaceId: WS, userId: OTHER, conversationId: "c" })
+    const lineage = await visibleLineage(db as never, { workspaceId: WS, conversationId: "c", visibleWhere: personScope })
     expect(lineage.parent).toBeNull()
     expect(lineage.children.map((child) => child.id)).toEqual(["k1"])
     expect(JSON.stringify(lineage)).not.toContain("k2")

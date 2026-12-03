@@ -22,7 +22,7 @@ const mockPrisma = {
   agentConversation: { findMany: vi.fn(), findFirst: vi.fn() },
   agentMessage: { findMany: vi.fn() },
   entityLink: { findMany: vi.fn(), findFirst: vi.fn(), count: vi.fn() },
-  agentRun: { findMany: vi.fn() },
+  agentRun: { findMany: vi.fn(), findFirst: vi.fn() },
 }
 vi.mock("@/lib/db", () => ({ default: () => mockPrisma }))
 
@@ -197,7 +197,87 @@ describe("thread lineage in the read tools", () => {
     expect(data.thread.children).toEqual([{ id: CHILD, title: "Child", status: "RUNNING" }])
     expect(result.structuredContent.message).toContain("Spawned from: Root")
     expect(result.structuredContent.message).not.toContain(HIDDEN)
+    // The lineage filter is the reader's own scope (a person's access rules here) composed with the ids, never replaced by them.
     const where = mockPrisma.agentConversation.findMany.mock.calls[0][0].where
-    expect(where.workspace).toEqual({ members: { some: { userId: USER } } })
+    expect(where.AND[0].workspace).toEqual({ members: { some: { userId: USER } } })
+    expect(where.AND[0].interviewProcessingJson).toBeNull()
+  })
+
+  it("an agent turn's lineage uses the workspace-only scope, so a private parent or child is never named to it", async () => {
+    actor.get.mockReturnValue({ userId: USER, purpose: "AGENT_TURN", agentRunId: "run-1" })
+    mockPrisma.agentConversation.findFirst.mockResolvedValue({ id: THREAD, title: "Shared", userId: USER })
+    mockPrisma.agentMessage.findMany.mockResolvedValue([])
+    mockPrisma.entityLink.findFirst.mockResolvedValue({ fromId: "55555555-5555-4555-8555-555555555555" })
+    mockPrisma.entityLink.findMany.mockResolvedValue([])
+    mockPrisma.agentRun.findFirst.mockResolvedValue(null)
+    mockPrisma.agentConversation.findMany.mockResolvedValue([])
+    const result = await readAgentThread({ workspaceId: WS, threadId: THREAD })
+    expect(result.structuredContent.ok).toBe(true)
+    const where = mockPrisma.agentConversation.findMany.mock.calls[0][0].where
+    expect(where.AND[0]).toEqual({ workspaceId: WS, visibility: "WORKSPACE", interviewProcessingJson: null })
+    expect((result.structuredContent.data as { thread: { parent: unknown } }).thread.parent).toBeNull()
+  })
+})
+
+describe("an agent turn reading the threads it started itself", () => {
+  const RUN = "88888888-8888-4888-8888-888888888888"
+  const PARENT_CONVERSATION = "55555555-5555-4555-8555-555555555555"
+  const MINE = "66666666-6666-4666-8666-666666666666"
+  const agentTurn = () => actor.get.mockReturnValue({ userId: USER, purpose: "AGENT_TURN", agentId: null, agentRunId: RUN })
+
+  it("may read a private thread its own run started, scoped to this run's conversation, this workspace and this person", async () => {
+    agentTurn()
+    mockPrisma.agentRun.findFirst.mockResolvedValue({ conversationId: PARENT_CONVERSATION })
+    mockPrisma.entityLink.findMany.mockResolvedValue([{ toId: MINE }])
+    mockPrisma.agentConversation.findFirst.mockResolvedValue({ id: MINE, title: "Child", userId: USER })
+    mockPrisma.agentMessage.findMany.mockResolvedValue([])
+    const result = await readAgentThread({ workspaceId: WS, threadId: MINE })
+    expect(result.structuredContent.ok).toBe(true)
+    expect(mockPrisma.agentRun.findFirst).toHaveBeenCalledWith({ where: { id: RUN, workspaceId: WS, userId: USER }, select: { conversationId: true } })
+    const where = mockPrisma.agentConversation.findFirst.mock.calls[0][0].where
+    expect(where).toEqual({ id: MINE, workspaceId: WS, interviewProcessingJson: null, OR: [{ visibility: "WORKSPACE" }, { id: { in: [MINE] }, userId: USER }] })
+    expect(mockPrisma.entityLink.findMany.mock.calls[0][0].where).toMatchObject({ workspaceId: WS, linkType: "AGENT_THREAD_SPAWNED", fromId: PARENT_CONVERSATION })
+  })
+
+  it("gets nothing extra when it started no threads: the filter is exactly the workspace-only one", async () => {
+    agentTurn()
+    mockPrisma.agentRun.findFirst.mockResolvedValue({ conversationId: PARENT_CONVERSATION })
+    mockPrisma.entityLink.findMany.mockResolvedValue([])
+    mockPrisma.agentConversation.findFirst.mockResolvedValue(null)
+    const result = await readAgentThread({ workspaceId: WS, threadId: THREAD })
+    expect(result.structuredContent.ok).toBe(false)
+    expect(mockPrisma.agentConversation.findFirst.mock.calls[0][0].where).toEqual({ id: THREAD, workspaceId: WS, visibility: "WORKSPACE", interviewProcessingJson: null })
+  })
+
+  it("gets nothing extra when the run is not this person's or this workspace's (the run lookup finds none)", async () => {
+    agentTurn()
+    mockPrisma.agentRun.findFirst.mockResolvedValue(null)
+    mockPrisma.agentConversation.findFirst.mockResolvedValue(null)
+    const result = await readAgentThread({ workspaceId: WS, threadId: MINE })
+    expect(result.structuredContent.ok).toBe(false)
+    expect(mockPrisma.entityLink.findMany).not.toHaveBeenCalled()
+    expect(mockPrisma.agentConversation.findFirst.mock.calls[0][0].where).toEqual({ id: MINE, workspaceId: WS, visibility: "WORKSPACE", interviewProcessingJson: null })
+  })
+
+  it("applies only to an agent turn with a run: a person, or a turn with no run id, gets no extra ids", async () => {
+    for (const a of [{ userId: USER, purpose: "USER" }, { userId: USER, purpose: "AGENT_TURN" }]) {
+      actor.get.mockReturnValue(a)
+      mockPrisma.agentConversation.findFirst.mockResolvedValue(null)
+      await readAgentThread({ workspaceId: WS, threadId: MINE })
+    }
+    expect(mockPrisma.agentRun.findFirst).not.toHaveBeenCalled()
+  })
+
+  it("list includes the thread the run started, and nothing else private", async () => {
+    agentTurn()
+    mockPrisma.agentRun.findFirst.mockResolvedValue({ conversationId: PARENT_CONVERSATION })
+    mockPrisma.entityLink.findMany.mockResolvedValue([{ toId: MINE }])
+    mockPrisma.agentConversation.findMany.mockResolvedValue([])
+    await listAgentThreads({ workspaceId: WS })
+    expect(mockPrisma.agentConversation.findMany.mock.calls[0][0].where).toEqual({
+      workspaceId: WS,
+      interviewProcessingJson: null,
+      OR: [{ visibility: "WORKSPACE" }, { id: { in: [MINE] }, userId: USER }],
+    })
   })
 })
