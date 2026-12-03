@@ -207,7 +207,7 @@ export function sandboxPackageJson(): string {
  */
 function snapshotRecipe(): string {
   return JSON.stringify({
-    recipeVersion: 3,
+    recipeVersion: 4,
     runtime: SANDBOX_RUNTIME,
     ghCli: GH_CLI,
     packageJson: sandboxPackageJson(),
@@ -229,6 +229,32 @@ function snapshotRecipe(): string {
 export function computeDepsFingerprint(): string {
   return createHash("sha256").update(snapshotRecipe()).digest("hex")
 }
+
+/**
+ * World-readable home for the baked Chromium. The npm install hook writes the
+ * browser under the BUILD user's home (mode 700), which the unprivileged
+ * agentbash Bash jail cannot read, and the jail's own default cache
+ * (/home/agentbash/.cache/ms-playwright) is empty. So the build copies the
+ * browser here and the jail is pointed at it via PLAYWRIGHT_BROWSERS_PATH
+ * (scripts/agent/github-access.ts SHARED_BROWSERS_PATH, kept equal by a test).
+ * Host-side capture runs as the build user and keeps using the default cache.
+ */
+export const SHARED_BROWSERS_PATH = "/opt/ms-playwright"
+
+/**
+ * Copy the browser cache somewhere every user can read, then prove an unrelated
+ * user can see the binary. `set -e` plus `pipefail` makes a missing cache or an
+ * unreadable copy fail the build rather than ship a snapshot the jail cannot use.
+ */
+const SHARE_BROWSER_SCRIPT = [
+  "set -eo pipefail",
+  "test -d ~/.cache/ms-playwright",
+  "sudo mkdir -p " + SHARED_BROWSERS_PATH,
+  "sudo cp -a ~/.cache/ms-playwright/. " + SHARED_BROWSERS_PATH + "/",
+  "sudo chmod -R a+rX " + SHARED_BROWSERS_PATH,
+  "sudo -n -u nobody find " + SHARED_BROWSERS_PATH + " -type f -name chrome -perm -u+x | grep -q .",
+  "echo shared browser is readable by other users",
+].join("\n")
 
 /** Written, run, and deleted during the build; never part of the snapshot. */
 const BROWSER_SMOKE_PATH = "browser-smoke.mjs"
@@ -384,12 +410,18 @@ export async function buildGoldenSnapshot(opts?: {
       await runStep(sandbox, "trim", { cmd: "sh", args: ["-c", DOCKER_IMAGE_TRIM_SCRIPT], sudo: true }, emit)
     }
 
+    emit("copying Chromium to " + SHARED_BROWSERS_PATH + " so the Bash jail user can read it...")
+    await runStep(sandbox, "share-browser", { cmd: "bash", args: ["-c", SHARE_BROWSER_SCRIPT] }, emit)
+
     emit("smoke-checking Chromium before snapshotting...")
     const smokeStart = Date.now()
     const smokeOutput = await runBrowserSmokeCheck(sandbox, "smoke", emit)
     const smokeMs = Date.now() - smokeStart
     const browserVersion = parseBrowserVersion(smokeOutput)
     emit(`Chromium works: version ${browserVersion} (${smokeMs}ms)`)
+
+    emit("smoke-checking the shared browser copy (the path the Bash jail uses)...")
+    emit(await runBrowserSmokeCheck(sandbox, "smoke-shared", emit, SHARED_BROWSERS_PATH))
 
     emit("smoke-checking opencode before snapshotting...")
     emit(await runOpencodeSmokeCheck(sandbox, "opencode-smoke", emit))
@@ -438,10 +470,14 @@ export async function buildGoldenSnapshot(opts?: {
 async function runBrowserSmokeCheck(
   sandbox: SandboxHandle,
   label: string,
-  emit: (line: string) => void
+  emit: (line: string) => void,
+  browsersPath?: string
 ): Promise<string> {
   await sandbox.writeFiles([{ path: BROWSER_SMOKE_PATH, content: BROWSER_SMOKE_SCRIPT }])
-  return runStep(sandbox, label, { cmd: "node", args: [BROWSER_SMOKE_PATH] }, emit)
+  // With a path, run through env so PLAYWRIGHT_BROWSERS_PATH is set for this launch only.
+  return browsersPath
+    ? runStep(sandbox, label, { cmd: "env", args: ["PLAYWRIGHT_BROWSERS_PATH=" + browsersPath, "node", BROWSER_SMOKE_PATH] }, emit)
+    : runStep(sandbox, label, { cmd: "node", args: [BROWSER_SMOKE_PATH] }, emit)
 }
 
 async function runOpencodeSmokeCheck(
@@ -466,6 +502,7 @@ async function verifySnapshotBrowser(
   const sandbox = await bootSandboxFromSnapshot(snapshotId, { timeoutMs: 2 * 60_000 })
   try {
     await runBrowserSmokeCheck(sandbox, "verify", emit)
+    await runBrowserSmokeCheck(sandbox, "verify-shared", emit, SHARED_BROWSERS_PATH)
     await runOpencodeSmokeCheck(sandbox, "verify-opencode", emit)
   } catch (error) {
     throw new Error(
