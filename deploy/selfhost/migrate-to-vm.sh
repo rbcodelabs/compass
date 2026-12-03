@@ -171,10 +171,12 @@ else
 fi
 
 say "8. Sign-in and one real agent turn on the VM"
-if [ "$DRY" = 1 ]; then dry "bin/e2e-turn.sh on the VM: LAN sign-in, POST /api/agent/turn 'reply with the single word ok', require SUCCEEDED and a stored reply"
+if [ "$DRY" = 1 ]; then dry "bin/e2e-turn.sh on the VM: LAN sign-in, POST /api/agent/turn 'reply with the single word ok' (SUCCEEDED + stored reply), then a second turn that calls the Compass list_opportunities tool (reply must mention opportunities, no MCP/OAuth errors in the app log)"
 elif [ "$AGENT_TURN" = 0 ]; then echo "skipped (--no-agent-turn): the VM is NOT yet proven end to end"
 else
   dst '~/compass-lan-test/bin/e2e-turn.sh "reply with the single word ok"' | tee "$WORK/turn.txt" || rollback "the agent turn did not succeed on the VM (see output above)"
+  echo "-- second turn: Compass tools through the in-app MCP endpoint"
+  dst "~/compass-lan-test/bin/e2e-turn.sh --expect 'opportunit' 'Call the Compass list_opportunities tool for this workspace and tell me exactly what it returned, including any error text.'" | tee -a "$WORK/turn.txt" || rollback "the Compass-tools turn did not succeed on the VM (see output above)"
 fi
 
 say "9. Report"
