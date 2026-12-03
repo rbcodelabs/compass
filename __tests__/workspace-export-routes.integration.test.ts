@@ -3,7 +3,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { unzipSync, zipSync } from "fflate"
@@ -46,7 +46,7 @@ describe.skipIf(!databaseUrl)("workspace export/import routes", () => {
     await pool.query(`CREATE SCHEMA "${schema}"`)
     url.searchParams.set("schema", schema)
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], { stdio: "pipe", timeout: 120_000 })
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
     connection.schema = schema
     await pool.query(`CREATE TABLE "${schema}".workspace_import_operations (
       workspace_id uuid PRIMARY KEY, attempt_id uuid NOT NULL, organization_id uuid NOT NULL,

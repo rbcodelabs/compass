@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
@@ -80,7 +80,7 @@ describe.skipIf(!databaseUrl)("tool approval core (real PostgreSQL)", () => {
     created = true
     url.searchParams.set("schema", schema)
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], { stdio: "pipe", timeout: 120_000 })
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
     connection.prisma = prisma
     orgSlug = `ta-${randomUUID().slice(0, 8)}`
     const org = await prisma.organization.create({ data: { slug: orgSlug, name: "Tool Approval Org" } })

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { Pool } from "pg";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import type { AppPrismaClient } from "@/lib/db";
 import { injectUpdatedAtExtension } from "@/lib/prisma-updated-at";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -38,7 +38,7 @@ describe.skipIf(!databaseUrl)("real PostgreSQL preview lifecycle (not DSQL isola
     await pool.query(`CREATE SCHEMA "${schema}"`);
     url.searchParams.set("schema", schema);
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], { encoding: "utf8", stdio: "pipe", timeout: 60_000 });
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension);
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension);
     vi.stubEnv("VERCEL_ENV", "preview"); vi.stubEnv("PREVIEW_AUTOMATION_ENABLED", "1"); vi.stubEnv("VERCEL_DEPLOYMENT_ID", deploymentId); vi.stubEnv("VERCEL_URL", "qa-integration.vercel.app");
     console.info(`QA-only PostgreSQL schema: ${schema}`);
   }, 90_000);

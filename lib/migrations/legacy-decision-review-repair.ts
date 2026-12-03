@@ -1,5 +1,5 @@
 import { PrismaPg } from "@prisma/adapter-pg"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import type { Pool } from "pg"
 import { createInspectionPool, type InspectionPoolFactory } from "@/lib/migrations/inspection-pool"
 import manifestJson from "./048-legacy-decision-review-repair-manifest.json"
@@ -24,7 +24,7 @@ export type LegacyDecisionReviewRepairReport = {
 
 function createClient(pool: Pool, schema: string) {
   const adapter = new PrismaPg(pool, { schema, disposeExternalPool: false })
-  return new PrismaClient({ adapter })
+  return new PrismaClient<Prisma.PrismaClientOptions>({ adapter })
 }
 
 function summarize(

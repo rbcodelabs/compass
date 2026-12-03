@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { execFileSync } from "node:child_process"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -74,7 +74,7 @@ describe.skipIf(!databaseUrl)("conversation archive (real PostgreSQL)", () => {
     created = true
     url.searchParams.set("schema", schema)
     execFileSync("pnpm", ["exec", "prisma", "db", "push", "--url", url.toString()], { stdio: "pipe", timeout: 180_000 })
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(injectUpdatedAtExtension) as unknown as AppPrismaClient
     connection.prisma = prisma
     const org = await prisma.organization.create({ data: { slug: `ca-${randomUUID().slice(0, 8)}`, name: "Conversation Archive" } })
     workspaceId = (await prisma.workspace.create({ data: { organizationId: org.id, slug: "ca", name: "CA" } })).id

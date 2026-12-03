@@ -31,7 +31,7 @@ import {
 } from "@/lib/agent-sandbox"
 
 const EXPECTED_DEPS_FINGERPRINT =
-  "f03a879b6392f248568c6cb49550960be6bcd5e284fb2369907535c714421a46"
+  "a7164da93209c42f00505e29311667a36d16226160197579dabaf46c129ec3d0"
 
 describe("sandbox deps fingerprint drift guard", () => {
   it("matches the pinned fingerprint (update + rebuild the snapshot if this fails)", () => {

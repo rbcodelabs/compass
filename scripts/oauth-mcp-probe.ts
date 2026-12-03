@@ -54,7 +54,7 @@
  * server's own predicate went unverified rather than reporting a pass.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import { Pool } from "pg"
 import { getActiveSchema } from "../lib/schema.ts"
@@ -217,7 +217,7 @@ type Db = { prisma: PrismaClient; close: () => Promise<void> }
 function openDatabase(): Db | null {
   if (!process.env.DATABASE_URL) return null
   const pool = new Pool({ connectionString: process.env.DATABASE_URL })
-  const prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema: getActiveSchema() }) })
+  const prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema: getActiveSchema() }) })
   return { prisma, close: async () => void (await prisma.$disconnect()) }
 }
 
