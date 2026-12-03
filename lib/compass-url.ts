@@ -1,5 +1,6 @@
 import { compassEnv } from "@/lib/runtime-env"
 import { entityPath, type EntityLinkInput } from "@/lib/entity-links"
+import { lanSigninStatus } from "@/lib/lan-signin"
 
 /**
  * Thrown when the deployment origin can't be determined because required
@@ -13,7 +14,7 @@ import { entityPath, type EntityLinkInput } from "@/lib/entity-links"
  */
 export class CompassUrlNotConfiguredError extends Error {}
 
-function parseTrustedOrigin(raw: string, allowLocalhost: boolean): URL {
+function parseTrustedOrigin(raw: string, allowLocalhost: boolean, allowPrivateHttp = false): URL {
   let url: URL
   try {
     url = new URL(raw)
@@ -21,9 +22,29 @@ function parseTrustedOrigin(raw: string, allowLocalhost: boolean): URL {
     throw new Error("Compass app URL is invalid.")
   }
   const localhost = allowLocalhost && url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname)
-  if (url.protocol !== "https:" && !localhost) throw new Error("Compass app URL must use HTTPS (except local development).")
+  if (url.protocol !== "https:" && !localhost && !allowPrivateHttp) throw new Error("Compass app URL must use HTTPS (except local development).")
   if (url.username || url.password) throw new Error("Compass app URL is invalid.")
   return url
+}
+
+/**
+ * Plain HTTP is accepted for the trusted origin only on a self-hosted LAN deployment: LAN sign-in (lib/lan-signin.ts) is fully enabled,
+ * which already requires no Vercel/managed-database markers, an explicit non-preview COMPASS_ENV and a private/LAN app host, and the
+ * configured URL is that same origin. Vercel and every other production deployment keep the HTTPS requirement.
+ */
+function lanHttpAllowed(configured: string): boolean {
+  const status = lanSigninStatus()
+  if (!status.enabled) return false
+  try {
+    return new URL(configured).origin === status.appUrl.origin
+  } catch {
+    return false
+  }
+}
+
+/** True for the http private-host origin of a fully enabled self-hosted LAN deployment (see lanHttpAllowed); false everywhere else. */
+export function isLanHttpOrigin(origin: string): boolean {
+  return lanHttpAllowed(origin)
 }
 
 function parseVercelOrigin(raw: string): URL {
@@ -45,7 +66,7 @@ export function trustedCompassBaseUrl(): URL {
   }
 
   if (compassEnv() === "production") {
-    if (process.env.NEXT_PUBLIC_APP_URL) return parseTrustedOrigin(process.env.NEXT_PUBLIC_APP_URL, false)
+    if (process.env.NEXT_PUBLIC_APP_URL) return parseTrustedOrigin(process.env.NEXT_PUBLIC_APP_URL, false, lanHttpAllowed(process.env.NEXT_PUBLIC_APP_URL))
     // Deliberately no fallback to VERCEL_PROJECT_PRODUCTION_URL: that host sits
     // behind Vercel's deployment-protection SSO wall, so silently building a
     // link on it hands a human (or a research participant, or a voice-callback
