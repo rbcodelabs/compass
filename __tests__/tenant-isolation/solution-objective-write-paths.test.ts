@@ -463,6 +463,7 @@ const KNOWN_RAW_INSERT_SITES: Record<string, number> = {
   "e2e/functional/specs/panel-header-actions.spec.ts": 2, // one objective and one solution for the synthetic workspace, each listing workspace_id
   "e2e/functional/specs/key-result-link-dialog.spec.ts": 2, // one objective and one solution fixture for the Key Result link dialog, each listing workspace_id
   "e2e/functional/specs/okr-hierarchy-links.spec.ts": 2, // a cycle objective and a cycle-less one for the synthetic workspace, each listing workspace_id
+  "e2e/functional/specs/linked-relations-read-only.spec.ts": 2, // a workspace-scoped objective pair for the read-only viewer, each listing workspace_id
   "e2e/functional/specs/opportunity-linked-relations.spec.ts": 1, // one objective for the synthetic workspace, listing workspace_id
   "e2e/functional/specs/link-authoring.spec.ts": 2, // one objective and one solution for the synthetic workspace, each listing workspace_id
   "e2e/functional/specs/kanban-mobile-scroll.spec.ts": 2, // 1 literal solutions insert + 1 allow-listed dynamic (board.table)
