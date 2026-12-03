@@ -8,6 +8,7 @@ import {
 } from "@/lib/sandbox-provider-docker"
 import { reapStoppedSandboxContainers } from "@/lib/sandbox-provider-select"
 
+const E = (values: Record<string, string> = {}) => values as NodeJS.ProcessEnv
 const NOW = new Date("2026-12-03T12:00:00Z")
 const DAY = 24 * 60 * 60_000
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString()
@@ -56,7 +57,7 @@ function runtime(boxes: Box[]) {
 
 const reap = (boxes: Box[], extra: Parameters<typeof reapStoppedConversationContainers>[0] = {}) => {
   const rt = runtime(boxes)
-  return reapStoppedConversationContainers({ cli: rt.cli, env: {}, now: NOW, log: () => {}, ...extra }).then((result) => ({ result, ...rt }))
+  return reapStoppedConversationContainers({ cli: rt.cli, env: E(), now: NOW, log: () => {}, ...extra }).then((result) => ({ result, ...rt }))
 }
 
 describe("docker container reaper", () => {
@@ -102,20 +103,20 @@ describe("docker container reaper", () => {
   it("is idempotent: a second pass finds nothing left, and a box that vanishes mid-pass is not an error", async () => {
     const boxes = [conv("old", "exited", 10)]
     const first = runtime(boxes)
-    await reapStoppedConversationContainers({ cli: first.cli, env: {}, now: NOW, log: () => {} })
+    await reapStoppedConversationContainers({ cli: first.cli, env: E(), now: NOW, log: () => {} })
     boxes.splice(0, boxes.length)
-    const again = await reapStoppedConversationContainers({ cli: first.cli, env: {}, now: NOW, log: () => {} })
+    const again = await reapStoppedConversationContainers({ cli: first.cli, env: E(), now: NOW, log: () => {} })
     expect(again).toEqual({ examined: 0, removed: [], failed: [] })
 
     const gone: ContainerCli = async (args) => (args[0] === "ps" ? ok("ghost\n") : fail(1, "Error: No such object"))
-    expect(await reapStoppedConversationContainers({ cli: gone, env: {}, now: NOW, log: () => {} })).toEqual({ examined: 0, removed: [], failed: [] })
+    expect(await reapStoppedConversationContainers({ cli: gone, env: E(), now: NOW, log: () => {} })).toEqual({ examined: 0, removed: [], failed: [] })
   })
 
   it("reports a failed removal and carries on with the rest", async () => {
     const boxes = [conv("a", "exited", 9), conv("b", "exited", 9)]
     const rt = runtime(boxes)
     const cli: ContainerCli = async (args) => (args[0] === "rm" && args[2].endsWith("-a") ? fail(1, "device busy") : rt.cli(args))
-    const result = await reapStoppedConversationContainers({ cli, env: {}, now: NOW, log: () => {} })
+    const result = await reapStoppedConversationContainers({ cli, env: E(), now: NOW, log: () => {} })
     expect(result.removed.map((r) => r.container)).toEqual(["compass-agent-conv-b"])
     expect(result.failed).toEqual([{ container: "compass-agent-conv-a", error: expect.stringContaining("device busy") }])
   })
@@ -137,32 +138,32 @@ describe("docker container reaper", () => {
   })
 
   it("surfaces a failing listing instead of pretending nothing was due", async () => {
-    await expect(reapStoppedConversationContainers({ cli: async () => fail(125, "cannot connect to runtime"), env: {}, now: NOW })).rejects.toThrow(/list sandbox containers failed/)
+    await expect(reapStoppedConversationContainers({ cli: async () => fail(125, "cannot connect to runtime"), env: E(), now: NOW })).rejects.toThrow(/list sandbox containers failed/)
   })
 })
 
 describe("docker container reaper: retention setting", () => {
   it("defaults to 7 days and accepts a positive number of days; bad values fall back", () => {
     expect(DOCKER_CONTAINER_RETENTION_MS).toBe(7 * DAY)
-    expect(dockerContainerRetentionMs({})).toBe(7 * DAY)
-    expect(dockerContainerRetentionMs({ AGENT_SANDBOX_DOCKER_RETENTION_DAYS: "2" } as NodeJS.ProcessEnv)).toBe(2 * DAY)
-    for (const bad of ["", "0", "-3", "abc", "NaN"]) expect(dockerContainerRetentionMs({ AGENT_SANDBOX_DOCKER_RETENTION_DAYS: bad } as NodeJS.ProcessEnv)).toBe(7 * DAY)
+    expect(dockerContainerRetentionMs(E())).toBe(7 * DAY)
+    expect(dockerContainerRetentionMs(E({ AGENT_SANDBOX_DOCKER_RETENTION_DAYS: "2" }))).toBe(2 * DAY)
+    for (const bad of ["", "0", "-3", "abc", "NaN"]) expect(dockerContainerRetentionMs(E({ AGENT_SANDBOX_DOCKER_RETENTION_DAYS: bad }))).toBe(7 * DAY)
   })
 
   it("uses the configured age", async () => {
-    const { removed } = await reap([conv("three", "exited", 3)], { retentionMs: undefined, env: { AGENT_SANDBOX_DOCKER_RETENTION_DAYS: "2" } as NodeJS.ProcessEnv })
+    const { removed } = await reap([conv("three", "exited", 3)], { retentionMs: undefined, env: E({ AGENT_SANDBOX_DOCKER_RETENTION_DAYS: "2" }) })
     expect(removed).toEqual(["compass-agent-conv-three"])
   })
 })
 
 describe("reapStoppedSandboxContainers (provider gate)", () => {
   it("is inert for the Vercel provider: returns null and starts no CLI", async () => {
-    expect(await reapStoppedSandboxContainers({} as NodeJS.ProcessEnv)).toBeNull()
-    expect(await reapStoppedSandboxContainers({ AGENT_SANDBOX_PROVIDER: "vercel" } as NodeJS.ProcessEnv)).toBeNull()
+    expect(await reapStoppedSandboxContainers(E())).toBeNull()
+    expect(await reapStoppedSandboxContainers(E({ AGENT_SANDBOX_PROVIDER: "vercel" }))).toBeNull()
   })
 
   it("never throws for docker: a missing runtime is reported as an error value", async () => {
-    const out = await reapStoppedSandboxContainers({ AGENT_SANDBOX_PROVIDER: "docker", AGENT_SANDBOX_DOCKER_BIN: "/nonexistent/compass-no-such-cli" } as NodeJS.ProcessEnv)
+    const out = await reapStoppedSandboxContainers(E({ AGENT_SANDBOX_PROVIDER: "docker", AGENT_SANDBOX_DOCKER_BIN: "/nonexistent/compass-no-such-cli" }))
     expect(out).toEqual({ error: expect.any(String) })
   })
 })
