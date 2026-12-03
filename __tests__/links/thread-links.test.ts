@@ -18,6 +18,7 @@ import {
   lineageOf,
   recordSpawnLink,
   spawnsSince,
+  parentIdsOf,
   visibleLineage,
 } from "@/lib/links/thread-links"
 
@@ -153,5 +154,19 @@ describe("visibleLineage (access-filtered)", () => {
     expect(lineage.children.map((child) => child.id)).toEqual(["k1"])
     expect(JSON.stringify(lineage)).not.toContain("k2")
     expect(JSON.stringify(lineage)).not.toContain("T-p")
+  })
+})
+
+describe("parentIdsOf (chat list nesting)", () => {
+  it("queries only the given conversations in the given workspace and maps child to parent", async () => {
+    const findMany = vi.fn(async () => [{ fromId: "p", toId: "c" }])
+    const out = await parentIdsOf({ entityLink: { findMany } } as never, WS, ["c", "x"])
+    expect(out).toEqual({ c: "p" })
+    expect(findMany.mock.calls[0][0].where).toMatchObject({ workspaceId: WS, toId: { in: ["c", "x"] } })
+  })
+  it("does not query for an empty page", async () => {
+    const findMany = vi.fn()
+    expect(await parentIdsOf({ entityLink: { findMany } } as never, WS, [])).toEqual({})
+    expect(findMany).not.toHaveBeenCalled()
   })
 })
