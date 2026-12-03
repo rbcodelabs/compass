@@ -304,3 +304,23 @@ experimental, off-by-default reader for that case.
 - **What is not included:** the sandbox side. The run server and the agent-side publisher that speak this protocol are a separate piece;
   with the flag on and a provider whose handle has no `runChannel()`, the flag has no effect. Callback environment and URLs given to
   the sandbox are unchanged.
+
+## Running agents in local containers (self-hosted)
+
+On a deployment with no Vercel Sandbox, set `AGENT_SANDBOX_PROVIDER=docker` to run each agent turn in a container started through the local
+`docker` (or `podman`) CLI. The default stays `vercel` and nothing changes there.
+
+> **Warning: single operator, private network only.** A container shares the host kernel (it is not a microVM), and the app needs access to the
+> container runtime (a mounted socket or `DOCKER_HOST`). **The container socket is root-equivalent on the host.** Do not enable this provider on a
+> deployment that serves other users or is reachable from the internet.
+
+1. Build the base image once: `docker build -t compass-agent-base:latest deploy/agent-sandbox`.
+2. Build the golden image from it with `POST /api/admin/rebuild-agent-snapshot` (installs the agent dependencies and Chromium, smoke-tests both, and commits an image). Its id (`compass-agent-golden:<time>`) is recorded as the golden snapshot, exactly where the Vercel snapshot id would be.
+3. Optional settings: `AGENT_SANDBOX_DOCKER_BIN` (`docker`), `AGENT_SANDBOX_DOCKER_BASE_IMAGE`, `AGENT_SANDBOX_DOCKER_USER` (`vercel-sandbox`), `AGENT_SANDBOX_DOCKER_WORKDIR` (`/vercel/sandbox`), `AGENT_SANDBOX_DOCKER_NETWORK`, `AGENT_SANDBOX_DOCKER_MEMORY`, `AGENT_SANDBOX_DOCKER_CPUS`.
+
+Limits of this provider, stated plainly:
+
+- **Egress is fail-closed.** Agent runs ask for a hostname allowlist and Docker cannot express one, so the provider **refuses to boot** (`DockerEgressUnenforceableError`)
+  until `AGENT_SANDBOX_DOCKER_EGRESS=unrestricted` is set deliberately. Setting it accepts that agents can reach anything the host can reach, including the LAN (logged once). `deny-all` is enforced, at boot.
+- **One sandbox per run.** Conversation sandbox reuse is turned off under this provider; it depends on the Vercel provider's persistent-stop confirmation.
+- The in-sandbox agent calls back to the app over HTTP (events, heartbeat, MCP), so the app must be reachable from the container's network. Rootless runtimes often cannot reach the host's own LAN address from a container; set `AGENT_SANDBOX_DOCKER_APP_URL` to an address the containers can use (for example `http://host.containers.internal:3180` on Podman) and the sandbox uses that instead of the request origin. Unset, the request origin is used.

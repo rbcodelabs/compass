@@ -44,6 +44,7 @@ import { launchQueuedAgentRun, type LaunchContext } from "@/lib/agent-run-launch
 import { workspaceFraming } from "@/lib/agent-run-sandbox"
 import { HANDOFF_POLICIES } from "@/lib/agent-handoff-kinds"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
+import { sandboxAppOrigin } from "@/lib/sandbox-provider-select"
 import { displayIdFromRow } from "@/lib/work-item-ids"
 import { createHash } from "node:crypto"
 import { isDsqlWriteConflict } from "@/lib/dsql-conflict"
@@ -333,7 +334,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     model: resolvedModel?.ok ? resolvedModel : undefined,
     gatewayApiKey,
     budgetMs: DEFAULT_AGENT_RUN_BUDGET_MS,
-    mcpBaseUrl: deps.origin(),
+    mcpBaseUrl: sandboxAppOrigin(deps.origin()),
     bypassSecret: deps.env.MCP_BYPASS_SECRET,
   }))
 

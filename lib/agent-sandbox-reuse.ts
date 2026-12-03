@@ -23,6 +23,8 @@ export const AGENT_SANDBOX_IDLE_MS = 5 * 60_000
  * the one-sandbox-per-run behaviour exactly.
  */
 export function agentSandboxReuseEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  // Reuse relies on the Vercel provider's persistent-stop confirmation (lib/agent-runs.ts); the docker provider runs one sandbox per run.
+  if (env.AGENT_SANDBOX_PROVIDER?.trim().toLowerCase() === "docker") return false
   const value = env.AGENT_SANDBOX_REUSE?.trim().toLowerCase()
   return !(value === "0" || value === "false" || value === "off")
 }
