@@ -1,0 +1,6 @@
+[Unit]
+Description=Compass database backup
+
+[Service]
+Type=oneshot
+ExecStart=%h/compass-lan-test/bin/backup-db.sh

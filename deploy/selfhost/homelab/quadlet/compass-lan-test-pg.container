@@ -1,0 +1,23 @@
+[Unit]
+Description=Compass PostgreSQL (self-hosted)
+
+[Container]
+ContainerName=compass-lan-test-pg
+# Pinned by digest of the tag in use when this was written (postgres 16.15). Bump deliberately; see RUNBOOK.md "Upgrade PostgreSQL".
+Image=docker.io/library/postgres@sha256:1a6ab3f5345eb6dbe04a1349529caabdb0ab09293a09590fad07b2246bfa4b54
+Network=compass.network
+Volume=compass-pgdata.volume:/var/lib/postgresql/data
+# POSTGRES_USER / POSTGRES_DB / POSTGRES_PASSWORD (mode 600). Only read when the data directory is first initialised.
+EnvironmentFile=%h/compass-lan-test/pg.env
+LogDriver=journald
+HealthCmd=pg_isready -U compass -d compass
+HealthInterval=30s
+HealthRetries=3
+HealthStartPeriod=20s
+
+[Service]
+Restart=always
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,5 @@
+[Unit]
+Description=Compass self-hosted network
+
+[Network]
+NetworkName=compass-lan-test
