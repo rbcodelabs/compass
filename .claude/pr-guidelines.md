@@ -22,7 +22,7 @@ ssh -o ConnectTimeout=3 -o BatchMode=yes dev-builder 'true' && echo REACHABLE ||
 |---|---|---|
 | Type-check | `tq-check` | `pnpm typecheck` (profile runs typecheck) |
 | Unit tests | `tq-check` | `pnpm test` |
-| Real-Postgres integration tests | `dev-builder` (throwaway `postgres:16`; CI runs them too) | `INTEGRATION_TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:<port>/compass_e2e pnpm exec vitest run <file>` (see below) |
+| Real-Postgres integration tests | `tq` custom spec (`scripts/tq-integration-spec.mjs`, `reserve_mb: 3072`) or `dev-builder` | `node scripts/tq-integration-spec.mjs --out /tmp/compass-integration.json && tq submit --repo rbcodelabs/compass --sha <sha> --profile custom --spec /tmp/compass-integration.json --wait` |
 | E2E functional | `tq` custom spec (`scripts/tq-e2e-prod-spec.mjs`) or `dev-builder` | `pnpm build:e2e && pnpm test:e2e:functional` |
 | E2E screenshots | local (needs seeded local dev server + session file) | `pnpm test:e2e` |
 | Build | `dev-builder` | `pnpm build` |
@@ -38,6 +38,14 @@ If the homelab is unreachable (e.g. off the home LAN), do not ask: run the local
 ### Real-Postgres integration tests
 
 Suites that need a real database (migrations, backfills, concurrency, tool approval, ...) import `__tests__/helpers/integration-database.ts` and skip themselves unless **`INTEGRATION_TEST_DATABASE_URL`** is set. It is the only opt-in variable: the old per-feature names (`TOOL_APPROVAL_DATABASE_URL`, `UPDATES_TEST_DATABASE_URL`, ...) are no longer read, and the helper prints a rename hint if one is still set. The value must be an isolated local `compass_e2e` URL (`localhost`/`127.0.0.1`, no `?schema=`); anything else throws. Each suite creates and drops its own random schema, so one throwaway database serves every suite.
+
+Preferred (`tq`, reserves `3072 MB` — measured peak ~1 GB + 1 GB job DB):
+```sh
+node scripts/tq-integration-spec.mjs --out /tmp/compass-integration.json
+tq submit --repo rbcodelabs/compass --sha <pushed-sha> --profile custom --spec /tmp/compass-integration.json --wait --json
+```
+
+Fallback on `dev-builder` (or locally with podman):
 
 ```sh
 # on dev-builder (or locally with podman); pick a free port and a unique container name
