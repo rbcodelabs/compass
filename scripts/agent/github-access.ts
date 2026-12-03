@@ -21,6 +21,8 @@ import { checkBashCommand, PROTECTED_BRANCHES } from "./bash-guard.ts"
 /** The Unix user every agent Bash command runs as. */
 export const JAIL_USER = "agentbash"
 export const JAIL_HOME = "/home/agentbash"
+/** Where the golden snapshot keeps a world-readable Chromium (lib/agent-sandbox.ts SHARED_BROWSERS_PATH; a test keeps them equal). */
+export const SHARED_BROWSERS_PATH = "/opt/ms-playwright"
 /** Root-owned, so the jail user cannot edit the git configuration that enforces the push policy. */
 export const JAIL_GIT_DIR = "/etc/agent-git"
 export const JAIL_GITCONFIG = `${JAIL_GIT_DIR}/gitconfig`
@@ -162,6 +164,7 @@ export function buildJailedCommand(userCommand: string, env: Env = process.env):
     "LANG=C.UTF-8",
     `GIT_CONFIG_SYSTEM=${JAIL_GITCONFIG}`,
     "GIT_TERMINAL_PROMPT=0",
+    "PLAYWRIGHT_BROWSERS_PATH=" + SHARED_BROWSERS_PATH,
     "GH_PROMPT_DISABLED=1",
     "GH_NO_UPDATE_NOTIFIER=1",
     'GH_TOKEN="$GH_TOKEN"',
