@@ -9,6 +9,7 @@ import { ok, fail } from "@/lib/mcp-output"
 import { applyCanvasOps, newCanvasNodeId, type CanvasOp } from "@/lib/canvas-edit"
 import { editDocumentBody, type EditOutcome } from "@/lib/document-edit"
 import { normalizeCanvasContent, serializeJsonCanvas } from "@/lib/json-canvas"
+import { normalizeBaseSpec } from "@/lib/base-spec"
 import { getCanvasOverview } from "@/lib/canvas/data"
 import { buildTreeFragment, mergeTreeIntoCanvas, MAX_TREE_CARDS, TREE_SCOPE_KINDS, type TreeFragment, type TreeScope } from "@/lib/canvas-tree"
 import { layoutTreeCards } from "@/lib/canvas-tree-layout"
@@ -88,6 +89,12 @@ export async function editDoc({
         const canvas = normalizeCanvasContent(content, { strictCards: true })
         if (!canvas.ok) return { ok: false, error: canvas.error }
         content = canvas.content
+      }
+      if (doc.docType === "BASE") {
+        // A text edit of a Base must still leave a valid .base document.
+        const base = normalizeBaseSpec(content)
+        if (!base.ok) return { ok: false, error: base.error }
+        content = base.content
       }
       return { ok: true, content, result: { replacements: applied.replacements, docType: doc.docType } }
     },
