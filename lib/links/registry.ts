@@ -12,7 +12,7 @@
  * is missing a label, an authorize rule, a resolvable endpoint, a delete path or a parity entry
  * fails CI instead of failing in production.
  */
-import type { z } from "zod"
+import { z } from "zod"
 import type { AppTransactionClient } from "@/lib/db"
 import { isResearchCaptureEnabled } from "@/lib/research-feature"
 import { ENTITY_TYPE_VOCABULARY, type LinkableEntityType } from "@/lib/entity-types"
@@ -527,6 +527,9 @@ const conversationMentions: LinkTypeDef = {
 
 export const AGENT_THREAD_SPAWNED_LINK_TYPE = "AGENT_THREAD_SPAWNED"
 
+/** Who started the thread: the agent that called the tool, the run it called it in, and the agent the new thread runs as. Ids only, never text. */
+const agentThreadSpawnedAttrs = z.object({ callerAgentId: z.string().uuid(), callerRunId: z.string().uuid(), childAgentId: z.string().uuid() }).strict()
+
 /**
  * A thread of a named agent started another thread through start_agent_thread: "from" is the parent conversation, "to" the child it
  * created. Internal (lib/links/thread-links.ts is the only writer, in the same transaction that creates the child conversation), so
@@ -540,6 +543,7 @@ const agentThreadSpawned: LinkTypeDef = {
   direction: "directed",
   cardinality: { from: "many", to: "many" },
   labels: { forward: "Spawned", inverse: "Spawned from" },
+  attrs: agentThreadSpawnedAttrs,
   origins: ["DIRECT"],
   duplicatePolicy: "idempotent",
   authorize: defaultAuthorize,

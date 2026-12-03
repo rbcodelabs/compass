@@ -5,10 +5,13 @@
  * WRITES: recordSpawnLink is the only writer. It runs in the transaction that creates the child conversation, so a child never exists
  * without its parent link and a link never points at a conversation that was not created.
  *
- * LIMITS (decided in SOL-40): a thread may start threads, but never without bound.
- *   - depth: a root thread is depth 0; a thread may spawn only while its own depth is below MAX_SPAWN_DEPTH (children are depth 1, grandchildren 2).
- *   - per turn: at most MAX_SPAWNS_PER_TURN threads per run of the spawning thread.
- *   - per root: at most MAX_SPAWNS_PER_ROOT descendants in total under the root of the tree.
+ * LIMITS (lib/agent-thread-spawn-config.ts holds the defaults, the env overrides and the hard ceilings): a thread may start threads,
+ * but never without bound.
+ *   - depth: a root thread is depth 0; a thread may spawn only while its own depth is below the configured max depth. The default is 1:
+ *     a root thread may start threads, a started thread may not. A deployment can raise it, never past the ceiling.
+ *   - per run: at most maxPerRun threads per run of the spawning thread.
+ *   - per tree: at most maxPerTree descendants in total under the root of the tree.
+ *   - per day: at most maxPerDay threads started for one person in one workspace in the trailing 24 hours.
  * The counts are read, then the spawn is written, so two spawns racing in the same instant can overshoot a cap by one. That is accepted:
  * the caps exist to stop loops, and each spawn also has to pass the per-user daily usage limit and the agent run caps.
  *
@@ -18,10 +21,10 @@ import type { AppPrismaClient, AppTransactionClient } from "@/lib/db"
 import { accessibleConversationsWhere } from "@/lib/agent-conversation-access"
 import { AGENT_THREAD_SPAWNED_LINK_TYPE } from "@/lib/links/registry"
 import { linkEntities, deleteLinksForEntity } from "@/lib/links/service"
+import { SPAWN_BOUNDS } from "@/lib/agent-thread-spawn-config"
 
-export const MAX_SPAWN_DEPTH = 2
-export const MAX_SPAWNS_PER_TURN = 3
-export const MAX_SPAWNS_PER_ROOT = 5
+/** The deepest a tree can ever be walked or counted: the configured max depth is clamped to this ceiling. */
+const MAX_WALK_DEPTH = SPAWN_BOUNDS.maxDepth.ceiling
 
 /** Upper bound on links read for one conversation. */
 const READ_CAP = 200
@@ -30,15 +33,23 @@ type Db = Pick<AppPrismaClient, "entityLink">
 
 // ── Writes ──────────────────────────────────────────────────────────────────
 
-/** Links parent to child inside the caller transaction. Both conversations must already exist in the workspace. */
-export async function recordSpawnLink(tx: AppTransactionClient, input: { workspaceId: string; parentId: string; childId: string }) {
+/**
+ * Links parent to child inside the caller transaction. Both conversations must already exist in the workspace.
+ * The link is the audit record of who started the thread: `createdById` is the person the work is attributed to, and `attrs` names the
+ * agent, its run and the agent the thread runs as (see the registry entry). The per-day cap counts these rows by `createdById`.
+ */
+export async function recordSpawnLink(
+  tx: AppTransactionClient,
+  input: { workspaceId: string; parentId: string; childId: string; startedByUserId: string; callerAgentId: string; callerRunId: string; childAgentId: string },
+) {
   return linkEntities(tx, {
     linkType: AGENT_THREAD_SPAWNED_LINK_TYPE,
     fromId: input.parentId,
     toId: input.childId,
     expectedWorkspaceId: input.workspaceId,
     origin: "DIRECT",
-    ctx: { source: "AGENT", createdById: null },
+    ctx: { source: "AGENT", createdById: input.startedByUserId },
+    attrs: { callerAgentId: input.callerAgentId, callerRunId: input.callerRunId, childAgentId: input.childAgentId },
     viaInternalWriter: true,
   })
 }
@@ -77,7 +88,7 @@ export async function lineageOf(db: Db, workspaceId: string, conversationId: str
   let current = conversationId
   const seen: Set<string> = new Set([current])
   let depth = 0
-  for (let step = 0; step < MAX_SPAWN_DEPTH + 2; step += 1) {
+  for (let step = 0; step < MAX_WALK_DEPTH + 2; step += 1) {
     const parent = await parentOf(db, workspaceId, current)
     if (!parent || seen.has(parent)) break
     seen.add(parent)
@@ -92,7 +103,7 @@ export async function descendantsOf(db: Db, workspaceId: string, rootId: string)
   const found: string[] = []
   const seen: Set<string> = new Set([rootId])
   let frontier: string[] = [rootId]
-  for (let level = 0; level <= MAX_SPAWN_DEPTH && frontier.length > 0 && found.length < READ_CAP; level += 1) {
+  for (let level = 0; level <= MAX_WALK_DEPTH && frontier.length > 0 && found.length < READ_CAP; level += 1) {
     const rows = await db.entityLink.findMany({
       where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, fromId: { in: frontier } },
       select: { toId: true },
@@ -114,20 +125,37 @@ export async function spawnsSince(db: Db, workspaceId: string, parentId: string,
   return db.entityLink.count({ where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, fromId: parentId, createdAt: { gte: since } } })
 }
 
+/** How many threads were started for one person in one workspace since a moment (the trailing-24h window of the per-day cap). */
+export async function spawnsForUserSince(db: Db, workspaceId: string, userId: string, since: Date): Promise<number> {
+  return db.entityLink.count({ where: { workspaceId, linkType: AGENT_THREAD_SPAWNED_LINK_TYPE, createdById: userId, createdAt: { gte: since } } })
+}
+
 // ── Limits (pure) ───────────────────────────────────────────────────────────
 
-export type SpawnLimitInput = { parentDepth: number; spawnedThisTurn: number; descendantsUnderRoot: number }
-export type SpawnLimitResult = { allowed: true } | { allowed: false; code: "DEPTH_LIMIT" | "TURN_LIMIT" | "ROOT_LIMIT"; message: string }
+export type SpawnLimits = { maxDepth: number; maxPerRun: number; maxPerTree: number; maxPerDay: number }
+export type SpawnLimitInput = { parentDepth: number; spawnedThisRun: number; descendantsUnderRoot: number; spawnedToday: number }
+export type SpawnLimitCode = "DEPTH_LIMIT" | "RUN_LIMIT" | "TREE_LIMIT" | "DAY_LIMIT"
+export type SpawnLimitResult = { allowed: true } | { allowed: false; code: SpawnLimitCode; message: string }
 
-export function checkSpawnLimits(input: SpawnLimitInput): SpawnLimitResult {
-  if (input.parentDepth >= MAX_SPAWN_DEPTH) {
-    return { allowed: false, code: "DEPTH_LIMIT", message: "This thread is already " + input.parentDepth + " levels deep, which is the limit (" + MAX_SPAWN_DEPTH + "). Ask the thread that started you to start more work instead." }
+export function checkSpawnLimits(input: SpawnLimitInput, limits: SpawnLimits): SpawnLimitResult {
+  if (input.parentDepth >= limits.maxDepth) {
+    return {
+      allowed: false,
+      code: "DEPTH_LIMIT",
+      message:
+        limits.maxDepth <= 1
+          ? "A thread that was itself started by another thread cannot start threads. Ask the thread that started you to start more work instead."
+          : "This thread is already " + input.parentDepth + " levels deep, which is the limit (" + limits.maxDepth + "). Ask the thread that started you to start more work instead.",
+    }
   }
-  if (input.spawnedThisTurn >= MAX_SPAWNS_PER_TURN) {
-    return { allowed: false, code: "TURN_LIMIT", message: "This run has already started " + input.spawnedThisTurn + " threads, which is the limit per run (" + MAX_SPAWNS_PER_TURN + ")." }
+  if (input.spawnedThisRun >= limits.maxPerRun) {
+    return { allowed: false, code: "RUN_LIMIT", message: "This run has already started " + input.spawnedThisRun + " threads, which is the limit per run (" + limits.maxPerRun + ")." }
   }
-  if (input.descendantsUnderRoot >= MAX_SPAWNS_PER_ROOT) {
-    return { allowed: false, code: "ROOT_LIMIT", message: "This tree of threads already has " + input.descendantsUnderRoot + " spawned threads, which is the limit (" + MAX_SPAWNS_PER_ROOT + ")." }
+  if (input.descendantsUnderRoot >= limits.maxPerTree) {
+    return { allowed: false, code: "TREE_LIMIT", message: "This tree of threads already has " + input.descendantsUnderRoot + " spawned threads, which is the limit (" + limits.maxPerTree + ")." }
+  }
+  if (input.spawnedToday >= limits.maxPerDay) {
+    return { allowed: false, code: "DAY_LIMIT", message: "Agents have already started " + input.spawnedToday + " threads for this person in this workspace in the last 24 hours, which is the daily limit (" + limits.maxPerDay + ")." }
   }
   return { allowed: true }
 }
