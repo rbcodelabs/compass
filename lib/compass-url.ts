@@ -42,6 +42,11 @@ function lanHttpAllowed(configured: string): boolean {
   }
 }
 
+/** True for the http private-host origin of a fully enabled self-hosted LAN deployment (see lanHttpAllowed); false everywhere else. */
+export function isLanHttpOrigin(origin: string): boolean {
+  return lanHttpAllowed(origin)
+}
+
 function parseVercelOrigin(raw: string): URL {
   const hasScheme = /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(raw)
   return parseTrustedOrigin(hasScheme ? raw : `https://${raw}`, false)

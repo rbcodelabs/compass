@@ -11,6 +11,7 @@ import {
   trustedCompassBaseUrl,
   withUrlLine,
 } from "@/lib/compass-url"
+import { mcpResourceUri } from "@/lib/oauth/constants"
 
 const KEYS = [
   "VERCEL_ENV",
@@ -241,5 +242,18 @@ describe("trusted origin on a self-hosted LAN deployment", () => {
     lan("http://192.168.68.251:3180")
     process.env.COMPASS_ENV = "preview"
     expect(() => url()).toThrow()
+  })
+
+  it("lets the OAuth/MCP resource identifiers use the http private-host origin when LAN sign-in is fully enabled", () => {
+    lan("http://192.168.68.251:3180")
+    expect(mcpResourceUri()).toBe("http://192.168.68.251:3180/api/mcp")
+  })
+
+  it("still refuses an http OAuth/MCP resource identifier when LAN sign-in is off or the host is public", () => {
+    lan("http://192.168.68.251:3180")
+    delete process.env.COMPASS_LAN_SIGNIN
+    expect(() => mcpResourceUri()).toThrow(/HTTPS/)
+    lan("http://compass.example.com")
+    expect(() => mcpResourceUri()).toThrow(/HTTPS/)
   })
 })
