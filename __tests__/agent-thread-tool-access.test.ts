@@ -8,6 +8,15 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 
 const actor = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock("@/lib/mcp-authz", () => ({ getMcpActor: actor.get }))
+const agents = vi.hoisted(() => ({ find: vi.fn() }))
+vi.mock("@/lib/agent-access", () => ({
+  isAgentIdentityActor: (a: { purpose?: string; agentId?: string | null }) => a.purpose === "AGENT" || (a.purpose === "AGENT_TURN" && !!a.agentId),
+}))
+vi.mock("@/lib/agent-ownership", () => ({
+  findAgentById: agents.find,
+  agentOwner: (a: { ownerType?: string | null; ownerUserId?: string | null; ownerWorkspaceId?: string | null }) =>
+    (a.ownerType ?? "USER") === "USER" ? (a.ownerUserId ? { type: "USER" } : null) : a.ownerWorkspaceId ? { type: "WORKSPACE" } : null,
+}))
 
 type Row = {
   id: string
@@ -149,5 +158,36 @@ describe("service identity", () => {
     expect((await readAgentThread({ workspaceId: WS_A, threadId: id(1) })).structuredContent.ok).toBe(false)
     expect(mockPrisma.agentConversation.findMany).not.toHaveBeenCalled()
     expect(mockPrisma.agentConversation.findFirst).not.toHaveBeenCalled()
+  })
+})
+
+describe("agent identities", () => {
+  const asAgent = (userId: string, agent: Record<string, unknown> | null) => {
+    actor.get.mockReturnValue({ userId, purpose: "AGENT_TURN", agentId: "agent-1" })
+    agents.find.mockResolvedValue(agent)
+  }
+
+  it("lets a personal (USER-owned) agent see what its owner sees", async () => {
+    asAgent(ALICE, { ownerType: "USER", ownerUserId: ALICE })
+    expect(await titles(WS_A)).toEqual(["alice-own", "bob-shared-with-alice", "bob-workspace-visible"])
+  })
+
+  it("limits a shared (WORKSPACE-owned) agent to workspace-visible threads, never the invoker's private or invited ones", async () => {
+    asAgent(ALICE, { ownerType: "WORKSPACE", ownerWorkspaceId: WS_A })
+    expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+    for (const n of [1, 3]) expect((await readAgentThread({ workspaceId: WS_A, threadId: id(n) })).structuredContent.ok).toBe(false)
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(8) })).structuredContent.ok).toBe(true)
+  })
+
+  it("fails closed to workspace-visible threads when the agent or its owner cannot be established", async () => {
+    asAgent(ALICE, null)
+    expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+    asAgent(ALICE, { ownerType: "USER", ownerUserId: null })
+    expect(await titles(WS_A)).toEqual(["bob-workspace-visible"])
+  })
+
+  it("still never returns interview threads to a shared agent", async () => {
+    asAgent(ALICE, { ownerType: "WORKSPACE", ownerWorkspaceId: WS_A })
+    expect((await readAgentThread({ workspaceId: WS_A, threadId: id(5) })).structuredContent.ok).toBe(false)
   })
 })
