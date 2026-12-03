@@ -1,5 +1,6 @@
 import type { Page, TestInfo } from "@playwright/test"
 import { expect, test } from "../fixtures/index"
+import { expectNoRelations } from "../fixtures/link-dialog";
 import { execFileSync } from "node:child_process"
 import getPrisma from "../../../lib/db"
 
@@ -14,6 +15,15 @@ const cli = <T = unknown>(command: "read" | "delete" | "leftover" | "delete-and-
       .split("\n")
       .at(-1)!,
   ) as T
+/**
+ * An empty linked-records section shows no placeholder text. It has finished loading once its "Link existing …" icon is
+ * there (the icon only renders after the view loads), and it is empty when it has no Unlink buttons.
+ */
+async function expectLoadedAndEmpty(section: import("@playwright/test").Locator, timeout = 60_000) {
+  await expect(section.getByRole("button", { name: /^Link existing/ })).toBeVisible({ timeout })
+  await expectNoRelations(section)
+}
+
 /** Full-page screenshot into ARTEXP_QA_DIR (and test output) only when ARTEXP_QA_DIR is set. */
 async function shoot(page: Page, testInfo: TestInfo, name: string) {
   const dir = process.env.ARTEXP_QA_DIR
@@ -102,7 +112,7 @@ test("an artifact links to an experiment, shows on both pages, unlinks, and its 
   const panelUrl = `${base}/experiments?detail=${encodeURIComponent(`experiment:${experiment.id}`)}`
   await captureLoading(page, testInfo, "experiment-panel-linked-artifacts-loading-mobile", "Linked artifacts", () => page.goto(panelUrl).then(() => undefined))
   const panelSection = page.getByRole("region", { name: "Linked artifacts" })
-  await expect(panelSection.getByText("No artifacts linked yet.")).toBeVisible({ timeout: 60_000 })
+  await expectLoadedAndEmpty(panelSection, 60_000)
   await panelSection.scrollIntoViewIfNeeded()
   await shoot(page, testInfo, "experiment-panel-linked-artifacts-empty-mobile")
   await captureLoading(page, testInfo, "artifact-linked-experiments-loading-mobile", "Linked experiments", async () => {
@@ -110,14 +120,14 @@ test("an artifact links to an experiment, shows on both pages, unlinks, and its 
     await page.getByRole("button", { name: "Details", exact: true }).click()
     await page.getByRole("tab", { name: "Links", exact: true }).click()
   })
-  await expect(page.getByRole("region", { name: "Linked experiments" }).getByText("No experiments linked yet.")).toBeVisible()
+  await expectLoadedAndEmpty(page.getByRole("region", { name: "Linked experiments" }))
   await page.getByRole("region", { name: "Linked experiments" }).scrollIntoViewIfNeeded()
   await shoot(page, testInfo, "artifact-linked-experiments-empty-mobile")
   await page.setViewportSize({ width: 1280, height: 800 })
 
   // Link from the artifact page's Links tab.
   const experimentsSection = page.getByRole("region", { name: "Linked experiments" })
-  await expect(experimentsSection.getByText("No experiments linked yet.")).toBeVisible()
+  await expectLoadedAndEmpty(experimentsSection)
   await chooseExisting(page, "experiment", experimentTitle)
   await expect(experimentsSection.getByRole("link", { name: experimentTitle, exact: true })).toBeVisible()
   expect(await attachedArtifacts(prisma, workspace.id, experiment.id)).toEqual([artifactId])
@@ -146,7 +156,7 @@ test("an artifact links to an experiment, shows on both pages, unlinks, and its 
 
   // Unlink from the experiment side; both records survive.
   await artifactsSection.getByRole("button", { name: `Unlink ${artifactTitle}`, exact: true }).click()
-  await expect(artifactsSection.getByText("No artifacts linked yet.")).toBeVisible()
+  await expectLoadedAndEmpty(artifactsSection)
   expect(await attachedArtifacts(prisma, workspace.id, experiment.id)).toEqual([])
   expect(await prisma.artifact.count({ where: { id: artifactId } })).toBe(1)
   expect(await prisma.experiment.count({ where: { id: experiment.id } })).toBe(1)
@@ -188,7 +198,7 @@ test("an artifact links to an experiment, shows on both pages, unlinks, and its 
   expect(deleted.leftover).toBe(0)
   expect(deleted.attached).toEqual([])
   await page.goto(`${base}/experiments/${experiment.id}`)
-  await expect(page.getByRole("region", { name: "Linked artifacts" }).getByText("No artifacts linked yet.")).toBeVisible({ timeout: 30_000 }) // the section loads through a server action; the dev server can be slow
+  await expectLoadedAndEmpty(page.getByRole("region", { name: "Linked artifacts" }), 30_000) // the section loads through a server action; the dev server can be slow
   await expect(page.getByRole("link", { name: artifactTitle, exact: true })).toHaveCount(0)
   expect(await prisma.experiment.count({ where: { id: experiment.id } })).toBe(1)
 })

@@ -8,8 +8,9 @@
  */
 import { announceRoadmapSync } from "@/lib/ui/roadmap-sync-toast";
 import { announceAgentRun } from "@/lib/ui/agent-run-toast";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from "react";
+import { createPortal } from "react-dom";
+import { ChevronRightIcon, UnlinkIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MarkdownContent } from "@/components/markdown-content";
@@ -239,6 +240,49 @@ export function PanelTitle({
  * preference wins on every later visit. The per-type open/closed policy lives
  * at the composition sites, not here.
  */
+/**
+ * Lets a Section's children put icon actions in its title row. The Section renders its slot only once something asks for
+ * it (`request`), so a Section with no actions keeps exactly the markup it always had. `undefined` outside a Section.
+ */
+type SectionSlot = { node: HTMLElement | null; request: () => void };
+const SectionSlotContext = createContext<SectionSlot | undefined>(undefined);
+
+/**
+ * Puts small icon actions (see SectionIconButton) in the title row of the Section they are rendered inside, right-aligned
+ * beside the label, instead of on a row of their own below the content. Outside a Section they render as a short
+ * right-aligned row, so a component can use this wherever it is mounted.
+ */
+export function SectionActions({ children }: { children: ReactNode }) {
+  const slot = useContext(SectionSlotContext);
+  const request = slot?.request;
+  useLayoutEffect(() => {
+    request?.();
+  }, [request]);
+  if (!slot) return <div className="flex items-center justify-end gap-0.5">{children}</div>;
+  return slot.node ? createPortal(children, slot.node) : null;
+}
+
+/** An icon-only action for a Section's title row. The label names it for assistive tech and is the hover title. */
+export function SectionIconButton({
+  label,
+  children,
+  ...props
+}: { label: string; children: ReactNode } & Omit<React.ComponentProps<typeof Button>, "aria-label" | "title" | "size" | "variant">) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={label}
+      title={label}
+      className="text-muted-foreground hover:text-foreground max-sm:size-11"
+      {...props}
+    >
+      {children}
+    </Button>
+  );
+}
+
 export function Section({
   label,
   count,
@@ -246,10 +290,13 @@ export function Section({
   defaultOpen = false,
   panelType,
   empty = false,
+  testId,
   children,
 }: {
   label: string;
   count?: number;
+  /** data-testid on the section's body wrapper, so a test can address the title row (and its actions) with the content. */
+  testId?: string;
   collapsible?: boolean;
   defaultOpen?: boolean;
   /** Namespaces the persisted state; required when `collapsible`. */
@@ -275,23 +322,49 @@ export function Section({
     </>
   );
 
+  const [wantsSlot, setWantsSlot] = useState(false);
+  const [slotNode, setSlotNode] = useState<HTMLElement | null>(null);
+  const request = useCallback(() => setWantsSlot(true), []);
+  const slot = useMemo<SectionSlot>(() => ({ node: slotNode, request }), [slotNode, request]);
+  const slotElement = <div ref={setSlotNode} className="flex shrink-0 items-center gap-0.5" />;
+
   if (!collapsible) {
     return (
       <>
         <Separator />
-        <div className="flex flex-col gap-2">
-          <p className={LABEL_CLASS}>{labelContent}</p>
-          {children}
+        <div className="flex flex-col gap-2" data-testid={testId}>
+          {wantsSlot ? (
+            <div className="flex items-center justify-between gap-2">
+              <p className={LABEL_CLASS}>{labelContent}</p>
+              {slotElement}
+            </div>
+          ) : (
+            <p className={LABEL_CLASS}>{labelContent}</p>
+          )}
+          <SectionSlotContext.Provider value={slot}>{children}</SectionSlotContext.Provider>
         </div>
       </>
     );
   }
+
+  const trigger = (
+    <CollapsibleTrigger
+      /* Base UI marks a disabled disclosure with data-disabled (and keeps
+         it focusable) rather than setting the native disabled attribute,
+         so the dimmed state keys off that. */
+      className={`${LABEL_CLASS} flex ${wantsSlot ? "min-w-0 flex-1" : "w-full"} items-center gap-1.5 text-left transition-colors hover:text-foreground data-disabled:cursor-default data-disabled:opacity-50 data-disabled:hover:text-muted-foreground`}
+    >
+      <ChevronRightIcon className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
+      <span>{labelContent}</span>
+    </CollapsibleTrigger>
+  );
 
   return (
     <>
       <Separator />
       <Collapsible
         className="group flex flex-col gap-2"
+        data-testid={testId}
         open={empty ? false : open}
         disabled={empty}
         onOpenChange={(next) => {
@@ -299,16 +372,18 @@ export function Section({
           writePanelSectionOpen(storageKey, next);
         }}
       >
-        <CollapsibleTrigger
-          /* Base UI marks a disabled disclosure with data-disabled (and keeps
-             it focusable) rather than setting the native disabled attribute,
-             so the dimmed state keys off that. */
-          className={`${LABEL_CLASS} flex w-full items-center gap-1.5 text-left transition-colors hover:text-foreground data-disabled:cursor-default data-disabled:opacity-50 data-disabled:hover:text-muted-foreground`}
-        >
-          <ChevronRightIcon className="size-3 shrink-0 transition-transform group-data-open:rotate-90" />
-          <span>{labelContent}</span>
-        </CollapsibleTrigger>
-        <CollapsibleContent>{children}</CollapsibleContent>
+        {wantsSlot ? (
+          <div className="flex items-center justify-between gap-2">
+            {trigger}
+            {/* Outside the trigger: a button cannot contain buttons. */}
+            {slotElement}
+          </div>
+        ) : (
+          trigger
+        )}
+        <SectionSlotContext.Provider value={slot}>
+          <CollapsibleContent>{children}</CollapsibleContent>
+        </SectionSlotContext.Provider>
       </Collapsible>
     </>
   );
@@ -358,16 +433,17 @@ export function RelationList({
   listLabel,
 }: {
   items: RelationItem[];
-  empty: string;
+  /** Shown when there are no items; leave out to render nothing (the section header already says it is empty). */
+  empty?: string;
   /** Names the list for assistive tech (list and listitem roles). Only applies with `onRemove`, where each row has its own wrapper. */
   listLabel?: string;
-  /** When given, each row gets an Unlink button beside it (a sibling of the row button, never nested in it). */
+  /** When given, each row gets an icon Unlink button beside it (a sibling of the row button, never nested in it). */
   onRemove?: (item: RelationItem) => void;
   removeDisabled?: boolean;
 }) {
   const { openPanel } = usePanelContext();
   if (items.length === 0) {
-    return <p className="text-sm text-muted-foreground">{empty}</p>;
+    return empty ? <p className="text-sm text-muted-foreground">{empty}</p> : null;
   }
   return (
     <div className="flex flex-col gap-1" role={onRemove && listLabel ? "list" : undefined} aria-label={onRemove && listLabel ? listLabel : undefined}>
@@ -406,8 +482,8 @@ export function RelationList({
         return (
           <div key={`${item.type}:${item.id}`} role={listLabel ? "listitem" : undefined} className="-ml-2 flex items-start gap-1">
             {row}
-            <Button type="button" size="sm" variant="ghost" className="shrink-0 text-muted-foreground max-sm:min-h-11" disabled={removeDisabled} aria-label={`Unlink ${item.title}`} onClick={() => onRemove(item)}>
-              Unlink
+            <Button type="button" size="icon-xs" variant="ghost" className="mt-1 shrink-0 text-muted-foreground hover:text-foreground max-sm:size-11" disabled={removeDisabled} aria-label={`Unlink ${item.title}`} title="Unlink" onClick={() => onRemove(item)}>
+              <UnlinkIcon />
             </Button>
           </div>
         );

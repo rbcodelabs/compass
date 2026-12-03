@@ -53,7 +53,6 @@ vi.mock("@/app/[orgSlug]/[workspaceSlug]/okrs/actions", () => ({
 vi.mock("@/components/comments/discussion", () => ({ Discussion: () => null }))
 vi.mock("@/components/tasks/linked-tasks-section", () => ({ LinkedTasksSection: () => null }))
 vi.mock("@/components/analytics/measurements-panel", () => ({ MeasurementsPanel: () => null }))
-vi.mock("@/components/discovery/solution-key-result-picker", () => ({ SolutionKeyResultPicker: () => null }))
 
 import { ThinkingModelProvider } from "@/components/thinking-model/thinking-model-provider"
 import { resolveThinkingModel } from "@/lib/thinking-model/resolve"

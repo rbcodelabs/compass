@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { StatusBadge } from "@/components/patterns/status-badge";
 import { LinkExistingDialog } from "@/components/links/link-existing-dialog";
 import { usePanelContext, type EntityPanelType } from "@/components/panels/panel-context";
-import { RelationList } from "@/components/panels/panel-parts";
+import { RelationList, SectionActions, SectionIconButton } from "@/components/panels/panel-parts";
 import type { MemberData, TaskLinkedType, TaskPriority, TaskStatus } from "@/lib/types";
 import { TaskAssigneePicker } from "@/components/tasks/task-assignee-picker";
 import type { ResolvedTaskAssignee, TaskAssignee } from "@/lib/task-assignment";
@@ -149,6 +149,16 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
 
   return (
     <div className="flex flex-col gap-2">
+      <SectionActions>
+        {!addOpen && (
+          <SectionIconButton label="Add task" onClick={() => setAddOpen(true)}>
+            <PlusIcon />
+          </SectionIconButton>
+        )}
+        <SectionIconButton label="Link existing task" disabled={linkableTasks.length === 0} onClick={() => setLinkOpen(true)}>
+          <LinkIcon />
+        </SectionIconButton>
+      </SectionActions>
       <RelationList
         items={tasks.map((task) => {
           const assigneeName = memberName(task);
@@ -165,7 +175,6 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
             ),
           };
         })}
-        empty="No active delivery tasks are linked yet."
         listLabel="Delivery tasks"
         removeDisabled={isPending}
         onRemove={(item) => handleUnlink(item.id)}
@@ -181,12 +190,7 @@ export function LinkedTasksSection({ linkedType, linkedId, orgSlug, workspaceSlu
           )}
           <div className="flex gap-2"><Button type="submit" size="sm" disabled={isPending}>{isPending ? "Adding…" : "Add task"}</Button><Button type="button" size="sm" variant="ghost" onClick={() => setAddOpen(false)} disabled={isPending}>Cancel</Button></div>
         </form>
-      ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" onClick={() => setAddOpen(true)}><PlusIcon className="size-3.5" />Add task</Button>
-          <Button type="button" size="sm" variant="ghost" aria-label="Link existing task" onClick={() => setLinkOpen(true)} disabled={linkableTasks.length === 0}><LinkIcon className="size-3.5" />Link existing</Button>
-        </div>
-      )}
+      ) : null}
 
       <LinkExistingDialog
         open={linkOpen}

@@ -2,20 +2,20 @@
 
 import { useId, useState, useTransition, type ReactNode } from "react"
 import { LinkIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { LinkExistingDialog } from "@/components/links/link-existing-dialog"
 import { humanizeStatus } from "@/lib/spec-docs/labels"
 import type { EntityPanelType } from "./panel-context"
-import { RelationList } from "./panel-parts"
+import { RelationList, SectionActions, SectionIconButton } from "./panel-parts"
 
 /** A candidate in the "Link existing" dialog; `hint` is the muted second line. */
 export type LinkedRelationOption = { id: string; title: string; hint?: string | null }
-/** A currently linked record; `status` becomes the row badge, `meta` the muted second line. */
-export type LinkedRelationItem = { id: string; title: string; status?: string | null; meta?: ReactNode }
+/** A currently linked record; `status` (or an explicit `badge`) becomes the row badge, `meta` the muted second line. */
+export type LinkedRelationItem = { id: string; title: string; status?: string | null; badge?: { label: string; className?: string }; meta?: ReactNode }
 
 /**
  * The standard control for the records linked to another record: the panel's RelationList rows (click opens the
- * record's panel) with an Unlink button each, and a ghost "Link existing" button that opens the shared dialog. Use it
+ * record's panel) with an icon Unlink on each, and a link icon in the section's title row that opens the shared
+ * "Link existing" dialog. Render it inside a Section; `actions` adds more icons beside the link one (e.g. a create "+"). Use it
  * wherever a panel lists linked records so every panel looks and behaves the same. Writes are the caller's:
  * `onAdd` / `onRemove` return { ok, error }, and `onChanged` refreshes the parent. Candidates load when the dialog opens
  * and are filtered by title in the browser.
@@ -24,10 +24,11 @@ export function LinkedRelations({
   type,
   testId,
   help,
+  actions,
+  children,
   linked,
   noun,
   plural,
-  empty,
   loadCandidates,
   onAdd,
   onRemove,
@@ -38,10 +39,13 @@ export function LinkedRelations({
   testId?: string
   /** Help text under the dialog's select. */
   help?: string
+  /** Extra icon buttons for the section's title row, before the link icon. */
+  actions?: ReactNode
+  /** Rendered under the rows (e.g. a progress bar). */
+  children?: ReactNode
   linked: LinkedRelationItem[]
   noun: string
   plural: string
-  empty: string
   loadCandidates: () => Promise<LinkedRelationOption[]>
   onAdd: (id: string) => Promise<{ ok: boolean; error?: string }>
   onRemove: (id: string) => Promise<{ ok: boolean; error?: string }>
@@ -95,22 +99,25 @@ export function LinkedRelations({
   }
 
   return (
-    <div className="flex flex-col gap-3" data-testid={testId ?? `linked-relations-${type}`}>
+    <div className="flex flex-col gap-2" data-testid={testId ?? `linked-relations-${type}`}>
+      <SectionActions>
+        {actions}
+        <SectionIconButton label={`Link existing ${noun}`} disabled={pending} onClick={() => handleOpenChange(true)}>
+          <LinkIcon />
+        </SectionIconButton>
+      </SectionActions>
       <RelationList
         items={linked.map((item) => ({
           type,
           id: item.id,
           title: item.title,
           meta: item.meta,
-          badge: item.status ? { label: humanizeStatus(item.status), className: "bg-surface-inset text-text-secondary" } : undefined,
+          badge: item.badge ?? (item.status ? { label: humanizeStatus(item.status), className: "bg-surface-inset text-text-secondary" } : undefined),
         }))}
-        empty={empty}
         removeDisabled={pending}
         onRemove={(item) => run(() => onRemove(item.id))}
       />
-      <Button type="button" size="sm" variant="ghost" className="self-start max-sm:min-h-11" disabled={pending} aria-label={`Link existing ${noun}`} onClick={() => handleOpenChange(true)}>
-        <LinkIcon className="size-3.5" />Link existing
-      </Button>
+      {children}
       {error && !open && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <LinkExistingDialog
         open={open}

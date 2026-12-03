@@ -93,7 +93,23 @@ const FILE_EXCEPTIONS: Record<string, Record<string, string>> = {
     "kr-target": "an input ID, now scoped to each form instance",
     "kr-unit": "an input ID, now scoped to each form instance",
   },
-  "components/panels/objective-panel.tsx": { "/{}/{}/okrs": "a route, not copy: #332 appends cycleRouteSegment(cycle?.id)" },
+  "components/panels/key-result-panel.tsx": {
+    "No opportunities linked.": "deliberately removed: an empty linked-records section shows only its header and the link icon (LinkedRelations), no placeholder row",
+    "No supporting Objectives linked.": "deliberately removed: same empty-section rule (Supporting Outcomes is now a LinkedRelations)",
+  },
+  "components/discovery/opportunity-header.tsx": {
+    "Driving Key Result": "moved to OpportunityDrivingKeyResult (opportunity-links.tsx), still produced under CLASSIC; pinned by 'opportunity-header linked/unlinked' in classic-text.test.tsx",
+    "No key result linked.": "deliberately removed: an empty linked-records section shows only its header and the link icon, no placeholder row",
+    "change KR": "deliberately replaced by the standard 'Link existing' control (LinkedRelations); the same control as every other panel",
+    "Link to key result": "deliberately replaced by the standard 'Link existing' control (LinkedRelations); the same control as every other panel",
+  },
+  "components/panels/objective-panel.tsx": {
+    "/{}/{}/okrs": "a route, not copy: #332 appends cycleRouteSegment(cycle?.id)",
+    "No higher-level Key Result.": "deliberately removed: an empty Supports section shows only its header and the link icon (LinkedRelations)",
+  },
+  "components/panels/feedback-panel.tsx": {
+    "Not linked to an opportunity.": "deliberately removed: an empty Linked Opportunity section shows only its header and the link icon (LinkedRelations)",
+  },
   "components/discovery/opportunity-field-board.tsx": { solution: "now plural(count, labels.solution); pinned by 'opportunity-field-board' in classic-text.test.tsx" },
   "components/discovery/discovery-group-by-toggle.tsx": {
     Opportunity: "the Group-by Opportunity swimlane option moved to the /solutions backlog",

@@ -15,6 +15,7 @@
 import pg from "pg";
 import { randomUUID } from "node:crypto";
 import { test, expect } from "../fixtures/index";
+import { linkExisting, relationRow } from "../fixtures/link-dialog";
 import { E2E_SCHEMA, isolatedE2EConnectionString } from "../fixtures/isolated-database";
 
 const S = `"${E2E_SCHEMA}"`;
@@ -123,10 +124,9 @@ test.describe.serial("Optional cycle under Torres", () => {
     const picker = page.getByTestId("opportunity-objective-picker");
     await expect(picker).toBeVisible({ timeout: 30_000 });
     expect(await countLinks()).toBe(0);
-    await picker.getByRole("button", { name: "Choose outcomes" }).click();
-    // The picker lists the cycle-less Outcome like any other, with no cycle beside it.
-    await page.getByRole("menuitemcheckbox", { name: new RegExp(outcomeTitle) }).click();
-    await expect(picker.getByRole("listitem")).toContainText(outcomeTitle, { timeout: 15_000 });
+    // The dialog lists the cycle-less Outcome like any other, with no cycle beside it.
+    await linkExisting(page, picker, outcomeTitle);
+    await expect(relationRow(picker, outcomeTitle)).toBeVisible({ timeout: 15_000 });
     expect(await countLinks()).toBe(1);
     // Stamped with the opportunity's workspace, made on purpose through the UI (count only, never read-modify-write).
     const stamped = await pool.query(
