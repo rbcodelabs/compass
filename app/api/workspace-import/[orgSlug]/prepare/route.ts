@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server"
+import { refuseSameSiteWrite } from "@/lib/same-site-write-guard"
 import { auth } from "@/auth"
 import { isPermissionError, resolveOrgAdmin } from "@/lib/permissions"
 import { MAX_BUNDLE_BYTES, MAX_MULTIPART_BYTES, directUploadAvailable, prepareBundleUpload } from "@/lib/workspace-export/upload"
 
 /** Tells the client how to upload a bundle: directly to Blob (large files) or through the multipart route. */
 export async function POST(req: Request, { params }: { params: Promise<{ orgSlug: string }> }) {
+  // This path is outside the proxy matcher, so proxy.ts does not see it: apply the same-site write guard here.
+  const sameSiteRefusal = refuseSameSiteWrite(req)
+  if (sameSiteRefusal) return sameSiteRefusal
   const { orgSlug } = await params
   try {
     const { organizationId } = await resolveOrgAdmin(orgSlug)
