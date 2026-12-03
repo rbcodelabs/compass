@@ -47,7 +47,14 @@ export const proxy = auth((req) => {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico).*)",
+    // Workspace import accepts multipart ZIP bundles up to 512 MB on self-hosted
+    // deployments (where direct-to-Blob upload is unavailable). Next.js buffers
+    // matched proxy requests in RAM and silently truncates them at 10 MB by
+    // default (experimental.proxyClientMaxBodySize), breaking req.formData().
+    // Every route under /api/workspace-import/ only exports POST and enforces
+    // resolveOrgAdmin() + auth() directly, so excluding it avoids both truncation
+    // and double-buffering large bundles in memory without weakening auth.
+    "/((?!_next/static|_next/image|favicon.ico|api/workspace-import/).*)",
     // The preview host must also see /_next/static, /favicon.ico etc.: a framed v0
     // app requests them root-relative and they are recovered from the Referer.
     { source: "/:path*", has: [{ type: "host", value: "v0-preview\\..+" }] },
