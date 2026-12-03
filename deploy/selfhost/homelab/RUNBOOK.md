@@ -87,6 +87,23 @@ It installs rootless Podman and the same units on the VM, copies the secrets fil
 `migrate-to-vm.sh --data-only` repeats just the database copy (do it right before switching people over; stop writes on dev-builder yourself first). The VM serves `http://192.168.68.247:3180`; people sign in again there (cookies are per host).
 **Retire dev-builder only after the VM has passed sign-in plus a real agent turn and you have approved:** `systemctl --user disable --now compass-lan-test-app compass-lan-test-pg compass-sbx-podman compass-backup.timer` there, keep its volume and `backups/` for a week, then remove at your discretion.
 
+## Tailscale access (VM 206, added 2026-12-03)
+
+The VM is a tailnet node `compass-selfhost` (`100.114.192.119`, `compass-selfhost.taila7fd11.ts.net`), joined by approving a login link (no auth key, no Tailscale SSH, no subnet routes, no exit node, `--accept-routes` off). `tailscale serve --bg --https=443 http://127.0.0.1:3180` publishes the app **on the tailnet only** with a real HTTPS certificate; **Funnel is not used and must stay off** (the sign-in is a shared code meant for private networks; `sudo tailscale funnel status` must say "tailnet only").
+
+**URL: `https://compass-selfhost.taila7fd11.ts.net/login`.** `NEXT_PUBLIC_APP_URL` and `AUTH_URL` in `app.conf.env` are that name, so the session cookie is Secure and **sign-in only sticks on that name**. The old LAN address `http://192.168.68.247:3180` still serves `/login` and `/api/health` (health checks, scripts, `bin/e2e-turn.sh` uses the https name), but a browser sign-in there cannot persist (Secure cookie over plain http, and the redirect goes to the .ts.net name). The agent sandbox still calls back over `http://host.containers.internal:3180`.
+
+Checks: `tailscale status`, `sudo tailscale serve status`, `curl -s https://compass-selfhost.taila7fd11.ts.net/api/health`. tailscaled starts at boot; the serve configuration persists across restarts. Reaching it from a device needs that device on the tailnet (the MagicDNS name resolves there; claude-box runs Tailscale in userspace mode, so it needs `tailscale nc` for raw access).
+
+**Remove Tailscale / go back to the plain LAN URL:**
+```
+sudo tailscale serve --https=443 off
+cp ~/compass-lan-test/app.conf.env.pre-tailscale ~/compass-lan-test/app.conf.env     # URLs back to http://192.168.68.247:3180
+systemctl --user restart compass-lan-test-app
+sudo tailscale logout && sudo apt-get remove -y tailscale
+```
+Then delete the `compass-selfhost` machine in the Tailscale admin console (that part is yours; it is not done by the scripts). People sign in again after either change. `migrate-to-vm.sh` (full run) rewrites the URLs to `DST_URL`; with Tailscale on, run it with `DST_URL=https://compass-selfhost.taila7fd11.ts.net` or use `--data-only`, which leaves `app.conf.env` alone.
+
 ## Troubleshooting
 
 - Chat turn fails immediately with `401 OAuth access token is invalid`: the token is rejected; run `claude setup-token` again and `bin/enable-agents.sh`.
