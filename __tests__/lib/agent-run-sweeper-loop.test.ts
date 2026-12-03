@@ -59,9 +59,9 @@ describe("startAgentRunSweeper", () => {
   it("never overlaps itself: a slow sweep makes the next tick a no-op", async () => {
     let release!: () => void
     const sweep = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
-    start({ env: {}, sweep, initialDelayMs: 1000, intervalMs: 1000 })
+    start({ env: {}, sweep, initialDelayMs: 100, intervalMs: 1000 })
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(100)
     expect(sweep).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(5000) // five ticks while the first is still running
     expect(sweep).toHaveBeenCalledTimes(1)
@@ -73,12 +73,12 @@ describe("startAgentRunSweeper", () => {
 
   it("refuses a second start in the same process", async () => {
     const sweep = vi.fn().mockResolvedValue(undefined)
-    const first = start({ env: {}, sweep, initialDelayMs: 1000, intervalMs: 1000 })
-    const second = start({ env: {}, sweep, initialDelayMs: 1000, intervalMs: 1000 })
+    const first = start({ env: {}, sweep, initialDelayMs: 100, intervalMs: 1000 })
+    const second = start({ env: {}, sweep, initialDelayMs: 100, intervalMs: 1000 })
 
     expect(first).toBeTypeOf("function")
     expect(second).toBeNull()
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(100)
     expect(sweep).toHaveBeenCalledTimes(1)
   })
 
@@ -99,9 +99,9 @@ describe("startAgentRunSweeper", () => {
   it("swallows a failing sweep, logs it, and keeps ticking", async () => {
     const sweep = vi.fn().mockRejectedValueOnce(new Error("db down")).mockResolvedValue(undefined)
     const log = vi.fn()
-    start({ env: {}, sweep, log, initialDelayMs: 1000, intervalMs: 1000 })
+    start({ env: {}, sweep, log, initialDelayMs: 100, intervalMs: 1000 })
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(100)
     expect(log).toHaveBeenCalledWith(expect.stringContaining("db down"))
     await vi.advanceTimersByTimeAsync(1000)
     expect(sweep).toHaveBeenCalledTimes(2)
@@ -109,15 +109,15 @@ describe("startAgentRunSweeper", () => {
 
   it("swallows a synchronous throw from the sweep", async () => {
     const sweep = vi.fn(() => { throw new Error("boom") })
-    start({ env: {}, sweep, log: vi.fn(), initialDelayMs: 1000, intervalMs: 1000 })
-    await vi.advanceTimersByTimeAsync(2000)
+    start({ env: {}, sweep, log: vi.fn(), initialDelayMs: 100, intervalMs: 1000 })
+    await vi.advanceTimersByTimeAsync(1100)
     expect(sweep).toHaveBeenCalledTimes(2)
   })
 
   it("stops ticking once stopped", async () => {
     const sweep = vi.fn().mockResolvedValue(undefined)
-    const stop = start({ env: {}, sweep, initialDelayMs: 1000, intervalMs: 1000 })
-    await vi.advanceTimersByTimeAsync(1000)
+    const stop = start({ env: {}, sweep, initialDelayMs: 100, intervalMs: 1000 })
+    await vi.advanceTimersByTimeAsync(100)
     stop?.()
     await vi.advanceTimersByTimeAsync(5000)
     expect(sweep).toHaveBeenCalledTimes(1)
