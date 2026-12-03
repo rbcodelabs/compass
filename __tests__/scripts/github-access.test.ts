@@ -154,10 +154,18 @@ describe("prepareBashJail", () => {
     const flat = calls.map((c) => [c.command, ...c.args].join(" "))
     expect(flat.some((c) => c.startsWith("sudo -n useradd") && c.includes(JAIL_USER))).toBe(true)
     expect(flat).toContain(`sudo -n usermod -aG vercel-sandbox ${JAIL_USER}`)
-    expect(flat).toContain(`chmod -R g+rwX /vercel/sandbox/docs ${REPOS_DIR}`)
+    expect(flat).toContain(`sudo -n chmod -R g+rwX /vercel/sandbox/docs ${REPOS_DIR}`)
     expect(calls.find((c) => c.args.includes(JAIL_GITCONFIG))?.input).toBe(systemGitConfig())
     expect(calls.some((c) => c.input === prePushHook())).toBe(true)
     expect(flat.at(-1)).toContain(`sudo -n -u ${JAIL_USER} env -i bash`)
+  })
+
+  it("changes group permissions and setgid through sudo, so a reused workdir holding the jail user's own files does not break the second turn", () => {
+    const { calls, run } = recorder()
+    prepareBashJail({ docsRoot: "/d", run })
+    const flat = calls.map((c) => [c.command, ...c.args].join(" "))
+    expect(flat.some((c) => c.startsWith("chmod ") || c.startsWith("find "))).toBe(false)
+    expect(flat).toContain(`sudo -n find /d ${REPOS_DIR} -type d -exec chmod g+s {} +`)
   })
 
   it("does not recreate an existing user", () => {

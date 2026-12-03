@@ -234,8 +234,10 @@ export function prepareBashJail(opts: { docsRoot: string; run?: JailRunner; note
   // The jail user shares a GROUP with this process, never its identity: group-writable docs
   // and repo workdir, setgid so files it creates stay readable and removable by this process.
   run("mkdir", ["-p", REPOS_DIR])
-  run("chmod", ["-R", "g+rwX", opts.docsRoot, REPOS_DIR])
-  run("find", [opts.docsRoot, REPOS_DIR, "-type", "d", "-exec", "chmod", "g+s", "{}", "+"])
+  // With sudo: on a REUSED sandbox the workdir already holds files the jail user created (clones, anything it wrote), and this process cannot
+  // chmod files it does not own. Without sudo that fails on the second turn and the shell is silently dropped for the rest of the conversation.
+  sudo("chmod", "-R", "g+rwX", opts.docsRoot, REPOS_DIR)
+  sudo("find", opts.docsRoot, REPOS_DIR, "-type", "d", "-exec", "chmod", "g+s", "{}", "+")
 
   sudo("mkdir", "-p", JAIL_HOOKS_DIR)
   run("sudo", ["-n", "tee", JAIL_GITCONFIG], systemGitConfig(opts.author))

@@ -190,7 +190,7 @@ describe.skipIf(!databaseUrl).sequential("workspace request dedupe", () => {
       stdio: "pipe",
       timeout: 120_000,
     })
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) }).$extends(
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) }).$extends(
       countingExtension()
     ) as unknown as AppPrismaClient
     connection.prisma = prisma

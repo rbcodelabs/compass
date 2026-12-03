@@ -14,7 +14,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -37,7 +37,7 @@ describe.skipIf(!databaseUrl)("073 workspace thinking_model columns (registered 
 
   const q = <T extends Record<string, unknown> = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
     pool.query<T>(sql.replaceAll("{S}", `"${schema}"`), params);
-  const makeClient = (p: Pool) => new PrismaClient({ adapter: new PrismaPg(p, { schema }) }).$extends(injectUpdatedAtExtension);
+  const makeClient = (p: Pool) => new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(p, { schema }) }).$extends(injectUpdatedAtExtension);
 
   async function apply() {
     const response = await applyMigrations(pool, schema, MIGRATION);

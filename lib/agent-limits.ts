@@ -15,6 +15,10 @@
 
 import getPrisma, { type AppPrismaClient } from "@/lib/db"
 import { LIVE_AGENT_RUN_STATUSES } from "@/lib/agent-run-identity"
+import { resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveProviderName } from "@/lib/agent-model"
+import type { AgentCredentialSource } from "@/lib/agent-credential-source"
+import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
 
 const WINDOW_MS = 24 * 60 * 60 * 1000
 
@@ -25,6 +29,57 @@ function maxTurnsPerWindow(): number {
 function maxCostUsdPerWindow(): number {
   const v = Number(process.env.AGENT_MAX_COST_USD_PER_DAY)
   return Number.isFinite(v) && v > 0 ? v : 10
+}
+
+/**
+ * AGENT_SPEND_CAP_MODE decides whether the daily dollar cap (AGENT_MAX_COST_USD_PER_DAY) is enforced:
+ *
+ *   on (default, also unset/blank/unrecognised)  always enforced. Unchanged behaviour; a typo never silently lifts the cap.
+ *   api-key-only   enforced only for turns billed per token (platform API key, a workspace's own key, Bedrock, AI Gateway).
+ *                  Turns running on the operator's Claude subscription (AGENT_MODEL_PROVIDER=claude-subscription) are exempt:
+ *                  a dollar figure means nothing against a flat-rate plan.
+ *   off            never enforced.
+ *
+ * The turn-count cap (AGENT_MAX_TURNS_PER_DAY) is deliberately NOT affected: it bounds runaway loops, not spend.
+ */
+export type SpendCapMode = "on" | "api-key-only" | "off"
+
+export function resolveSpendCapMode(env: Record<string, string | undefined> = process.env): SpendCapMode {
+  const raw = env.AGENT_SPEND_CAP_MODE?.trim().toLowerCase()
+  return raw === "off" || raw === "api-key-only" ? raw : "on"
+}
+
+/** Is the dollar cap enforced for a turn billed through `source`? `null` (unknown) is treated as billed. */
+export function spendCapApplies(mode: SpendCapMode, source: AgentCredentialSource | null): boolean {
+  if (mode === "off") return false
+  if (mode === "on") return true
+  return source !== "claude-subscription"
+}
+
+export type UsageLimitOptions = {
+  /** The credential the turn will use, when the caller already knows it. */
+  credentialSource?: AgentCredentialSource | null
+  /** Otherwise, resolve it for this workspace (a workspace's own API key beats the platform subscription). */
+  workspaceId?: string
+  env?: Record<string, string | undefined>
+}
+
+async function credentialSourceForCap(prisma: AppPrismaClient, opts: UsageLimitOptions, env: Record<string, string | undefined>): Promise<AgentCredentialSource | null> {
+  if (opts.credentialSource !== undefined) return opts.credentialSource
+  if (resolveAgentHarness(env.AGENT_HARNESS) !== "claude") return "gateway"
+  // Only the subscription provider can exempt a turn, so every other deployment skips the workspace-key lookup.
+  if (resolveProviderName(env) !== "claude-subscription") return null
+  // Without a workspace (e.g. page suggestions) the platform credential is what runs.
+  if (!opts.workspaceId) return "claude-subscription"
+  // A workspace's own API key beats the platform subscription, and is billed per token.
+  const model = await resolveWorkspaceAgentModel(prisma, opts.workspaceId, env)
+  return model.ok ? (model.credentialSource ?? "claude-subscription") : null
+}
+
+/** Is the dollar cap enforced for this turn? Only api-key-only needs the credential, so the other modes never look it up. */
+async function spendCapEnforced(opts: UsageLimitOptions, env: Record<string, string | undefined>): Promise<boolean> {
+  const mode = resolveSpendCapMode(env)
+  return spendCapApplies(mode, mode === "api-key-only" ? await credentialSourceForCap(getPrisma(), opts, env) : null)
 }
 
 export type LimitResult = { allowed: true } | { allowed: false; reason: string }
@@ -60,7 +115,8 @@ async function trailingUsage(userId: string): Promise<{ turns: number; cost: num
  * Check whether `userId` may start another agent turn. Counts this user's
  * assistant turns and summed cost in the trailing 24h window.
  */
-export async function checkAgentUsageLimit(userId: string): Promise<LimitResult> {
+export async function checkAgentUsageLimit(userId: string, opts: UsageLimitOptions = {}): Promise<LimitResult> {
+  const env = opts.env ?? process.env
   const { turns, cost } = await trailingUsage(userId)
 
   const turnCap = maxTurnsPerWindow()
@@ -68,7 +124,7 @@ export async function checkAgentUsageLimit(userId: string): Promise<LimitResult>
     return { allowed: false, reason: `Daily agent turn limit reached (${turnCap}/day). Try again tomorrow.` }
   }
   const costCap = maxCostUsdPerWindow()
-  if (cost >= costCap) {
+  if (cost >= costCap && (await spendCapEnforced(opts, env))) {
     return { allowed: false, reason: `Daily agent spend limit reached ($${costCap}/day). Try again tomorrow.` }
   }
   return { allowed: true }
@@ -79,8 +135,11 @@ export async function checkAgentUsageLimit(userId: string): Promise<LimitResult>
  * planSubagentRun) by the same allowance checkAgentUsageLimit enforces. THROWS on a database error: the caller treats that as
  * "unknown" and runs without subagents rather than guessing.
  */
-export async function remainingAgentSpendUsd(userId: string): Promise<number> {
+export async function remainingAgentSpendUsd(userId: string, opts: UsageLimitOptions = {}): Promise<number> {
   const { cost } = await trailingUsage(userId)
+  // Where the dollar cap is not enforced (AGENT_SPEND_CAP_MODE), past spend does not reduce the allowance, or subagents would be
+  // switched off the moment the user crossed a cap that no longer applies to them.
+  if (!(await spendCapEnforced(opts, opts.env ?? process.env))) return maxCostUsdPerWindow()
   return Math.max(0, maxCostUsdPerWindow() - cost)
 }
 

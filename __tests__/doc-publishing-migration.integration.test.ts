@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { Pool } from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { PrismaClient } from "@prisma/client"
+import { Prisma, PrismaClient } from "@prisma/client"
 import { PrismaPg } from "@prisma/adapter-pg"
 import type { AppPrismaClient } from "@/lib/db"
 import { applyMigrations } from "@/lib/migrations/runner"
@@ -68,7 +68,7 @@ describe.skipIf(!databaseUrl)("public doc reads before migration 113 is applied"
   beforeAll(async () => {
     await pool.query(`CREATE SCHEMA "${schema}"`)
     await pool.query(`CREATE TABLE "${schema}".docs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id UUID NOT NULL, title VARCHAR(255) NOT NULL, content TEXT, storage_provider VARCHAR(20), updated_at TIMESTAMP(3) NOT NULL DEFAULT now())`)
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
   })
   afterAll(async () => {
     try {
@@ -103,7 +103,7 @@ describe.skipIf(!databaseUrl)("portal home template round trip after migration 1
       const response = await applyMigrations(pool, schema, name)
       expect(response.status, JSON.stringify(await response.json())).toBe(200)
     }
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
   })
   afterAll(async () => {
     try {
@@ -164,7 +164,7 @@ describe.skipIf(!databaseUrl)("publishing a doc whose doc_type is NULL (raw-SQL 
     await pool.query(`CREATE TABLE "${schema}".docs (id UUID PRIMARY KEY DEFAULT gen_random_uuid(), workspace_id UUID NOT NULL, title VARCHAR(255) NOT NULL, content TEXT, parent_id UUID, storage_provider VARCHAR(20), doc_type VARCHAR(50), updated_at TIMESTAMP(3) NOT NULL DEFAULT now(), published_at TIMESTAMP(3), published_by_id UUID)`)
     await pool.query(`INSERT INTO "${schema}".workspaces (id) VALUES ($1)`, [workspaceId])
     await pool.query(`INSERT INTO "${schema}".workspace_members (workspace_id, user_id) VALUES ($1,$2)`, [workspaceId, userId])
-    prisma = new PrismaClient({ adapter: new PrismaPg(pool, { schema }) })
+    prisma = new PrismaClient<Prisma.PrismaClientOptions>({ adapter: new PrismaPg(pool, { schema }) })
   })
   afterAll(async () => {
     try {
