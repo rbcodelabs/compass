@@ -138,6 +138,10 @@ export function computeTableScrollEdges(
 interface TableAwareSerializerState {
   inTable: boolean;
   out: string;
+  nodes?: Record<
+    string,
+    (state: TableAwareSerializerState, node: PMNode, parent: PMNode, index: number) => void
+  >;
   /**
    * Pending whitespace-trim bookkeeping. tiptap-markdown records absolute
    * offsets into `out` when a mark that expels enclosing whitespace (bold,
@@ -408,31 +412,51 @@ export const MarkdownAlignedTable = Table.extend({
           }
 
           const alignments = columnAlignments(node);
+          const prevHardBreak = state.nodes?.hardBreak;
           state.inTable = true;
-          node.forEach((row, _offset, rowIndex) => {
-            state.write("| ");
-            row.forEach((cell, _cellOffset, cellIndex) => {
-              if (cellIndex) state.write(" | ");
-              const cellContent = cell.firstChild;
-              if (cellContent && cellContent.textContent.trim()) {
-                renderCellForGfm(state, cellContent);
+          // With `html: false`, tiptap-markdown's built-in hardBreak serializer
+          // rejects `inTable` breaks with a warning and emits nothing. Emit
+          // `<br>` directly while serializing this table and restore afterward.
+          if (state.nodes) {
+            state.nodes.hardBreak = (s, hbNode, parent, index) => {
+              for (let i = index + 1; i < parent.childCount; i += 1) {
+                if (parent.child(i).type !== hbNode.type) {
+                  s.write("<br>");
+                  return;
+                }
+              }
+            };
+          }
+          try {
+            node.forEach((row, _offset, rowIndex) => {
+              state.write("| ");
+              row.forEach((cell, _cellOffset, cellIndex) => {
+                if (cellIndex) state.write(" | ");
+                const cellContent = cell.firstChild;
+                if (cellContent && cellContent.textContent.trim()) {
+                  renderCellForGfm(state, cellContent);
+                }
+              });
+              state.write(" |");
+              state.ensureNewLine();
+              if (!rowIndex) {
+                const delimiterRow = Array.from({ length: row.childCount })
+                  .map((_unused, columnIndex) => {
+                    const alignment = alignments[columnIndex];
+                    return alignment ? ALIGNMENT_DELIMITERS[alignment] : "---";
+                  })
+                  .join(" | ");
+                state.write(`| ${delimiterRow} |`);
+                state.ensureNewLine();
               }
             });
-            state.write(" |");
-            state.ensureNewLine();
-            if (!rowIndex) {
-              const delimiterRow = Array.from({ length: row.childCount })
-                .map((_unused, columnIndex) => {
-                  const alignment = alignments[columnIndex];
-                  return alignment ? ALIGNMENT_DELIMITERS[alignment] : "---";
-                })
-                .join(" | ");
-              state.write(`| ${delimiterRow} |`);
-              state.ensureNewLine();
+            state.closeBlock(node);
+          } finally {
+            if (state.nodes && prevHardBreak) {
+              state.nodes.hardBreak = prevHardBreak;
             }
-          });
-          state.closeBlock(node);
-          state.inTable = false;
+            state.inTable = false;
+          }
         },
         parse: {
           setup(markdownit: MarkdownItLike) {

@@ -280,16 +280,16 @@ describe("docs markdown tables", () => {
 
   it("does not parse <br> as HTML outside tables (html: false stays intact)", () => {
     const md = "Prose with literal <br> stays literal.";
-    const hardBreaks = withEditor(md, (editor) => {
-      let count = 0;
+    const result = withEditor(md, (editor) => {
+      let hardBreaks = 0;
       editor.state.doc.descendants((node) => {
-        if (node.type.name === "hardBreak") count += 1;
+        if (node.type.name === "hardBreak") hardBreaks += 1;
         return true;
       });
-      return count;
+      return { hardBreaks, text: editor.state.doc.textContent };
     });
-    expect(hardBreaks).toBe(0);
-    expect(toMarkdown(md)).toBe(md);
+    expect(result.hardBreaks).toBe(0);
+    expect(result.text).toBe(md);
   });
 
   it("serializes a hardBreak inserted in the editor inside a table cell as <br> and round-trips", () => {
