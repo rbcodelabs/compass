@@ -148,7 +148,7 @@ export async function startConversationContinuationRun(
     return { status: "already_running", runId: active.id, conversationId: input.conversationId }
   }
 
-  const limit = await checkAgentUsageLimit(input.userId)
+  const limit = await checkAgentUsageLimit(input.userId, { workspaceId: input.workspaceId })
   if (!limit.allowed) {
     return { status: "refused", code: "USER_LIMIT_REACHED", message: limit.reason }
   }

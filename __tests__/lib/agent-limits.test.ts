@@ -9,6 +9,9 @@ beforeEach(() => {
   vi.clearAllMocks()
   delete process.env.AGENT_MAX_TURNS_PER_DAY
   delete process.env.AGENT_MAX_COST_USD_PER_DAY
+  delete process.env.AGENT_SPEND_CAP_MODE
+  delete process.env.AGENT_MODEL_PROVIDER
+  delete process.env.AGENT_HARNESS
 })
 
 describe("checkAgentUsageLimit", () => {
@@ -76,5 +79,81 @@ describe("remainingAgentSpendUsd", () => {
   it("throws on a database error so the caller can fail closed", async () => {
     mockAgentMessage.aggregate.mockRejectedValue(new Error("connection reset"))
     await expect(remainingAgentSpendUsd("user-1")).rejects.toThrow("connection reset")
+  })
+
+  describe("AGENT_SPEND_CAP_MODE", () => {
+    const overCap = () => mockAgentMessage.aggregate.mockResolvedValue({ _count: { _all: 4 }, _sum: { costUsd: 50 } })
+    beforeEach(() => {
+      process.env.AGENT_MAX_COST_USD_PER_DAY = "10"
+      overCap()
+    })
+
+    it("parses the mode; anything unrecognised keeps the cap on", () => {
+      expect(resolveSpendCapMode({})).toBe("on")
+      expect(resolveSpendCapMode({ AGENT_SPEND_CAP_MODE: " Off " })).toBe("off")
+      expect(resolveSpendCapMode({ AGENT_SPEND_CAP_MODE: "api-key-only" })).toBe("api-key-only")
+      expect(resolveSpendCapMode({ AGENT_SPEND_CAP_MODE: "disabled" })).toBe("on")
+    })
+
+    it("spendCapApplies: only the subscription is exempt under api-key-only", () => {
+      expect(spendCapApplies("on", "claude-subscription")).toBe(true)
+      expect(spendCapApplies("off", "platform-api-key")).toBe(false)
+      expect(spendCapApplies("api-key-only", "claude-subscription")).toBe(false)
+      for (const s of ["platform-api-key", "workspace-api-key", "bedrock", "gateway"] as const) expect(spendCapApplies("api-key-only", s)).toBe(true)
+      expect(spendCapApplies("api-key-only", null)).toBe(true)
+    })
+
+    it("default mode still blocks a subscription deployment (unchanged behaviour)", async () => {
+      process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+      expect((await checkAgentUsageLimit("u", { workspaceId: "w" })).allowed).toBe(false)
+    })
+
+    it("api-key-only still blocks API-key usage over the cap", async () => {
+      process.env.AGENT_SPEND_CAP_MODE = "api-key-only"
+      const r = await checkAgentUsageLimit("u", { workspaceId: "w" }) // default provider: anthropic API key
+      expect(r.allowed).toBe(false)
+      if (!r.allowed) expect(r.reason).toMatch(/spend limit/)
+      expect(mockResolveWorkspaceModel).not.toHaveBeenCalled()
+    })
+
+    it("api-key-only still blocks Bedrock and the AI Gateway harness", async () => {
+      process.env.AGENT_SPEND_CAP_MODE = "api-key-only"
+      process.env.AGENT_MODEL_PROVIDER = "bedrock"
+      expect((await checkAgentUsageLimit("u", { workspaceId: "w" })).allowed).toBe(false)
+      process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+      process.env.AGENT_HARNESS = "opencode"
+      expect((await checkAgentUsageLimit("u", { workspaceId: "w" })).allowed).toBe(false)
+    })
+
+    it("api-key-only skips the dollar cap on the subscription provider", async () => {
+      process.env.AGENT_SPEND_CAP_MODE = "api-key-only"
+      process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+      mockResolveWorkspaceModel.mockResolvedValue({ ok: true, provider: "claude-subscription", credentialSource: "claude-subscription" })
+      expect(await checkAgentUsageLimit("u", { workspaceId: "w" })).toEqual({ allowed: true })
+      expect(await checkAgentUsageLimit("u")).toEqual({ allowed: true }) // no workspace: platform credential
+    })
+
+    it("api-key-only still caps a workspace that brings its own API key on a subscription deployment", async () => {
+      process.env.AGENT_SPEND_CAP_MODE = "api-key-only"
+      process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+      mockResolveWorkspaceModel.mockResolvedValue({ ok: true, provider: "anthropic", credentialSource: "workspace-api-key" })
+      expect((await checkAgentUsageLimit("u", { workspaceId: "w" })).allowed).toBe(false)
+    })
+
+    it("off never applies the dollar cap, but the turn cap still applies", async () => {
+      process.env.AGENT_SPEND_CAP_MODE = "off"
+      expect(await checkAgentUsageLimit("u")).toEqual({ allowed: true })
+      process.env.AGENT_MAX_TURNS_PER_DAY = "4"
+      const r = await checkAgentUsageLimit("u")
+      expect(r.allowed).toBe(false)
+      if (!r.allowed) expect(r.reason).toMatch(/turn limit/)
+    })
+
+    it("api-key-only keeps the turn cap on the subscription", async () => {
+      process.env.AGENT_SPEND_CAP_MODE = "api-key-only"
+      process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+      process.env.AGENT_MAX_TURNS_PER_DAY = "4"
+      expect((await checkAgentUsageLimit("u")).allowed).toBe(false)
+    })
   })
 })

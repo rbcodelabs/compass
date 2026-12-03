@@ -400,7 +400,7 @@ export async function POST(request: NextRequest) {
   }
 
   // ── Rate + cost guardrail (Phase 5): cap turns/spend per user per day ───────
-  const limit = await checkAgentUsageLimit(userId).catch(async error => {
+  const limit = await checkAgentUsageLimit(userId, { workspaceId }).catch(async error => {
     if (typeof conversationId === "string") await failPendingInterviewProcessing(conversationId, userId, workspaceId)
     throw error
   })
