@@ -109,7 +109,8 @@ export function LinkedEntitiesSection({ orgSlug, workspaceSlug, target, title, r
       {view?.canLink && <SectionIconButton label={`Link existing ${noun}`} disabled={pending} onClick={() => { setSelected(null); setSearch(""); setOpen(true) }}><LinkIcon /></SectionIconButton>}
     </div>
     {/* Always mounted: a live region that appears together with its text is often not announced. */}
-    <p role="status" className={statusText ? "text-sm text-muted-foreground" : "sr-only"}>{statusText}</p>
+    {/* Only "Saving link…" takes visible space: a visible "Loading links…" line that vanishes on load shifts everything below it up (the Research page's synthesis heading scrolled out of view). */}
+    <p role="status" className={pending ? "text-sm text-muted-foreground" : "sr-only"}>{statusText}</p>
     {view && <>
       {view.linked.length > 0 && <ul className="flex flex-col gap-2">
         {view.linked.map((item) => {
