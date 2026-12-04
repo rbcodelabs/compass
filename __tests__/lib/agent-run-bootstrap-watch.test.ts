@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { CommandHandle, LogLine } from "@/lib/sandbox-provider"
+import type { CommandHandle, CommandResult, LogLine } from "@/lib/sandbox-provider"
 
 const mocks = vi.hoisted(() => ({
   finalizeAgentRun: vi.fn(),
@@ -68,11 +68,11 @@ describe("watchDetachedRunStartup", () => {
     const command: Pick<CommandHandle, "wait" | "logs"> = {
       wait: vi.fn(
         (opts?: { signal?: AbortSignal }) =>
-          new Promise((_, reject) => {
+          new Promise<CommandResult>((_, reject) => {
             opts?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true })
           }),
       ),
-      async *logs() {},
+      async *logs(): AsyncIterable<LogLine> {},
     }
 
     const result = await watchDetachedRunStartup({ prisma, runId: "run-3", command, windowMs: 25 })
@@ -86,7 +86,7 @@ describe("watchDetachedRunStartup", () => {
     mocks.finalizeAgentRun.mockResolvedValue({ finalized: false, status: "FAILED" })
     const command: Pick<CommandHandle, "wait" | "logs"> = {
       wait: vi.fn().mockResolvedValue({ exitCode: 1 }),
-      async *logs() {
+      async *logs(): AsyncIterable<LogLine> {
         yield { stream: "stderr", data: "fatal crash\n" }
       },
     }
