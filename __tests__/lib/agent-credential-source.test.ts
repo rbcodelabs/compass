@@ -91,6 +91,7 @@ describe("parsing", () => {
   it("parses only the closed set", () => {
     expect(parseAgentCredentialSource("bedrock")).toBe("bedrock")
     for (const bad of [null, undefined, 3, "", "sk-ant-api03-x", "Bedrock"]) expect(parseAgentCredentialSource(bad)).toBeNull()
-    expect(AGENT_CREDENTIAL_SOURCES).toHaveLength(5)
+    expect(parseAgentCredentialSource("acp-subscription")).toBe("acp-subscription")
+    expect(AGENT_CREDENTIAL_SOURCES).toHaveLength(6)
   })
 })
