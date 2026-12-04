@@ -432,10 +432,34 @@ export function extractAcpUsage(usage: AcpUsageLike | null | undefined): Compass
 }
 
 const AUTH_ERROR_RE = /authentication required|unauthenticated|not authenticated|token expired|invalid[_ ]grant|unauthorized|please log ?in|auth(?:entication)? failed/i
+const SESSION_NOT_FOUND_RE = /trajectory not found|session not found|\bnot_found\b|unknown session/i
+
+export function extractErrorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === "string") return error
+  if (typeof error === "object" && error !== null && "message" in error && typeof (error as { message?: unknown }).message === "string") {
+    return (error as { message: string }).message
+  }
+  try {
+    return JSON.stringify(error)
+  } catch {
+    return String(error)
+  }
+}
+
+export function isAcpSessionNotFoundError(error: unknown): boolean {
+  const message = extractErrorMessage(error)
+  if (SESSION_NOT_FOUND_RE.test(message)) return true
+  if (typeof error === "object" && error !== null && "data" in error) {
+    const dataText = extractErrorMessage((error as { data?: unknown }).data)
+    if (SESSION_NOT_FOUND_RE.test(dataText)) return true
+  }
+  return false
+}
 
 export function classifyAcpError(error: unknown, profile: AcpProfileId): ClassifiedAcpError {
   const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined
-  const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error)
+  const rawMessage = extractErrorMessage(error)
   const reauthHint = profile === "antigravity" ? "./bin/auth-harness.sh antigravity" : "./bin/auth-harness.sh opencode-acp"
 
   if (code === -32000 || AUTH_ERROR_RE.test(rawMessage)) {
@@ -512,7 +536,13 @@ export function acpProcessEnv(opts: {
 
 // ── session envelope (persists ACP sessionId across turns) ──────────────────
 
-export function packAcpSession(harness: AcpProfileId, acpSessionId: string): Buffer {
+export type AcpSandboxClass = "STANDARD" | "DEVELOPER"
+
+export function packAcpSession(
+  harness: AcpProfileId,
+  acpSessionId: string,
+  sandboxClass?: AcpSandboxClass,
+): Buffer {
   return gzipSync(
     Buffer.from(
       JSON.stringify({
@@ -520,18 +550,24 @@ export function packAcpSession(harness: AcpProfileId, acpSessionId: string): Buf
         harness,
         sdkVersion: ACP_SDK_VERSION,
         acpSessionId,
+        ...(sandboxClass ? { sandboxClass } : {}),
       }),
       "utf8",
     ),
   )
 }
 
-export function unpackAcpSession(bytes: Uint8Array, expectedHarness: AcpProfileId): string | undefined {
+export function unpackAcpSession(
+  bytes: Uint8Array,
+  expectedHarness: AcpProfileId,
+  expectedSandboxClass?: AcpSandboxClass,
+): string | undefined {
   try {
     const parsed = JSON.parse(gunzipSync(bytes).toString("utf8")) as {
       format?: unknown
       harness?: unknown
       acpSessionId?: unknown
+      sandboxClass?: unknown
     }
     if (
       parsed?.format !== SESSION_FORMAT ||
@@ -541,8 +577,61 @@ export function unpackAcpSession(bytes: Uint8Array, expectedHarness: AcpProfileI
     ) {
       return undefined
     }
+    if (
+      expectedSandboxClass &&
+      (parsed.sandboxClass === "STANDARD" || parsed.sandboxClass === "DEVELOPER") &&
+      parsed.sandboxClass !== expectedSandboxClass
+    ) {
+      return undefined
+    }
     return parsed.acpSessionId.trim()
   } catch {
     return undefined
   }
+}
+
+export type AcpSessionMeta = {
+  sessionId?: string
+  models?: { currentModelId?: string; availableModels?: Array<{ modelId?: string }> } | null
+  configOptions?: Array<{ id?: string; category?: string; currentValue?: string }> | null
+}
+
+/**
+ * Runs an ACP prompt turn with a single bounded fallback to `session/new` when a
+ * resumed session's `session/load` succeeded on the wire but `session/prompt` fails
+ * with a missing trajectory / session-not-found error (for example after switching
+ * sandbox container classes or recreating a container whose `.acp-home` lacks the
+ * prior trajectory). Never loops: falls back at most once.
+ */
+export async function executeAcpPromptWithFallback<TPromptResult>(opts: {
+  initialSessionId: string
+  resumed: boolean
+  buildPrompt: (resumed: boolean) => string
+  openFreshSession: () => Promise<AcpSessionMeta | null>
+  applyModel: (sessionId: string, sessionRes: AcpSessionMeta) => Promise<void>
+  sendPrompt: (sessionId: string, promptText: string) => Promise<TPromptResult>
+  onSessionChange?: (sessionId: string) => void
+  note?: (message: string) => void
+}): Promise<{ sessionId: string; promptRes: TPromptResult; fellBackToNew: boolean }> {
+  const effectivePrompt = opts.buildPrompt(opts.resumed)
+  try {
+    const promptRes = await opts.sendPrompt(opts.initialSessionId, effectivePrompt)
+    return { sessionId: opts.initialSessionId, promptRes, fellBackToNew: false }
+  } catch (error) {
+    if (!opts.resumed || !isAcpSessionNotFoundError(error)) {
+      throw error
+    }
+    opts.note?.(
+      `session/prompt failed with missing trajectory after session/load; falling back once to session/new: ${extractErrorMessage(error)}`,
+    )
+  }
+
+  const freshRes = await opts.openFreshSession()
+  const freshSessionId = freshRes?.sessionId
+  if (!freshSessionId) throw new Error("ACP server returned no sessionId on fallback session/new")
+  opts.onSessionChange?.(freshSessionId)
+  await opts.applyModel(freshSessionId, freshRes ?? {})
+  const fallbackPrompt = opts.buildPrompt(false)
+  const promptRes = await opts.sendPrompt(freshSessionId, fallbackPrompt)
+  return { sessionId: freshSessionId, promptRes, fellBackToNew: true }
 }

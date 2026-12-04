@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   ACP_SDK_VERSION,
   AcpEventMapper,
@@ -7,7 +7,9 @@ import {
   classifyAcpError,
   COMPASS_BRIDGE_MCP_KEY,
   evaluateAcpPermission,
+  executeAcpPromptWithFallback,
   extractAcpUsage,
+  isAcpSessionNotFoundError,
   normalizeAcpToolName,
   packAcpSession,
   parseConnectors,
@@ -312,10 +314,103 @@ describe("ACP MCP servers, process env, and session envelope", () => {
     expect(ocGwEnv.OPENCODE_CONFIG_CONTENT).toContain("AI_GATEWAY_API_KEY")
   })
 
-  it("packs and unpacks ACP session envelopes with harness matching", () => {
-    const blob = packAcpSession("antigravity", "sess-123")
-    expect(unpackAcpSession(blob, "antigravity")).toBe("sess-123")
-    expect(unpackAcpSession(blob, "opencode-acp")).toBeUndefined()
+  it("packs and unpacks ACP session envelopes with harness and sandboxClass matching", () => {
+    const legacyBlob = packAcpSession("antigravity", "sess-123")
+    expect(unpackAcpSession(legacyBlob, "antigravity")).toBe("sess-123")
+    expect(unpackAcpSession(legacyBlob, "antigravity", "STANDARD")).toBe("sess-123")
+    expect(unpackAcpSession(legacyBlob, "opencode-acp")).toBeUndefined()
     expect(unpackAcpSession(Buffer.from("not-gzip"), "antigravity")).toBeUndefined()
+
+    const devBlob = packAcpSession("antigravity", "sess-dev-1", "DEVELOPER")
+    expect(unpackAcpSession(devBlob, "antigravity", "DEVELOPER")).toBe("sess-dev-1")
+    expect(unpackAcpSession(devBlob, "antigravity", "STANDARD")).toBeUndefined()
+  })
+
+  it("detects missing trajectory / session not found errors", () => {
+    expect(
+      isAcpSessionNotFoundError(
+        new Error("Failed to send user message: not_found: trajectory not found: cfe963a0-48a7-46fa-b92c-2274aa3c6fd1: not found"),
+      ),
+    ).toBe(true)
+    expect(isAcpSessionNotFoundError({ code: -32602, message: "session not found" })).toBe(true)
+    expect(isAcpSessionNotFoundError(new Error("Upstream 503 service unavailable"))).toBe(false)
+  })
+})
+
+describe("executeAcpPromptWithFallback", () => {
+  it("falls back once to session/new with fallback prompt when resumed session/prompt fails with trajectory not found", async () => {
+    const openFreshSession = vi.fn().mockResolvedValue({ sessionId: "fresh-sess-2" })
+    const applyModel = vi.fn().mockResolvedValue(undefined)
+    const onSessionChange = vi.fn()
+    const notes: string[] = []
+    const sendPrompt = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new Error("Failed to send user message: not_found: trajectory not found: prior-sess-1: not found"),
+      )
+      .mockResolvedValueOnce({ stopReason: "end_turn" })
+
+    const outcome = await executeAcpPromptWithFallback({
+      initialSessionId: "prior-sess-1",
+      resumed: true,
+      buildPrompt: (isResumed) => (isResumed ? "short turn prompt" : "full fallback prompt with history"),
+      openFreshSession,
+      applyModel,
+      sendPrompt,
+      onSessionChange,
+      note: (m) => notes.push(m),
+    })
+
+    expect(outcome).toEqual({
+      sessionId: "fresh-sess-2",
+      promptRes: { stopReason: "end_turn" },
+      fellBackToNew: true,
+    })
+    expect(openFreshSession).toHaveBeenCalledTimes(1)
+    expect(onSessionChange).toHaveBeenCalledWith("fresh-sess-2")
+    expect(applyModel).toHaveBeenCalledWith("fresh-sess-2", { sessionId: "fresh-sess-2" })
+    expect(sendPrompt).toHaveBeenNthCalledWith(1, "prior-sess-1", "short turn prompt")
+    expect(sendPrompt).toHaveBeenNthCalledWith(2, "fresh-sess-2", "full fallback prompt with history")
+    expect(notes.some((n) => n.includes("falling back once to session/new"))).toBe(true)
+  })
+
+  it("never loops if the fallback session/new prompt also fails with not_found", async () => {
+    const openFreshSession = vi.fn().mockResolvedValue({ sessionId: "fresh-sess-2" })
+    const sendPrompt = vi
+      .fn()
+      .mockRejectedValue(new Error("not_found: trajectory not found: missing"))
+
+    await expect(
+      executeAcpPromptWithFallback({
+        initialSessionId: "prior-sess-1",
+        resumed: true,
+        buildPrompt: (isResumed) => (isResumed ? "short" : "fallback"),
+        openFreshSession,
+        applyModel: vi.fn().mockResolvedValue(undefined),
+        sendPrompt,
+      }),
+    ).rejects.toThrow("trajectory not found")
+
+    expect(openFreshSession).toHaveBeenCalledTimes(1)
+    expect(sendPrompt).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not fall back on non-not_found errors or when not resumed", async () => {
+    const openFreshSession = vi.fn().mockResolvedValue({ sessionId: "fresh-sess-2" })
+    const sendPrompt = vi.fn().mockRejectedValue(new Error("Upstream 503"))
+
+    await expect(
+      executeAcpPromptWithFallback({
+        initialSessionId: "prior-sess-1",
+        resumed: true,
+        buildPrompt: () => "prompt",
+        openFreshSession,
+        applyModel: vi.fn().mockResolvedValue(undefined),
+        sendPrompt,
+      }),
+    ).rejects.toThrow("Upstream 503")
+
+    expect(openFreshSession).not.toHaveBeenCalled()
+    expect(sendPrompt).toHaveBeenCalledTimes(1)
   })
 })
