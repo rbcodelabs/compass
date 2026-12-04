@@ -43,7 +43,7 @@ type PostOutcome = "ok" | "refused" | "failed"
  * code in `message` so no context is lost and the callback never 400s.
  */
 export function normalizeTerminalErrorPayload(payload: unknown): Record<string, unknown> {
-  const base =
+  const base: Record<string, unknown> =
     payload && typeof payload === "object" && !Array.isArray(payload)
       ? { ...(payload as Record<string, unknown>) }
       : { message: typeof payload === "string" ? payload : "The agent reported an error." }
