@@ -141,6 +141,15 @@ if "$COMPASS_HOME/bin/upgrade.sh" --image "$pinned_ref" --no-migrate; then
   echo "auto-upgrade succeeded: $remote_sha ($pinned_ref)"
 else
   rc=$?
+  # If the candidate SHA is actually running and /api/health answers 200, do not falsely mark a healthy build
+  # as failed in state/last-failed-sha (e.g. when a peripheral health check warns/fails after cutover).
+  live_sha="$(podman inspect compass-lan-test-app --format '{{index .Config.Labels "compass.git-sha"}}' 2>/dev/null || true)"
+  if [ "$live_sha" = "$remote_sha" ] && curl -fsS -m 10 "${HEALTH_URL:-http://127.0.0.1:3180}/api/health" >/dev/null 2>&1; then
+    rm -f "$FAILED_FILE"
+    printf '%s\n' "$remote_sha" > "$DEPLOYED_FILE"
+    echo "WARN: upgrade.sh exited $rc after deploying $remote_sha, which is running and healthy; not recording $FAILED_FILE" >&2
+    exit "$rc"
+  fi
   printf '%s\n' "$remote_sha" > "$FAILED_FILE"
   echo "auto-upgrade failed for $remote_sha (recorded in $FAILED_FILE so this SHA will not retry-loop)" >&2
   exit "$rc"

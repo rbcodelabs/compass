@@ -35,7 +35,7 @@ Logs: `journalctl --user -u compass-lan-test-app -f` (container stdout/stderr; a
 
 `bin/enable-agents.sh` prompts for `claude setup-token`'s token with a hidden prompt, writes `secrets.env` (mode 600, no duplicates, previous copy kept as `secrets.env.last-backup`), restarts the app and health-checks it. `--disable` turns agents off and removes the token; `--rollback` restores the previous file. The golden image must exist (`bin/rebuild-golden.sh status`).
 
-> **Split-runner note (VM 206 app + VM 207 runner):** If the base image is rebuilt via `bin/enable-agents.sh`, `CONTAINER_HOST` must point at the tunnel socket so runner VM 207 gets the image (otherwise the image lands on VM 206 and sandboxes on VM 207 fail with HTTP `503` `SANDBOX_IMAGE_MISSING`). When that `503` appears, run `bin/rebuild-golden.sh rebuild` on the homelab host.
+> **Split-runner note (VM 206 app + VM 207 runner):** If the base image is rebuilt via `bin/enable-agents.sh`, `CONTAINER_HOST` must point at the tunnel socket so runner VM 207 gets the image (otherwise the image lands on VM 206 and sandboxes on VM 207 fail with HTTP `503` `SANDBOX_IMAGE_MISSING`). When that `503` appears, run `bin/rebuild-golden.sh rebuild` on the homelab host. When `compass-sbx-tunnel.service` is enabled/active, `bin/health.sh` checks `compass-sbx-tunnel` and the runner Podman API (`podman exec compass-lan-test-app podman ps -a`) rather than the local `compass-sbx-podman` unit, so `upgrade.sh` always completes post-upgrade image pruning and `auto-upgrade.sh` never records `state/last-failed-sha` for a running, healthy build.
 
 
 ### Shell and GitHub for developer agents

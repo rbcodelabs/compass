@@ -77,7 +77,10 @@ if [ "$NO_MIGRATE" -eq 1 ]; then
 else
   out=$("$COMPASS_HOME/bin/migrate.sh" apply) || { echo "migrate apply failed; the previous image is NOT restored automatically (migrations are forward-only): inspect, then bin/rollback.sh / restore-db.sh if needed" >&2; exit 1; }; echo "${out:0:600}"
 fi
-"$COMPASS_HOME/bin/health.sh"
+# Run health report without aborting before image pruning (wait-healthy.sh above already verified the new build is up,
+# and a non-fatal health check failure must never roll back a running healthy build or skip disk cleanup).
+health_rc=0
+"$COMPASS_HOME/bin/health.sh" || health_rc=$?
 # Prune superseded $REPO:<sha> images and dangling build layers (never -a, never volumes/backups).
 # Preserves :current, :previous (rollback pin), any image referenced by a container, and all non-Compass images.
 if [ "${SKIP_PRUNE:-0}" != "1" ]; then
@@ -97,3 +100,4 @@ if [ "${SKIP_PRUNE:-0}" != "1" ]; then
   echo "== prune done (disk free: ${free_after}G)"
 fi
 echo "upgraded to $SHA. Roll back with bin/rollback.sh. If agents are enabled and the status reports the golden image stale: bin/rebuild-golden.sh"
+exit "$health_rc"

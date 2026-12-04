@@ -4,16 +4,29 @@ COMPASS_HOME="${COMPASS_HOME:-$HOME/compass-lan-test}"; URL="${HEALTH_URL:-http:
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then echo "ok    $name"; else echo "FAIL  $name"; rc=1; fi; }
 check "unit compass-lan-test-pg active"  systemctl --user is-active --quiet compass-lan-test-pg
 check "unit compass-lan-test-app active" systemctl --user is-active --quiet compass-lan-test-app
-check "unit compass-sbx-podman active"   systemctl --user is-active --quiet compass-sbx-podman
+# Split-runner topology (VM 206 app + VM 207 runner via compass-sbx-tunnel): local compass-sbx-podman is stopped
+# intentionally so it cannot shadow the tunnel socket. Check compass-sbx-tunnel instead; the runner Podman API
+# itself is verified below via `podman exec compass-lan-test-app podman ps -a`.
+if systemctl --user is-enabled --quiet compass-sbx-tunnel 2>/dev/null || systemctl --user is-active --quiet compass-sbx-tunnel 2>/dev/null; then
+  check "unit compass-sbx-tunnel active" systemctl --user is-active --quiet compass-sbx-tunnel
+  sbx_mode="tunnel"
+else
+  check "unit compass-sbx-podman active" systemctl --user is-active --quiet compass-sbx-podman
+  sbx_mode="local"
+fi
 check "postgres accepts connections"     podman exec compass-lan-test-pg pg_isready -U compass -d compass
 check "app /api/health"                  curl -fsS -m 10 "$URL/api/health"
 check "login page"                       curl -fsS -m 10 -o /dev/null "$URL/login"
 check "sandbox API answers"              podman exec compass-lan-test-app podman ps -a
-sbx_exec=$(systemctl --user show -p ExecStart --value compass-sbx-podman 2>/dev/null || true)
-if echo "$sbx_exec" | grep -q -- '--tmpdir'; then
-  echo "ok    sandbox podman tmp_dir isolated"
+if [ "$sbx_mode" = "tunnel" ]; then
+  echo "ok    sandbox runner via compass-sbx-tunnel (local compass-sbx-podman not required)"
 else
-  echo "WARN  compass-sbx-podman shares default libpod tmp_dir (re-run install.sh and restart compass-sbx-podman so stopped sandboxes survive reboot)"
+  sbx_exec=$(systemctl --user show -p ExecStart --value compass-sbx-podman 2>/dev/null || true)
+  if echo "$sbx_exec" | grep -q -- '--tmpdir'; then
+    echo "ok    sandbox podman tmp_dir isolated"
+  else
+    echo "WARN  compass-sbx-podman shares default libpod tmp_dir (re-run install.sh and restart compass-sbx-podman so stopped sandboxes survive reboot)"
+  fi
 fi
 free_gb=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
 if [ "$free_gb" -lt 3 ]; then
