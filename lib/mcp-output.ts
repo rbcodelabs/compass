@@ -84,3 +84,20 @@ export function okWithImage(text: string, image: { data: Buffer; mimeType: strin
     structuredContent: { ok: true, message: text, data },
   }
 }
+
+/**
+ * Success result with several labelled inline images, each preceded by a text block saying what it shows.
+ * Same rule as `okWithImage`: the bytes ride only as MCP image content, never inside `data`.
+ */
+export function okWithImages(text: string, images: { label: string; data: Buffer; mimeType: string }[], data: unknown = null): ImageToolResult {
+  return {
+    content: [
+      { type: "text", text },
+      ...images.flatMap((image) => [
+        { type: "text" as const, text: image.label },
+        { type: "image" as const, data: image.data.toString("base64"), mimeType: image.mimeType },
+      ]),
+    ],
+    structuredContent: { ok: true, message: text, data },
+  }
+}
