@@ -29,7 +29,12 @@ export type CaptureOutcome =
   | { status: "failed"; reason: CaptureFailureReason; warnings: CaptureWarning[] }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+const UUID_EXACT = new RegExp(`^${UUID}$`, "i")
 const READ_URL = new RegExp(`^/api/artifacts/(${UUID})/comment-screenshots/(${UUID})\\.jpg$`, "i")
+
+export function isCommentScreenshotUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_EXACT.test(value)
+}
 
 /** The one URL shape a comment's `screenshotUrl` may have. Served only to members of the artifact's workspace. */
 export function commentScreenshotReadUrl(artifactId: string, name: string): string {

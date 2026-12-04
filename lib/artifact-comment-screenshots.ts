@@ -43,9 +43,10 @@ export async function storeCommentScreenshot(
   storage: Pick<ArtifactStorage, "put">,
 ): Promise<{ url: string }> {
   const bytes = decodeCommentScreenshot(input.dataUrl)
+  const artifactId = input.artifactId.toLowerCase()
   const name = randomUUID()
-  await storage.put(commentScreenshotPathname(input.workspaceId, input.artifactId, name), bytes, "image/jpeg", { overwrite: false })
-  return { url: commentScreenshotReadUrl(input.artifactId, name) }
+  await storage.put(commentScreenshotPathname(input.workspaceId, artifactId, name), bytes, "image/jpeg", { overwrite: false })
+  return { url: commentScreenshotReadUrl(artifactId, name) }
 }
 
 /**
@@ -60,7 +61,7 @@ export async function readCommentScreenshot(
   const parsed = parseCommentScreenshotUrl(input.screenshotUrl)
   if (!parsed || parsed.artifactId !== input.artifactId.toLowerCase()) return null
   try {
-    return await storage.get(commentScreenshotPathname(input.workspaceId, input.artifactId, parsed.name))
+    return await storage.get(commentScreenshotPathname(input.workspaceId, parsed.artifactId, parsed.name))
   } catch {
     return null
   }

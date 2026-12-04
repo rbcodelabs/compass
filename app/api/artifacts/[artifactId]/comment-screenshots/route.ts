@@ -1,7 +1,7 @@
 import { auth } from "@/auth"
 import getPrisma from "@/lib/db"
 import { getArtifactStorage } from "@/lib/artifact-storage"
-import { COMMENT_SCREENSHOT_MAX_BODY_BYTES } from "@/lib/artifact-comment-screenshot"
+import { COMMENT_SCREENSHOT_MAX_BODY_BYTES, isCommentScreenshotUuid } from "@/lib/artifact-comment-screenshot"
 import { CommentScreenshotError, storeCommentScreenshot } from "@/lib/artifact-comment-screenshots"
 
 export const runtime = "nodejs"
@@ -19,9 +19,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ art
   const session = await auth()
   if (!session?.user?.id) return notFound()
   const { artifactId } = await params
+  if (!isCommentScreenshotUuid(artifactId)) return notFound()
+  const normalizedArtifactId = artifactId.toLowerCase()
 
   const artifact = await getPrisma().artifact.findFirst({
-    where: { id: artifactId, workspace: { members: { some: { userId: session.user.id } } } },
+    where: { id: normalizedArtifactId, workspace: { members: { some: { userId: session.user.id } } } },
     select: { workspaceId: true },
   })
   if (!artifact) return notFound()
@@ -38,11 +40,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ art
   }
 
   try {
-    const stored = await storeCommentScreenshot({ workspaceId: artifact.workspaceId, artifactId, dataUrl }, getArtifactStorage())
+    const stored = await storeCommentScreenshot({ workspaceId: artifact.workspaceId, artifactId: normalizedArtifactId, dataUrl }, getArtifactStorage())
     return Response.json(stored, { status: 201 })
   } catch (error) {
     if (error instanceof CommentScreenshotError) return Response.json({ error: error.message }, { status: error.status })
-    console.error("Comment screenshot store failed", error)
+    console.error("Comment screenshot store failed:", error instanceof Error ? error.message : String(error))
     return Response.json({ error: "Screenshot could not be stored." }, { status: 502 })
   }
 }

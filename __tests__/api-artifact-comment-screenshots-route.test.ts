@@ -42,10 +42,16 @@ describe("POST comment-screenshots", () => {
     expect(findArtifact).toHaveBeenCalledWith(expect.objectContaining({ where: { id: ART, workspace: { members: { some: { userId: "user-1" } } } } }))
   })
 
-  it("is a 404 without a session, and for an artifact the user is not a member of", async () => {
+  it("is a 404 without a session, for a non-UUID artifactId, and for an artifact the user is not a member of", async () => {
     auth.mockResolvedValue(null)
     expect((await post({ dataUrl: jpeg })).status).toBe(404)
     auth.mockResolvedValue({ user: { id: "user-1" } })
+    const badId = await POST(
+      new Request("http://localhost/api/artifacts/x/comment-screenshots", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ dataUrl: jpeg }) }),
+      { params: Promise.resolve({ artifactId: "../not-a-uuid" }) },
+    )
+    expect(badId.status).toBe(404)
+    expect(findArtifact).not.toHaveBeenCalled()
     findArtifact.mockResolvedValue(null)
     expect((await post({ dataUrl: jpeg })).status).toBe(404)
     expect(storage.put).not.toHaveBeenCalled()
