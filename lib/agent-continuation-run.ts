@@ -18,7 +18,8 @@ import { authorColumn, loadConversationAttribution, type ConversationAttribution
 import { labelUserTurn } from "@/lib/agent-author-label"
 import { checkAgentRunCaps, checkAgentUsageLimit } from "@/lib/agent-limits"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
-import { resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { isAcpHarness, resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
 import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity"
@@ -225,7 +226,11 @@ export async function startConversationContinuationRun(
   if (resolved && !resolved.ok) {
     return { status: "refused", code: "MODEL_UNAVAILABLE", message: resolved.message }
   }
-  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(deps.env) : undefined
+  const acpAuth = isAcpHarness(harness) ? await resolveAcpHarnessAuth(harness, deps.env) : null
+  if (acpAuth && !acpAuth.ok) {
+    return { status: "refused", code: acpAuth.code, message: acpAuth.message }
+  }
+  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : acpAuth?.ok ? acpAuth.gatewayApiKey : undefined
   if (harness === "opencode" && !gatewayApiKey) {
     return { status: "refused", code: "GATEWAY_UNAVAILABLE", message: "No AI Gateway credential available." }
   }
@@ -342,6 +347,7 @@ export async function startConversationContinuationRun(
     harness,
     model: resolved?.ok ? resolved : undefined,
     gatewayApiKey,
+    acpAuth: acpAuth?.ok ? acpAuth : null,
     budgetMs,
     mcpBaseUrl: sandboxAppOrigin(deps.origin()),
     bypassSecret: deps.env.MCP_BYPASS_SECRET,

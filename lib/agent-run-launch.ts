@@ -23,7 +23,9 @@ import {
   reservePersistentSandboxLaunch,
 } from "@/lib/agent-sandbox-fence"
 import { AGENT_SANDBOX_IDLE_MS, agentSandboxReuseEnabled, sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
-import { agentModelForHarness, type AgentHarness } from "@/lib/agent-harness"
+import { agentModelForHarness, isAcpHarness, type AgentHarness } from "@/lib/agent-harness"
+import { seedAcpAuthIntoSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
+import { sandboxProviderId } from "@/lib/sandbox-provider-select"
 import { mintAgentMcpKey, revokeAgentMcpKey } from "@/lib/agent-mcp-key"
 import { getCapabilityPackArtifactStorage } from "@/lib/artifact-storage"
 import { prepareCapabilityPacksForTurn, type ActiveCapabilityPack } from "@/lib/capability-pack-runtime"
@@ -66,6 +68,7 @@ export type LaunchContext = {
   /** Resolved model provider + credential; required for the Claude harness. */
   model?: Extract<ResolvedAgentModel, { ok: true }>
   gatewayApiKey?: string
+  acpAuth?: Extract<ResolvedAcpAuth, { ok: true }> | null
   budgetMs: number
   mcpBaseUrl: string
   bypassSecret?: string
@@ -180,7 +183,9 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
     })
 
     const reuseTarget =
-      ctx.reuseConversationSandbox && ctx.harness === "claude" && agentSandboxReuseEnabled()
+      ctx.reuseConversationSandbox &&
+      (ctx.harness === "claude" || (isAcpHarness(ctx.harness) && sandboxProviderId() === "docker")) &&
+      agentSandboxReuseEnabled()
         ? ctx.reuseConversationSandbox
         : null
     const runSandboxName = reuseTarget
@@ -236,6 +241,9 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
       // Pack plugin dirs are Claude SDK plugins; non-Claude harnesses get pack skills via the system prompt only.
       ...(ctx.harness === "claude" ? preparedPacks.files : []),
     ])
+    if (ctx.acpAuth) {
+      await seedAcpAuthIntoSandbox(sandbox, ctx.acpAuth)
+    }
     await sandbox.runCommand({
       cmd: "node",
       args: ["entry.ts"],

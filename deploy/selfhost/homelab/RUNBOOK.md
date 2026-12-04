@@ -134,3 +134,21 @@ The build tree is a checkout of `main` (this directory is part of it). Before up
 - Chat spins with no events: the sandbox cannot reach the app. Check `AGENT_SANDBOX_DOCKER_APP_URL` (rootless Podman cannot reach the host's own LAN IP; `http://host.containers.internal:3180` works).
 - `ENOSPC` during a build or golden image commit: free space (`podman image prune` only touches images nothing uses; never `podman system prune -a` on this host, which also runs other projects' containers).
 - After a reboot nothing is running: `loginctl show-user $USER -p Linger` must say `yes`; `systemctl --user status compass-lan-test-app`.
+
+## ACP Harnesses (Gemini Antigravity & OpenCode ACP)
+
+ACP harnesses run only on the Docker/Podman sandbox provider (`AGENT_SANDBOX_PROVIDER=docker`). Credentials stay in `~/compass-lan-test/harness-auth` (mode `700`, files mode `600`), mounted at `/var/lib/compass-harness-auth` — never baked into images.
+
+1. **Build the sandbox base image with `agy` baked in (pinned version):**
+   ```bash
+   podman build --build-arg INSTALL_AGY=1 -t localhost/compass-agent-base:latest deploy/agent-sandbox
+   ```
+   Then rebuild the golden snapshot (`bin/rebuild-golden.sh rebuild`) so `@agentclientprotocol/sdk` and the updated base image are live.
+2. **Authenticate subscription credentials:**
+   ```bash
+   bin/auth-harness.sh antigravity          # interactive login (or --import /path/to/antigravity-oauth-token)
+   bin/auth-harness.sh opencode-acp         # optional subscription auth.json (falls back to AI_GATEWAY_API_KEY)
+   bin/auth-harness.sh status
+   ```
+3. **Enable in `app.conf.env`:** set `AGENT_HARNESS=antigravity` (or `opencode-acp`) and `AGENT_HARNESS_AUTH_DIR=/var/lib/compass-harness-auth`, then restart `compass-lan-test-app`.
+4. **Expired tokens:** If chat reports `AUTH_REQUIRED`, re-run `bin/auth-harness.sh antigravity` (or `opencode-acp`). Refreshed OAuth tokens are synced back atomically at the end of each turn.

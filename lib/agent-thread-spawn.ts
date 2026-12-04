@@ -32,7 +32,8 @@ import { agentIsAllowlisted, resolveSpawnConfig } from "@/lib/agent-thread-spawn
 import { escalationReason, loadAgentPrivilege } from "@/lib/agent-thread-spawn-policy"
 import { findAgentById } from "@/lib/agent-ownership"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
-import { resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { isAcpHarness, resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
 import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
 import { getRuntimeSnapshot } from "@/lib/agent-runtime-snapshots"
@@ -163,9 +164,10 @@ export async function startAgentThread(
   }
   const harness = resolveAgentHarness(deps.env.AGENT_HARNESS)
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId, deps.env) : null
-  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(deps.env) : undefined
+  const acpAuth = isAcpHarness(harness) ? await resolveAcpHarnessAuth(harness, deps.env) : null
+  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : acpAuth?.ok ? acpAuth.gatewayApiKey : undefined
   const snapshotId = await deps.getSnapshotId()
-  if (!snapshotId || (resolvedModel !== null && !resolvedModel.ok) || (harness === "opencode" && !gatewayApiKey)) {
+  if (!snapshotId || (resolvedModel !== null && !resolvedModel.ok) || (acpAuth !== null && !acpAuth.ok) || (harness === "opencode" && !gatewayApiKey)) {
     return fail("No thread was started: the agent runtime is not set up on this deployment.")
   }
   const picked = await resolveRunSnapshot(
@@ -251,6 +253,7 @@ export async function startAgentThread(
       harness,
       model: resolvedModel?.ok ? resolvedModel : undefined,
       gatewayApiKey,
+      acpAuth: acpAuth?.ok ? acpAuth : null,
       budgetMs: DEFAULT_AGENT_RUN_BUDGET_MS,
       mcpBaseUrl: deps.origin(),
       bypassSecret: deps.env.MCP_BYPASS_SECRET,

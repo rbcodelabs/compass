@@ -6,8 +6,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 COMPASS_HOME="${COMPASS_HOME:-$HOME/compass-lan-test}"
 umask 077
-mkdir -p "$COMPASS_HOME/bin" "$COMPASS_HOME/backups" "$COMPASS_HOME/sbx" "$COMPASS_HOME/artifacts" "$HOME/.config/containers/systemd" "$HOME/.config/systemd/user"
-chmod 700 "$COMPASS_HOME/backups"
+mkdir -p "$COMPASS_HOME/bin" "$COMPASS_HOME/backups" "$COMPASS_HOME/sbx" "$COMPASS_HOME/artifacts" "$COMPASS_HOME/harness-auth" "$HOME/.config/containers/systemd" "$HOME/.config/systemd/user"
+chmod 700 "$COMPASS_HOME/backups" "$COMPASS_HOME/harness-auth"
 install -m 0755 "$HERE"/bin/*.sh "$COMPASS_HOME/bin/"
 install -m 0644 "$HERE"/quadlet/* "$HOME/.config/containers/systemd/"
 install -m 0644 "$HERE"/systemd/* "$HOME/.config/systemd/user/"

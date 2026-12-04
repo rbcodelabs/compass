@@ -69,7 +69,9 @@ import {
   reservePersistentSandboxLaunch,
 } from "@/lib/agent-sandbox-fence"
 import { AGENT_SANDBOX_IDLE_MS, agentSandboxReuseEnabled, sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
-import { resolveGatewayCredential, resolveAgentHarness, agentModelForHarness } from "@/lib/agent-harness"
+import { resolveGatewayCredential, resolveAgentHarness, agentModelForHarness, isAcpHarness } from "@/lib/agent-harness"
+import { resolveAcpHarnessAuth, seedAcpAuthIntoSandbox, syncRefreshedAcpAuthFromSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
+import { sandboxProviderId } from "@/lib/sandbox-provider-select"
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity"
 import { effectiveTurnModel, parseRequestedTurnModel } from "@/lib/agent-turn-model"
 import { BUILT_IN_AGENT_SELECTION } from "@/lib/agent-defaults"
@@ -536,8 +538,18 @@ export async function POST(request: NextRequest) {
     await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
     return new Response(resolved.message, { status: 500 })
   }
-  // opencode requires the gateway credential; opencode-acp uses it as a fallback when no subscription auth file is present.
-  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(process.env) : undefined
+  // opencode requires the gateway credential; ACP harnesses resolve subscription auth (Docker) or gateway fallback.
+  const acpAuth: ResolvedAcpAuth | null = isAcpHarness(harness) ? await resolveAcpHarnessAuth(harness, process.env) : null
+  if (acpAuth && !acpAuth.ok) {
+    await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
+    return new Response(acpAuth.message, { status: acpAuth.code === "AUTH_REQUIRED" ? 503 : 400 })
+  }
+  const gatewayApiKey =
+    harness === "opencode"
+      ? await resolveGatewayCredential(process.env)
+      : acpAuth?.ok
+        ? acpAuth.gatewayApiKey
+        : undefined
   if (harness === "opencode" && !gatewayApiKey) {
     await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
     return new Response("No AI Gateway credential available (set AI_GATEWAY_API_KEY, or enable Vercel OIDC) for AGENT_HARNESS=opencode.", { status: 500 })
@@ -837,7 +849,11 @@ export async function POST(request: NextRequest) {
       // Everything else keeps its own sandbox named for the run. DEVELOPER-class agents reuse too (their clones and
       // node_modules are the point), but under their own name so a persisted disk is never resumed under a different class
       // (different snapshot, egress policy, npm token).
-      const reuseSandbox = agentSandboxReuseEnabled() && kind === "CHAT" && harness === "claude" && !scope
+      const reuseSandbox =
+        agentSandboxReuseEnabled() &&
+        kind === "CHAT" &&
+        (harness === "claude" || (isAcpHarness(harness) && sandboxProviderId() === "docker")) &&
+        !scope
       const runSandboxName = reuseSandbox ? agentConversationSandboxName(conversationIdResolved, { developer: developer.enabled }) : sandboxName
       // ADR 0019: materialize the doc tree and hand the sandbox a host-signed
       // manifest of what it was shown. This request will be gone before the agent
@@ -886,6 +902,9 @@ export async function POST(request: NextRequest) {
         // Pack plugin dirs are Claude SDK plugins; non-Claude harnesses get pack skills via the system prompt only.
         ...(harness === "claude" ? preparedPacks.files : []),
       ])
+      if (acpAuth?.ok) {
+        await seedAcpAuthIntoSandbox(sandbox, acpAuth)
+      }
       // Never awaited, by design. `timeoutMs` is enforced sandbox-side, so the
       // command is bounded whether or not anyone is listening.
       await sandbox.runCommand({
@@ -1007,6 +1026,9 @@ export async function POST(request: NextRequest) {
         baseline = docMaterial?.baseline ?? []
 
         await step(() => sandbox!.writeFiles([{ path: "entry.ts", content: entryScript }, ...entryModules, ...(docMaterial?.files ?? []), ...sessionFiles, ...(harness === "claude" ? preparedPacks.files : [])]))
+        if (acpAuth?.ok) {
+          await step(() => seedAcpAuthIntoSandbox(sandbox!, acpAuth))
+        }
         sse("status", { phase: "running" })
 
         const run = await step(() => sandbox!.runCommand({
@@ -1226,6 +1248,13 @@ export async function POST(request: NextRequest) {
           } catch { /* cleanup must not be blocked by audit persistence failure */ }
         }
         if (sandbox) {
+          if (isAcpHarness(harness) && acpAuth?.ok && acpAuth.mode === "subscription") {
+            try {
+              await syncRefreshedAcpAuthFromSandbox({ sandbox, harness, seedSha256: acpAuth.seedSha256 })
+            } catch {
+              /* best-effort */
+            }
+          }
           try {
             await analysisStep(() => sandbox!.stop(), Date.now() + 5_000, new AbortController())
           } catch {
