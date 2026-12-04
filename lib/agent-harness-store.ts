@@ -11,18 +11,32 @@
  */
 
 import type { AppPrismaClient } from "@/lib/db"
-import {
-  parseAgentHarness,
-  resolveEffectiveAgentHarness,
-  type AgentHarness,
-  type EffectiveHarnessResolution,
-} from "@/lib/agent-harness"
+import type { AgentHarness, EffectiveHarnessResolution } from "@/lib/agent-harness"
+
+function parseHarnessLocal(value: unknown): AgentHarness | null {
+  if (typeof value !== "string") return null
+  const normalized = value.trim().toLowerCase()
+  if (normalized === "claude" || normalized === "opencode" || normalized === "antigravity" || normalized === "opencode-acp") {
+    return normalized
+  }
+  return null
+}
+
+function enabledHarnessesLocal(env: Record<string, string | undefined>): AgentHarness[] {
+  const defaultHarness = parseHarnessLocal(env.AGENT_HARNESS) ?? "claude"
+  const out: AgentHarness[] = [defaultHarness]
+  for (const part of (env.AGENT_ENABLED_HARNESSES ?? "").split(",")) {
+    const parsed = parseHarnessLocal(part)
+    if (parsed && !out.includes(parsed)) out.push(parsed)
+  }
+  return out
+}
 
 /** An agent's configured harness, or null (deployment default). Tolerates migration 133 being unapplied. */
 export async function readAgentHarness(prisma: AppPrismaClient, agentId: string): Promise<AgentHarness | null> {
   try {
     const row = await prisma.agent.findUnique({ where: { id: agentId }, select: { harness: true } })
-    return parseAgentHarness(row?.harness)
+    return parseHarnessLocal(row?.harness)
   } catch (error) {
     console.error("[agent-harness-store] could not read agent harness", error instanceof Error ? error.message : "unknown error")
     return null
@@ -34,7 +48,7 @@ export async function loadAgentHarnesses(prisma: AppPrismaClient, agentIds: stri
   if (!agentIds.length) return new Map()
   try {
     const rows = await prisma.agent.findMany({ where: { id: { in: agentIds } }, select: { id: true, harness: true } })
-    return new Map(rows.map((row) => [row.id, parseAgentHarness(row.harness)]))
+    return new Map(rows.map((row) => [row.id, parseHarnessLocal(row.harness)]))
   } catch (error) {
     console.error("[agent-harness-store] could not load agent harnesses", error instanceof Error ? error.message : "unknown error")
     return new Map()
@@ -46,6 +60,16 @@ export async function resolveRunHarness(
   prisma: AppPrismaClient,
   input: { agentId: string | null; env?: Record<string, string | undefined> },
 ): Promise<EffectiveHarnessResolution> {
+  const env = input.env ?? process.env
   const agentHarness = input.agentId ? await readAgentHarness(prisma, input.agentId) : null
-  return resolveEffectiveAgentHarness({ agentHarness, env: input.env })
+  const deploymentHarness = parseHarnessLocal(env.AGENT_HARNESS) ?? "claude"
+  if (!agentHarness) return { ok: true, harness: deploymentHarness }
+  if (!enabledHarnessesLocal(env).includes(agentHarness)) {
+    return {
+      ok: false,
+      code: "HARNESS_DISABLED",
+      message: `This agent is configured to run on the "${agentHarness}" harness, which is not enabled on this deployment.`,
+    }
+  }
+  return { ok: true, harness: agentHarness }
 }
