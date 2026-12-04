@@ -5,6 +5,8 @@ import { agentIdsAssignedOnTarget, postTargetCommentWithOptionalTask, targetTitl
 import { loadCommentTaskCards, loadMentionCandidates, type CommentTaskRequest } from "@/lib/doc-comment-tasks"
 import { parseMentions } from "@/lib/comment-mentions"
 import type { TaskPriority } from "@/lib/types"
+import { getArtifactStorage } from "@/lib/artifact-storage"
+import { isStoredCommentScreenshot } from "@/lib/artifact-comment-screenshots"
 
 function errorResponse(error: unknown) {
   if (error instanceof CommentHttpError) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -51,9 +53,11 @@ function parseElementFingerprint(value: unknown): ElementAnchorInput["elementFin
  * viewer.tsx) rather than the embed widget. `pageUrl`/`pagePath` describe
  * the Compass page the picker ran on (the parent frame) — never the
  * sandboxed artifact content, which has no navigable location of its own.
- * `screenshotUrl` is deliberately never accepted here: screenshot capture
- * from the native picker is out of scope for this pass, and lib/comments.ts
- * treats that field as evidence a caller must not pass through unvalidated.
+ * `screenshotUrl` is NOT read here. It is accepted only after the actor and
+ * target are resolved, and only when it points at a file Compass itself stored
+ * for this artifact in this workspace (see `verifiedScreenshotUrl`):
+ * lib/comments.ts treats that field as evidence a caller must not pass through
+ * unvalidated, because it is rendered to reviewers and read by agents.
  */
 function parseElementAnchor(value: unknown): ElementAnchorInput | undefined {
   if (value === undefined || value === null) return undefined
@@ -110,6 +114,20 @@ const POST_ERROR_COPY: Record<string, string> = {
   COMMENT_FAILED: "The comment could not be posted. Please try again.",
 }
 
+/**
+ * The `screenshotUrl` a comment may carry, or null when none was sent. A value that is present but
+ * is not a screenshot Compass stored for this artifact in this workspace is a 400, never silently
+ * dropped and never passed through.
+ */
+async function verifiedScreenshotUrl(rawAnchor: unknown, workspaceId: string, artifactId: string): Promise<string | null> {
+  if (!rawAnchor || typeof rawAnchor !== "object") return null
+  const value = (rawAnchor as Record<string, unknown>).screenshotUrl
+  if (value === undefined || value === null) return null
+  const stored = await isStoredCommentScreenshot({ workspaceId, artifactId, screenshotUrl: value }, getArtifactStorage())
+  if (!stored) throw new CommentHttpError(400, "elementAnchor.screenshotUrl must be a screenshot stored for this artifact")
+  return value as string
+}
+
 const POST_ERROR_STATUS: Record<string, number> = { FORBIDDEN: 403, PARENT_NOT_FOUND: 404, COMMENT_FAILED: 500 }
 
 export async function GET(request: NextRequest) {
@@ -149,6 +167,10 @@ export async function POST(request: NextRequest) {
     const task = parseTaskRequest(values.task)
     const assignee = parseAssignee(values.assignee)
     const actor = await authorizeCommentTarget(targetType, targetId)
+    if (elementAnchor) {
+      const screenshotUrl = await verifiedScreenshotUrl(values.elementAnchor, actor.workspaceId, targetId)
+      if (screenshotUrl) elementAnchor.screenshotUrl = screenshotUrl
+    }
     if (task || (!elementAnchor && parseMentions(body).length > 0)) {
       const result = await postTargetCommentWithOptionalTask({
         workspaceId: actor.workspaceId, targetType, targetId, userId: actor.userId, userName: actor.name,
