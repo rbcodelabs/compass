@@ -66,6 +66,7 @@ export type SandboxReuseReason =
   | "not-running"
   | "policy-mismatch"
   | "previous-run-not-clean"
+  | "snapshot-mismatch"
   | "lookup-failed"
 
 /**
@@ -79,7 +80,7 @@ export type SandboxReuseReason =
  */
 export type SandboxReuseDecision =
   | { action: "warm"; reuse: true; reason: "hit" }
-  | { action: "resume"; reuse: true; reason: Exclude<SandboxReuseReason, "hit" | "disabled" | "not-found" | "lookup-failed"> }
+  | { action: "resume"; reuse: true; reason: Exclude<SandboxReuseReason, "hit" | "disabled" | "not-found" | "snapshot-mismatch" | "lookup-failed"> }
   | { action: "boot"; reuse: false; reason: "disabled" | "not-found" }
 
 export function decideSandboxReuse(input: {
