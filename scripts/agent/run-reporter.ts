@@ -30,6 +30,50 @@ const MAX_EVENT_BYTES = 64 * 1024
 const MAX_BACKLOG = 256
 export const DEFAULT_HEARTBEAT_MS = 15_000
 export const FAST_HEARTBEAT_MS = 2_000
+const MAX_ERROR_MESSAGE_CHARS = 4_000
+const ALLOWED_ERROR_CALLBACK_CODES = new Set(["WORKER_REPORTED", "AWAITING_USER", "MAX_TURNS"])
+
+type PostOutcome = "ok" | "refused" | "failed"
+
+/**
+ * Normalizes a terminal `error` event payload so it always conforms to Compass's
+ * strict callback schema (`code` in WORKER_REPORTED | AWAITING_USER | MAX_TURNS,
+ * `message` <= 4000 chars). Non-enumerated harness codes (such as `ACP_ERROR` or
+ * `AUTH_REQUIRED`) are mapped to `WORKER_REPORTED` while preserving the original
+ * code in `message` so no context is lost and the callback never 400s.
+ */
+export function normalizeTerminalErrorPayload(payload: unknown): Record<string, unknown> {
+  const base: Record<string, unknown> =
+    payload && typeof payload === "object" && !Array.isArray(payload)
+      ? { ...(payload as Record<string, unknown>) }
+      : { message: typeof payload === "string" ? payload : "The agent reported an error." }
+
+  let message = typeof base.message === "string" ? base.message : undefined
+  const rawCode = base.code
+  if (rawCode !== undefined) {
+    if (typeof rawCode === "string" && ALLOWED_ERROR_CALLBACK_CODES.has(rawCode)) {
+      base.code = rawCode
+    } else {
+      const codeLabel = typeof rawCode === "string" ? rawCode.trim() : String(rawCode)
+      base.code = "WORKER_REPORTED"
+      if (codeLabel) {
+        const trimmedMsg = message?.trim() ?? ""
+        const alreadyTagged =
+          trimmedMsg.startsWith(`${codeLabel}:`) || trimmedMsg.startsWith(`[${codeLabel}]`)
+        if (!trimmedMsg) {
+          message = `[${codeLabel}] The agent reported an error.`
+        } else if (!alreadyTagged) {
+          message = `[${codeLabel}] ${trimmedMsg}`
+        }
+      }
+    }
+  }
+
+  if (message !== undefined) {
+    base.message = message.length > MAX_ERROR_MESSAGE_CHARS ? message.slice(0, MAX_ERROR_MESSAGE_CHARS) : message
+  }
+  return base
+}
 
 export class RunReporter {
   private queue: OutboundEvent[] = []
@@ -178,8 +222,8 @@ export class RunReporter {
     while (this.queue.length > 0) {
       const batch = this.takeBatch()
       if (batch.length === 0) break
-      const delivered = await this.post(this.eventsUrl, { events: batch }, attempts)
-      if (!delivered) {
+      const outcome = await this.post(this.eventsUrl, { events: batch }, attempts)
+      if (outcome === "failed") {
         // Put them back at the head so ordering survives a transient failure.
         this.queue = [...batch, ...this.queue]
         return
@@ -191,7 +235,7 @@ export class RunReporter {
     }
   }
 
-  private async post(url: string, body: unknown, attempts: number): Promise<boolean> {
+  private async post(url: string, body: unknown, attempts: number): Promise<PostOutcome> {
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
         const response = await fetch(url, {
@@ -207,17 +251,17 @@ export class RunReporter {
             this.canceledStatus = data.status
             this.notifyListeners()
           }
-          return true
+          return "ok"
         }
         if (response.status === 401 || response.status === 403 || response.status === 404) {
           this.canceledStatus = `HTTP_${response.status}`
           this.note(`callback rejected with ${response.status}; giving up on this channel`)
           this.notifyListeners()
-          return false
+          return "failed"
         }
         if (response.status >= 400 && response.status < 500 && response.status !== 409 && response.status !== 429) {
           this.note(`callback refused with ${response.status}; dropping batch`)
-          return true
+          return "refused"
         }
         this.note(`callback attempt ${attempt} failed with ${response.status}`)
       } catch (error) {
@@ -225,7 +269,7 @@ export class RunReporter {
       }
       if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, 250 * attempt))
     }
-    return false
+    return "failed"
   }
 
   private async sendHeartbeat() {
@@ -262,17 +306,63 @@ export class RunReporter {
   /**
    * Deliver the terminal event and stop.
    *
-   * Retried harder than an ordinary batch: losing this one means the run sits
-   * `RUNNING` until the sweeper marks it `INTERRUPTED`, which is a materially
-   * worse outcome for the user than a missing intermediate event.
+   * Flushes queued non-terminal events first so a bad intermediate event cannot
+   * poison the terminal batch, normalizes `error` payloads to the strict callback
+   * schema, and — if the server still refuses the terminal payload with 4xx —
+   * sends a minimal guaranteed-valid `WORKER_REPORTED` error event so the run
+   * finalizes cleanly instead of hanging until `HEARTBEAT_STALE`.
    */
-  async finish(type: "result" | "error", payload: unknown) {
+  async finish(type: "result" | "error", payload: unknown): Promise<boolean> {
     if (this.heartbeat) clearInterval(this.heartbeat)
     if (this.canceledStatus) {
       this.note(`run already terminal (${this.canceledStatus}); not reporting ${type}`)
-      return
+      return true
     }
-    this.enqueue(type, payload)
-    await this.flush(5)
+
+    // Drain any buffered intermediate events first so they cannot taint the terminal batch.
+    if (this.queue.length > 0) {
+      await this.flush(2)
+    } else {
+      await this.flushing
+    }
+    if (this.canceledStatus) {
+      this.note(`run already terminal (${this.canceledStatus}); not reporting ${type}`)
+      return true
+    }
+
+    const terminalPayload = type === "error" ? normalizeTerminalErrorPayload(payload) : payload
+    const terminalEvent: OutboundEvent = { seq: this.nextSeq++, type, payload: terminalPayload }
+    const outcome = await this.post(this.eventsUrl, { events: [terminalEvent] }, 5)
+    if (outcome === "ok" || this.canceledStatus) {
+      return true
+    }
+
+    if (outcome === "refused") {
+      const rawMessage =
+        terminalPayload &&
+        typeof terminalPayload === "object" &&
+        "message" in terminalPayload &&
+        typeof (terminalPayload as { message?: unknown }).message === "string"
+          ? (terminalPayload as { message: string }).message
+          : ""
+      const fallbackMessage = (
+        rawMessage
+          ? `Worker terminal ${type} callback was refused; original detail: ${rawMessage}`
+          : `Worker terminal ${type} callback was refused by server.`
+      ).slice(0, MAX_ERROR_MESSAGE_CHARS)
+      this.note(`terminal ${type} callback refused; sending minimal WORKER_REPORTED fallback`)
+      const fallbackEvent: OutboundEvent = {
+        seq: this.nextSeq++,
+        type: "error",
+        payload: { message: fallbackMessage, code: "WORKER_REPORTED" },
+      }
+      const fallbackOutcome = await this.post(this.eventsUrl, { events: [fallbackEvent] }, 3)
+      if (fallbackOutcome === "ok" || this.canceledStatus) {
+        return true
+      }
+    }
+
+    this.note(`failed to deliver terminal ${type} callback; run may require sweeper recovery`)
+    return false
   }
 }

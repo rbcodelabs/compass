@@ -31,6 +31,7 @@ import {
   COMPASS_MCP_KEY,
   connectorSystemPromptSection,
   evaluateAcpPermission,
+  executeAcpPromptWithFallback,
   extractAcpUsage,
   packAcpSession,
   parseConnectors,
@@ -39,11 +40,12 @@ import {
   webSearchModeFromEnv,
   type AcpPermissionRequestLike,
   type AcpProfileId,
+  type AcpSessionMeta,
   type AcpSessionUpdateLike,
   type AcpUsageLike,
 } from "./acp-adapter.ts"
 import { startAcpMcpBridge, type StartedAcpMcpBridge } from "./acp-mcp-bridge.ts"
-import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
+import { DEFAULT_HEARTBEAT_MS, normalizeTerminalErrorPayload, RunReporter } from "./run-reporter.ts"
 
 const MAX_AGENT_SESSION_BYTES = 4_000_000
 const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -349,26 +351,38 @@ async function main(): Promise<void> {
     const fullSystemPrompt = systemPrompt + connectorSystemPromptSection(connectors) + antigravityNotes
     const supportsSystemPromptMeta = Boolean(initRes.agentCapabilities?._meta?.antigravity?.systemPrompt?.append)
 
-    // Attempt session/load when resuming a conversation in a persistent sandbox.
-    let sessionRes: {
-      sessionId?: string
-      models?: { currentModelId?: string; availableModels?: Array<{ modelId?: string }> } | null
-      configOptions?: Array<{ id?: string; category?: string; currentValue?: string }> | null
-    } | null = null
+    const openFreshSession = async (): Promise<AcpSessionMeta | null> => {
+      const newParams: Record<string, unknown> = {
+        cwd: process.cwd(),
+        mcpServers,
+        ...(supportsSystemPromptMeta && fullSystemPrompt
+          ? { _meta: { antigravity: { systemPrompt: { append: fullSystemPrompt } } } }
+          : {}),
+      }
+      return (await conn.agent.request(
+        acp.AGENT_METHODS.session_new,
+        newParams as acp.NewSessionRequest,
+      )) as AcpSessionMeta | null
+    }
+
+    // Attempt session/load when resuming a conversation in a persistent sandbox of the same class.
+    let sessionRes: AcpSessionMeta | null = null
     let resumed = false
 
     const compassSessionId = process.env.AGENT_SESSION_ID?.trim()
     const sessionMode = process.env.AGENT_SESSION_MODE?.trim()
     if (sessionMode === "resume" && initRes.agentCapabilities?.loadSession && existsSync(SESSION_IN_FILE)) {
-      const priorAcpId = unpackAcpSession(readFileSync(SESSION_IN_FILE), profile)
-      if (priorAcpId) {
+      const priorAcpId = unpackAcpSession(readFileSync(SESSION_IN_FILE), profile, sandboxClass)
+      if (!priorAcpId) {
+        note(`skipping session/load (session envelope absent, different harness, or different sandboxClass=${sandboxClass}); opening session/new`)
+      } else {
         try {
           replayingHistory = true
           const loadRes = (await conn.agent.request(acp.AGENT_METHODS.session_load, {
             sessionId: priorAcpId,
             cwd: process.cwd(),
             mcpServers,
-          })) as typeof sessionRes
+          })) as AcpSessionMeta | null
           sessionRes = { ...(loadRes ?? {}), sessionId: priorAcpId }
           resumed = true
           note(`resumed ACP session ${priorAcpId}`)
@@ -381,54 +395,69 @@ async function main(): Promise<void> {
     }
 
     if (!resumed) {
-      const newParams: Record<string, unknown> = {
-        cwd: process.cwd(),
-        mcpServers,
-        ...(supportsSystemPromptMeta && fullSystemPrompt
-          ? { _meta: { antigravity: { systemPrompt: { append: fullSystemPrompt } } } }
-          : {}),
-      }
-      sessionRes = (await conn.agent.request(acp.AGENT_METHODS.session_new, newParams as acp.NewSessionRequest)) as typeof sessionRes
+      sessionRes = await openFreshSession()
     }
 
-    const acpSessionId = sessionRes?.sessionId
+    let acpSessionId = sessionRes?.sessionId
     if (!acpSessionId) throw new Error("ACP server returned no sessionId")
     activeAcpSessionId = acpSessionId
 
     await applyRequestedModel(conn.agent, acpSessionId, requestedModel, sessionRes ?? {})
 
-    // Build effective prompt: if resume failed and host provided a fallback prompt, use it;
-    // if systemPrompt could not be passed via _meta on Turn 1, prepend it cleanly.
-    let effectivePrompt = prompt
-    if (!resumed && sessionMode === "resume" && existsSync(FALLBACK_PROMPT_FILE)) {
-      effectivePrompt = readFileSync(FALLBACK_PROMPT_FILE, "utf8")
-    }
-    if (!resumed && !supportsSystemPromptMeta && fullSystemPrompt) {
-      effectivePrompt = `<system-instructions>\n${fullSystemPrompt}\n</system-instructions>\n\n${effectivePrompt}`
+    // Build effective prompt: if resume failed (or fell back after missing trajectory) and
+    // host provided a fallback prompt, use it; if systemPrompt could not be passed via _meta
+    // on Turn 1 / fresh session, prepend it cleanly.
+    const buildEffectivePrompt = (isResumed: boolean): string => {
+      let effectivePrompt = prompt
+      if (!isResumed && sessionMode === "resume" && existsSync(FALLBACK_PROMPT_FILE)) {
+        effectivePrompt = readFileSync(FALLBACK_PROMPT_FILE, "utf8")
+      }
+      if (!isResumed && !supportsSystemPromptMeta && fullSystemPrompt) {
+        effectivePrompt = `<system-instructions>\n${fullSystemPrompt}\n</system-instructions>\n\n${effectivePrompt}`
+      }
+      return effectivePrompt
     }
 
     const turnTimeoutMs = Number(process.env.AGENT_TURN_TIMEOUT_MS) || DEFAULT_TURN_TIMEOUT_MS
-    const promptTimer = setTimeout(() => {
-      note(`turn exceeded ${turnTimeoutMs}ms; sending session/cancel`)
-      void conn.agent.notify(acp.AGENT_METHODS.session_cancel, { sessionId: acpSessionId }).catch(() => {})
-    }, turnTimeoutMs)
-    promptTimer.unref?.()
-
-    let promptRes: { stopReason?: string; usage?: AcpUsageLike } | undefined
-    try {
-      promptRes = (await conn.agent.request(acp.AGENT_METHODS.session_prompt, {
-        sessionId: acpSessionId,
-        prompt: [{ type: "text", text: effectivePrompt }],
-      })) as { stopReason?: string; usage?: AcpUsageLike }
-    } finally {
-      clearTimeout(promptTimer)
+    const sendPromptWithTimeout = async (
+      sessionId: string,
+      promptText: string,
+    ): Promise<{ stopReason?: string; usage?: AcpUsageLike }> => {
+      const promptTimer = setTimeout(() => {
+        note(`turn exceeded ${turnTimeoutMs}ms; sending session/cancel`)
+        void conn.agent.notify(acp.AGENT_METHODS.session_cancel, { sessionId }).catch(() => {})
+      }, turnTimeoutMs)
+      promptTimer.unref?.()
+      try {
+        return (await conn.agent.request(acp.AGENT_METHODS.session_prompt, {
+          sessionId,
+          prompt: [{ type: "text", text: promptText }],
+        })) as { stopReason?: string; usage?: AcpUsageLike }
+      } finally {
+        clearTimeout(promptTimer)
+      }
     }
+
+    const promptOutcome = await executeAcpPromptWithFallback({
+      initialSessionId: acpSessionId,
+      resumed,
+      buildPrompt: buildEffectivePrompt,
+      openFreshSession,
+      applyModel: (sessionId, res) => applyRequestedModel(conn.agent, sessionId, requestedModel, res),
+      sendPrompt: sendPromptWithTimeout,
+      onSessionChange: (sessionId) => {
+        activeAcpSessionId = sessionId
+      },
+      note,
+    })
+    acpSessionId = promptOutcome.sessionId
+    const promptRes = promptOutcome.promptRes
 
     // Flush any trailing buffered assistant text.
     emitEvents(mapper.flushText())
 
     if (compassSessionId) {
-      const packed = packAcpSession(profile, acpSessionId)
+      const packed = packAcpSession(profile, acpSessionId, sandboxClass)
       await uploadSessionBlob(baseUrl, callbackHeaders, compassSessionId, profile, packed)
     }
 
@@ -438,15 +467,25 @@ async function main(): Promise<void> {
       stopReason: promptRes?.stopReason ?? "end_turn",
     }
     emit("AGENT_RESULT", resultPayload)
-    if (reporter) await reporter.finish("result", resultPayload)
+    if (reporter) {
+      const delivered = await reporter.finish("result", resultPayload)
+      if (!delivered) {
+        note("terminal result callback was not acknowledged by server")
+      }
+    }
   } catch (error) {
     const classified = classifyAcpError(error, profile)
     if (stderrLines.length > 0 && classified.code !== "AUTH_REQUIRED") {
       note(`ACP stderr tail: ${stderrLines.slice(-5).join(" | ")}`)
     }
-    const errPayload = { message: classified.message, code: classified.code }
+    const errPayload = normalizeTerminalErrorPayload({ message: classified.message, code: classified.code })
     emit("AGENT_ERROR", errPayload)
-    if (reporter) await reporter.finish("error", errPayload)
+    if (reporter) {
+      const delivered = await reporter.finish("error", errPayload)
+      if (!delivered) {
+        note("terminal error callback was not acknowledged by server")
+      }
+    }
     process.exitCode = 1
   } finally {
     clearInterval(cancelPoll)
@@ -457,7 +496,13 @@ async function main(): Promise<void> {
 
 main().catch(async (error) => {
   const message = error instanceof Error ? error.message : String(error)
-  emit("AGENT_ERROR", { message })
-  if (reporter) await reporter.finish("error", { message })
+  const errPayload = normalizeTerminalErrorPayload({ message, code: "WORKER_REPORTED" })
+  emit("AGENT_ERROR", errPayload)
+  if (reporter) {
+    const delivered = await reporter.finish("error", errPayload)
+    if (!delivered) {
+      note("terminal uncaught error callback was not acknowledged by server")
+    }
+  }
   process.exit(1)
 })
