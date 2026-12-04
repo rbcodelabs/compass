@@ -7,6 +7,7 @@ import getPrisma from "@/lib/db";
 import { resolveWorkspaceAdmin } from "@/lib/permissions";
 import { liveGrantedWorkspaceIds } from "@/lib/agent-access";
 import { AGENT_LEGACY_SELECT, agentKind, agentOwner, canManageAgent, findAgentById, isUserOwnedBy, isWorkspaceAdminUser, type AgentInvokePolicy } from "@/lib/agent-ownership";
+import { nameValue, descriptionValue, instructionsValue, invokePolicyValue, isMissingColumn } from "@/lib/agent-validation";
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity";
 import { clearUserDefaultAgent, clearWorkspaceDefaultAgent, setUserDefaultAgent, setWorkspaceDefaultAgent } from "@/lib/agent-defaults";
 import { parseAgentModelWithCatalog } from "@/lib/agent-model-catalog";
@@ -18,14 +19,6 @@ async function account() {
   const session = await auth();
   if (!session?.user?.id) throw new Error("Unauthorized");
   return { prisma: getPrisma(), userId: session.user.id };
-}
-function nameValue(value: string) {
-  if (typeof value !== "string" || !value.trim() || value.trim().length > 120) throw new Error("Name must contain 1–120 characters");
-  return value.trim();
-}
-function descriptionValue(value?: string) {
-  if (value !== undefined && (typeof value !== "string" || value.length > 2000)) throw new Error("Description must be at most 2000 characters");
-  return value?.trim() || null;
 }
 export async function createAgent(input: { name: string; description?: string }) {
   const { prisma, userId } = await account();
@@ -48,22 +41,6 @@ export async function updateAgent(id: string, input: { name: string; description
 // one. Neither owner type can be chosen by the caller beyond what their role allows, and no input here selects a workspace the
 // caller is not a member of: the workspace comes from the slugs, resolved against the caller's memberships.
 
-const MAX_INSTRUCTIONS_LENGTH = 8000; // The turn route forwards at most this much; storing more would be silently cut.
-const INVOKE_POLICIES: readonly AgentInvokePolicy[] = ["WORKSPACE_MEMBERS", "ADMINS", "OWNER"];
-
-function instructionsValue(value: unknown) {
-  if (value === undefined || value === null) return null;
-  if (typeof value !== "string" || value.length > MAX_INSTRUCTIONS_LENGTH) throw new Error(`Instructions must be at most ${MAX_INSTRUCTIONS_LENGTH} characters`);
-  return value.trim() || null;
-}
-function invokePolicyValue(value: unknown): AgentInvokePolicy | null {
-  if (value === undefined || value === null) return null;
-  if (!INVOKE_POLICIES.includes(value as AgentInvokePolicy)) throw new Error("Invalid invoke policy");
-  return value as AgentInvokePolicy;
-}
-function isMissingColumn(error: unknown) {
-  return typeof error === "object" && error !== null && "code" in error && (error.code === "P2022" || error.code === "P2021");
-}
 
 /** The workspace for these slugs, only if the caller is a member of it. A non-member learns nothing about it. */
 async function memberWorkspace(orgSlug: string, workspaceSlug: string) {

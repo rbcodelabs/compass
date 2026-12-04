@@ -474,6 +474,16 @@ export const TOOL_GATES: Record<string, Gate> = {
   list_squads: (a, x) => assertWorkspaceMember(a, x.workspaceId),
   get_squad: async (a, x) => void (await assertEntityAccess(a, "squad", x.squadId)),
   update_squad: async (a, x) => void (await assertEntityAccess(a, "squad", x.squadId)),
+  // Shared (WORKSPACE-owned) cloud agents (lib/agent-mcp-tools.ts). Reads are ordinary member
+  // reads; writes are gated assertWorkspaceAdmin with no agentCapability, so an AGENT/AGENT_TURN
+  // actor is refused here too even on the rare path that reaches this gate (see AGENT_TOOL_POLICY
+  // below, which already denies it earlier for a per-user key). The handler also independently
+  // requires a resolved human userId before writing, so the trusted SERVICE key cannot create or
+  // edit an agent with no human to attribute it to.
+  list_agents: (a, x) => assertWorkspaceMember(a, x.workspaceId),
+  get_agent: (a, x) => assertWorkspaceMember(a, x.workspaceId),
+  create_agent: async (a, x) => void (await assertWorkspaceAdmin(a, x.workspaceId)),
+  update_agent: async (a, x) => void (await assertWorkspaceAdmin(a, x.workspaceId)),
   assign_squad: async (a, x) => {
     const entity = ASSIGN_SQUAD_ENTITY[x.objectType]
     if (!entity) throw new McpAuthzError(`Unknown objectType: ${x.objectType}`)
@@ -746,6 +756,7 @@ const READ_TOOLS = [
   "list_workspace_modules",
   "slack_list_channels", "slack_read_channel", "slack_read_thread", "slack_search_users",
   "list_agent_threads", "read_agent_thread",
+  "list_agents", "get_agent",
 ] as const
 
 /**
@@ -804,6 +815,7 @@ const WRITE_TOOLS = [
   "update_opportunity_status", "update_research_study", "update_roadmap_item",
   "update_scoring_model", "update_solution", "update_solution_comment",
   "update_solution_status", "update_squad", "update_task", "write_doc",
+  "create_agent", "update_agent",
   // Following changes the caller's own follow rows and read state only.
   "follow", "unfollow", "mark_read",
   // Even the observers need write scope: a screenshot exposes whatever
@@ -894,7 +906,7 @@ export const AGENT_TOOL_POLICY: Record<string, "READ" | "WRITE" | "DENY"> = Obje
   ...["generate_research_guide", "create_research_study", "update_research_study", "generate_research_synthesis", "promote_research_finding_to_evidence"].map(name => [name, "WRITE"]),
   ...["activate_research_study", "close_research_study", "archive_research_study", "issue_research_link", "rotate_research_link", "revoke_research_links"].map(name => [name, "DENY"]),
   ...[
-    "get_current_identity", "TaskList", "TaskGet", "threads_get_current", "threads_list", "threads_get_messages", "threads_get_log", "threads_list_squads", "threads_wait", "threads_list_orchestrators", "list_task_assignees", "list_comments", "get_comment", "get_workspace_summary", "list_workspaces", "get_workspace_by_slug", "list_okr_cycles", "get_okr_cycle", "list_eligible_parent_key_results", "list_opportunities", "list_solutions", "list_assumptions", "get_opportunity", "list_solution_comments", "get_solution_comment", "list_experiments", "get_experiment", "list_roadmap_items", "get_roadmap_item", "list_decisions", "get_decision", "list_release_runs", "get_review_request", "list_review_requests", "list_checklist_templates", "get_launch_checklist", "list_squads", "get_squad", "get_task", "list_tasks", "list_task_links", "list_feedback", "get_feedback_item", "list_evidence", "list_doc_history", "capture_canvas", "list_doc_comments", "list_artifacts", "get_artifact", "search_help", "get_help", "slack_list_channels", "slack_read_channel", "slack_read_thread", "slack_search_users", "list_scoring_models", "get_scoring_model", "get_workspace_scoring_model", "get_opportunity_score", "get_solution_score", "list_top_opportunities", "list_custom_field_definitions", "list_custom_field_inheritance_rules", "get_custom_field_values", "group_by_custom_field", "list_links", "list_specs", "list_docs", "get_spec", "list_workspace_modules", "list_agent_threads", "read_agent_thread",
+    "get_current_identity", "TaskList", "TaskGet", "threads_get_current", "threads_list", "threads_get_messages", "threads_get_log", "threads_list_squads", "threads_wait", "threads_list_orchestrators", "list_task_assignees", "list_comments", "get_comment", "get_workspace_summary", "list_workspaces", "get_workspace_by_slug", "list_okr_cycles", "get_okr_cycle", "list_eligible_parent_key_results", "list_opportunities", "list_solutions", "list_assumptions", "get_opportunity", "list_solution_comments", "get_solution_comment", "list_experiments", "get_experiment", "list_roadmap_items", "get_roadmap_item", "list_decisions", "get_decision", "list_release_runs", "get_review_request", "list_review_requests", "list_checklist_templates", "get_launch_checklist", "list_squads", "get_squad", "get_task", "list_tasks", "list_task_links", "list_feedback", "get_feedback_item", "list_evidence", "list_doc_history", "capture_canvas", "list_doc_comments", "list_artifacts", "get_artifact", "search_help", "get_help", "slack_list_channels", "slack_read_channel", "slack_read_thread", "slack_search_users", "list_scoring_models", "get_scoring_model", "get_workspace_scoring_model", "get_opportunity_score", "get_solution_score", "list_top_opportunities", "list_custom_field_definitions", "list_custom_field_inheritance_rules", "get_custom_field_values", "group_by_custom_field", "list_links", "list_specs", "list_docs", "get_spec", "list_workspace_modules", "list_agent_threads", "read_agent_thread", "list_agents", "get_agent",
   ].map(name => [name, "READ"]),
   ...[
     "link_artifact_to_decision", "unlink_artifact_from_decision", "link_artifact_to_experiment", "unlink_artifact_from_experiment",
@@ -939,6 +951,12 @@ export const AGENT_TOOL_POLICY: Record<string, "READ" | "WRITE" | "DENY"> = Obje
   // Changing a module is an administrator decision, and some modules guard security-sensitive paths (research voice): an agent never
   // switches its own capabilities on. It can read list_workspace_modules and tell a person what to enable.
   ["update_workspace_module", "DENY"],
+  // Creating or editing a shared workspace agent (lib/agent-mcp-tools.ts) is unconditionally
+  // human-only, for the same reason as update_workspace_module above: an agent must never be able
+  // to create another agent, grant it capabilities, or rewrite a persona, model or invoke policy.
+  // It can still be listed and read (see the READ group above).
+  ["create_agent", "DENY"],
+  ["update_agent", "DENY"],
 ])
 
 /**

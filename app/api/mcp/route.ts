@@ -167,6 +167,7 @@ import {
   listSquads,
   updateSquad,
 } from "@/lib/squad-tool-handlers"
+import { listAgentsTool, getAgentTool, createAgentTool, updateAgentTool } from "@/lib/agent-mcp-tools"
 import {
   searchHelp,
   getHelp,
@@ -2741,6 +2742,78 @@ const _handler = createMcpHandler(
         outputSchema: TOOL_OUTPUT_SCHEMA,
       },
       updateSquad
+    )
+
+    // ================================================================
+    // AGENTS (shared, workspace-owned cloud agents)
+    // ================================================================
+
+    register(
+      "list_agents",
+      {
+        title: "List Workspace Agents",
+        description: "Lists the shared (workspace-owned) cloud agents in a workspace: id, name, status, model and invoke policy. Does not list personal agents - see Settings > Agents for those.",
+        inputSchema: {
+          workspaceId: z.string().uuid().describe("UUID of the workspace"),
+        },
+        outputSchema: TOOL_OUTPUT_SCHEMA,
+      },
+      listAgentsTool
+    )
+
+    register(
+      "get_agent",
+      {
+        title: "Get Workspace Agent",
+        description: "Returns full detail for one shared workspace agent: name, description, status, instructions, model, invoke policy and configured run limits.",
+        inputSchema: {
+          workspaceId: z.string().uuid().describe("UUID of the workspace"),
+          agentId: z.string().uuid().describe("UUID of the agent"),
+        },
+        outputSchema: TOOL_OUTPUT_SCHEMA,
+      },
+      getAgentTool
+    )
+
+    register(
+      "create_agent",
+      {
+        title: "Create Workspace Agent",
+        description: "Creates a new shared (workspace-owned) cloud agent. Human workspace administrator only - an agent-scoped caller is refused, the same posture as update_workspace_module, because an agent must never grant itself a new persona.",
+        inputSchema: {
+          workspaceId: z.string().uuid().describe("UUID of the workspace that will own the agent"),
+          name: z.string().trim().min(1).max(120).describe("Agent name"),
+          description: z.string().max(2000).optional().describe("Optional description"),
+          instructions: z.string().max(8000).optional().describe("System prompt the agent runs with"),
+          model: z.string().nullable().optional().describe("Model id, or null for the system default"),
+          invokePolicy: z.enum(["WORKSPACE_MEMBERS", "ADMINS", "OWNER"]).optional().describe("Who may invoke this agent (default WORKSPACE_MEMBERS)"),
+          access: z.enum(["READ", "WRITE"]).optional().describe("Access level to grant this agent in the workspace (default READ)"),
+        },
+        outputSchema: TOOL_OUTPUT_SCHEMA,
+      },
+      createAgentTool
+    )
+
+    register(
+      "update_agent",
+      {
+        title: "Update Workspace Agent",
+        description: "Updates a shared workspace agent: name, description, instructions, model, invoke policy, status (ACTIVE/SUSPENDED) or run limits. Human workspace administrator only, same posture as create_agent.",
+        inputSchema: {
+          workspaceId: z.string().uuid().describe("UUID of the workspace that owns the agent"),
+          agentId: z.string().uuid().describe("UUID of the agent"),
+          name: z.string().trim().min(1).max(120).optional().describe("New agent name"),
+          description: z.string().max(2000).nullable().optional().describe("New description, or null to clear"),
+          instructions: z.string().max(8000).nullable().optional().describe("New system prompt, or null to clear"),
+          model: z.string().nullable().optional().describe("New model id, or null for the system default"),
+          invokePolicy: z.enum(["WORKSPACE_MEMBERS", "ADMINS", "OWNER"]).optional().describe("New invoke policy"),
+          status: z.enum(["ACTIVE", "SUSPENDED"]).optional().describe("New status"),
+          maxConcurrentRuns: z.number().int().min(1).max(50).nullable().optional().describe("New concurrent run cap, or null to use the default"),
+          maxRunsPerDay: z.number().int().min(1).max(5000).nullable().optional().describe("New daily run cap, or null to use the default"),
+        },
+        outputSchema: TOOL_OUTPUT_SCHEMA,
+      },
+      updateAgentTool
     )
 
     register(
