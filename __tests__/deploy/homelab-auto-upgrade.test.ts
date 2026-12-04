@@ -131,7 +131,7 @@ exit 0
     binDir,
     logFile,
     env,
-    run(extraEnv: NodeJS.ProcessEnv = {}) {
+    run(extraEnv: Record<string, string> = {}) {
       return spawnSync('bash', [path.join(binDir, 'auto-upgrade.sh')], {
         env: { ...env, ...extraEnv },
         encoding: 'utf8',
