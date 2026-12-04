@@ -9,6 +9,12 @@ check "postgres accepts connections"     podman exec compass-lan-test-pg pg_isre
 check "app /api/health"                  curl -fsS -m 10 "$URL/api/health"
 check "login page"                       curl -fsS -m 10 -o /dev/null "$URL/login"
 check "sandbox API answers"              podman exec compass-lan-test-app podman ps -a
+sbx_exec=$(systemctl --user show -p ExecStart --value compass-sbx-podman 2>/dev/null || true)
+if echo "$sbx_exec" | grep -q -- '--tmpdir'; then
+  echo "ok    sandbox podman tmp_dir isolated"
+else
+  echo "WARN  compass-sbx-podman shares default libpod tmp_dir (re-run install.sh and restart compass-sbx-podman so stopped sandboxes survive reboot)"
+fi
 free_gb=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
 if [ "$free_gb" -lt 3 ]; then
   echo "FAIL  disk free ${free_gb}G (<3G; upgrade gate 8G, golden gate 6G) — prune superseded localhost/compass-lan-test:<sha> tags + 'podman image prune -f'; check $COMPASS_HOME/backups and src.pre-*"
