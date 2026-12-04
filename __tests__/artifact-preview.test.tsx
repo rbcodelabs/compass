@@ -188,6 +188,90 @@ describe("ArtifactPreview element picking and anchor pins", () => {
   })
 })
 
+describe("ArtifactPreview quick comment (opt-in)", () => {
+  const html = "<html><body>Hi</body></html>"
+
+  it("never enables quick comment unless the caller opts in, and sends an explicit disable", () => {
+    const view = render(<ArtifactPreview title="Prototype" html={html} />)
+    const frame = view.getByTitle("Prototype preview") as HTMLIFrameElement
+    const token = handshake(frame)
+    const postSpy = vi.spyOn(frame.contentWindow!, "postMessage")
+    post(frame, token, "READY")
+    expect(postSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: "ENABLE_QUICK_COMMENT" }), "*")
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "DISABLE_QUICK_COMMENT" }), "*")
+  })
+
+  it("enables it once ready when opted in, and reports a sanitized, capped selection", () => {
+    const onSelectionChange = vi.fn()
+    const view = render(<ArtifactPreview title="Prototype" html={html} quickComment onSelectionChange={onSelectionChange} />)
+    const frame = view.getByTitle("Prototype preview") as HTMLIFrameElement
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({ width: 800, height: 600 } as DOMRect)
+    const token = handshake(frame)
+    const postSpy = vi.spyOn(frame.contentWindow!, "postMessage")
+    expect(postSpy).not.toHaveBeenCalled()
+    post(frame, token, "READY")
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "ENABLE_QUICK_COMMENT" }), "*")
+
+    postTyped(frame, token, {
+      type: "SELECTION_CHANGED",
+      text: "z".repeat(5000),
+      rect: { left: 10, top: 20, width: 1e9, height: 14 },
+      selector: "p",
+      fingerprint: { tag: "p", text: "x".repeat(999) },
+    })
+    const reported = onSelectionChange.mock.calls[0][0]
+    expect(reported.text).toHaveLength(500)
+    expect(reported.rect.width).toBe(800)
+    expect(reported.fingerprint.text).toHaveLength(200)
+    expect(reported.fingerprint.quote).toHaveLength(500)
+  })
+
+  it("drops a selection with a non-finite rect and passes a clear through as null", () => {
+    const onSelectionChange = vi.fn()
+    const view = render(<ArtifactPreview title="Prototype" html={html} quickComment onSelectionChange={onSelectionChange} />)
+    const frame = view.getByTitle("Prototype preview") as HTMLIFrameElement
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue({ width: 800, height: 600 } as DOMRect)
+    const token = handshake(frame)
+    post(frame, token, "READY")
+    postTyped(frame, token, { type: "SELECTION_CHANGED", text: "hello there", rect: { left: Number.NaN, top: 0, width: 5, height: 5 } })
+    expect(onSelectionChange).toHaveBeenLastCalledWith(null)
+    postTyped(frame, token, { type: "SELECTION_CLEARED" })
+    expect(onSelectionChange).toHaveBeenLastCalledWith(null)
+  })
+
+  it("ignores selection messages with the wrong token or source", () => {
+    const onSelectionChange = vi.fn()
+    const view = render(<ArtifactPreview title="Prototype" html={html} quickComment onSelectionChange={onSelectionChange} />)
+    const frame = view.getByTitle("Prototype preview") as HTMLIFrameElement
+    const token = handshake(frame)
+    post(frame, token, "READY")
+    const payload = { type: "SELECTION_CHANGED", text: "hello there", rect: { left: 1, top: 1, width: 5, height: 5 } }
+    postTyped(frame, "0".repeat(64), payload)
+    postTyped(frame, token, payload, window)
+    expect(onSelectionChange).not.toHaveBeenCalled()
+  })
+
+  it("asks the sandbox to clear its selection when the signal bumps", () => {
+    const view = render(<ArtifactPreview title="Prototype" html={html} quickComment clearSelectionSignal={0} />)
+    const frame = view.getByTitle("Prototype preview") as HTMLIFrameElement
+    const token = handshake(frame)
+    post(frame, token, "READY")
+    const postSpy = vi.spyOn(frame.contentWindow!, "postMessage")
+    view.rerender(<ArtifactPreview title="Prototype" html={html} quickComment clearSelectionSignal={1} />)
+    expect(postSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "CLEAR_SELECTION" }), "*")
+  })
+
+  it("renders overlay UI inside the frame box once ready", () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} })
+    const view = render(<ArtifactPreview title="Prototype" html={html} quickComment renderOverlay={(box) => <p data-testid="overlay">{box.width}x{box.height}</p>} />)
+    const frame = view.getByTitle("Prototype preview") as HTMLIFrameElement
+    post(frame, handshake(frame), "READY")
+    // jsdom has no layout, so the measured box is 0x0 and nothing renders yet.
+    expect(screen.queryByTestId("overlay")).not.toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+})
+
 describe("ArtifactPreview holdPrevious (slide decks)", () => {
   const slide = (n: number) => `<html><body><section class="slide">Slide ${n}</section></body></html>`
   const frames = (title: string) => screen.getAllByTitle(title) as HTMLIFrameElement[]

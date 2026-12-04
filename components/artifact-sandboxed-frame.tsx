@@ -14,6 +14,7 @@ import {
   type FingerprintCandidate,
   type LiveElementGeometry,
 } from "@/lib/artifact-anchor-match"
+import { sanitizeFingerprint, sanitizeFrameSelection, sanitizeGeometry, sanitizeSelector, type FrameSelection } from "@/lib/artifact-selection"
 
 /**
  * Shared sandboxing mechanics for rendering untrusted, already-CSP-wrapped
@@ -49,7 +50,13 @@ export const ARTIFACT_IFRAME_SANDBOX = "allow-scripts" as const
 export { ARTIFACT_PREVIEW_MESSAGE_SCOPE }
 export const ARTIFACT_PREVIEW_READY_TIMEOUT_MS = 4_000
 
-export type PickedElement = { selector: string | null; fingerprint: ElementFingerprint }
+export type PickedElement = {
+  selector: string | null
+  fingerprint: ElementFingerprint
+  /** Where the picked element sat in the frame at pick time (frame-relative CSS pixels), for anchoring a popover. */
+  geometry?: LiveElementGeometry
+}
+export type { FrameSelection }
 export type AnchorRequest = { commentId: string; elementSelector: string | null; elementFingerprint: ElementFingerprint | null }
 export type AnchorResolutionMap = Record<string, AnchorResolution>
 type AnchoredResolution = Extract<AnchorResolution, { status: "anchored" }>
@@ -77,6 +84,10 @@ export function ArtifactSandboxedFrame({
   transparent = false,
   onSettled,
   onReady,
+  quickComment = false,
+  onSelectionChange,
+  clearSelectionSignal = 0,
+  renderOverlay,
 }: {
   title: string
   html: string
@@ -101,6 +112,18 @@ export function ArtifactSandboxedFrame({
   onSettled?: () => void
   /** The document finished loading and handshook (before any slide fit). */
   onReady?: () => void
+  /**
+   * Opt-in quick comment: report text selections (onSelectionChange) and let an
+   * Alt/Option-click pick an element through onElementPicked without pick mode.
+   * Off by default, so other callers (the research participant view) are unchanged.
+   */
+  quickComment?: boolean
+  /** The reviewer's current text selection inside the frame, or null once it clears. Values are sanitized and capped. */
+  onSelectionChange?: (selection: FrameSelection | null) => void
+  /** Bump to ask the sandbox to drop its text selection. */
+  clearSelectionSignal?: number
+  /** Floating UI (selection pill, comment popover) positioned by the caller inside the frame's box; receives that box's size. */
+  renderOverlay?: (box: { width: number; height: number }) => ReactNode
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
   const [attempt, setAttempt] = useState(0)
@@ -120,7 +143,13 @@ export function ArtifactSandboxedFrame({
   const anchorsToResolveRef = useRef(anchorsToResolve)
   const onSettledRef = useRef(onSettled)
   const onReadyRef = useRef(onReady)
+  const onSelectionChangeRef = useRef(onSelectionChange)
+  const quickCommentRef = useRef(quickComment)
+  const wrapperRef = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState({ width: 0, height: 0 })
   useEffect(() => {
+    onSelectionChangeRef.current = onSelectionChange
+    quickCommentRef.current = quickComment
     onSettledRef.current = onSettled
     onReadyRef.current = onReady
     onElementPickedRef.current = onElementPicked
@@ -136,6 +165,10 @@ export function ArtifactSandboxedFrame({
     const disableFrame = () => {
       frame.style.display = "none"
       frame.srcdoc = "<!doctype html>"
+    }
+    const frameSize = () => {
+      const rect = frame.getBoundingClientRect()
+      return { width: rect.width, height: rect.height }
     }
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.contentWindow) return
@@ -154,8 +187,19 @@ export function ArtifactSandboxedFrame({
       }
       if (message.type === ARTIFACT_PICK_MESSAGE_TYPES.ELEMENT_PICKED) {
         const selector = typeof (message as { selector?: unknown }).selector === "string" ? (message as { selector: string }).selector : null
-        const fingerprint = ((message as { fingerprint?: unknown }).fingerprint ?? {}) as ElementFingerprint
-        onElementPickedRef.current?.({ selector, fingerprint })
+        const fingerprint: ElementFingerprint = sanitizeFingerprint((message as { fingerprint?: unknown }).fingerprint)
+        const geometry = sanitizeGeometry((message as { geometry?: unknown }).geometry, frameSize()) ?? undefined
+        onElementPickedRef.current?.({ selector: sanitizeSelector(selector), fingerprint, ...(geometry ? { geometry } : {}) })
+        return
+      }
+      if (message.type === ARTIFACT_PICK_MESSAGE_TYPES.SELECTION_CHANGED) {
+        if (!quickCommentRef.current) return
+        onSelectionChangeRef.current?.(sanitizeFrameSelection(message, frameSize()))
+        return
+      }
+      if (message.type === ARTIFACT_PICK_MESSAGE_TYPES.SELECTION_CLEARED) {
+        if (!quickCommentRef.current) return
+        onSelectionChangeRef.current?.(null)
         return
       }
       if (message.type === ARTIFACT_PICK_MESSAGE_TYPES.FIT_SETTLED) {
@@ -212,6 +256,32 @@ export function ArtifactSandboxedFrame({
 
   useEffect(() => {
     const contentWindow = frameRef.current?.contentWindow
+    if (!contentWindow || state !== "ready") return
+    contentWindow.postMessage(
+      { scope: ARTIFACT_PREVIEW_MESSAGE_SCOPE, token, type: quickComment ? ARTIFACT_PICK_MESSAGE_TYPES.ENABLE_QUICK_COMMENT : ARTIFACT_PICK_MESSAGE_TYPES.DISABLE_QUICK_COMMENT },
+      "*",
+    )
+  }, [quickComment, state, token])
+
+  useEffect(() => {
+    const contentWindow = frameRef.current?.contentWindow
+    if (!contentWindow || state !== "ready" || clearSelectionSignal === 0) return
+    contentWindow.postMessage({ scope: ARTIFACT_PREVIEW_MESSAGE_SCOPE, token, type: ARTIFACT_PICK_MESSAGE_TYPES.CLEAR_SELECTION }, "*")
+  }, [clearSelectionSignal, state, token])
+
+  const hasOverlay = Boolean(renderOverlay)
+  useEffect(() => {
+    const wrapper = wrapperRef.current
+    if (!wrapper || !hasOverlay || typeof ResizeObserver === "undefined") return
+    const measure = () => setBox({ width: wrapper.clientWidth, height: wrapper.clientHeight })
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(wrapper)
+    return () => observer.disconnect()
+  }, [hasOverlay, state])
+
+  useEffect(() => {
+    const contentWindow = frameRef.current?.contentWindow
     if (!contentWindow || state !== "ready" || !anchorsToResolve || anchorsToResolve.length === 0) return
     contentWindow.postMessage(
       { scope: ARTIFACT_PREVIEW_MESSAGE_SCOPE, token, type: ARTIFACT_PICK_MESSAGE_TYPES.RESOLVE_ANCHORS, anchors: anchorsToResolve },
@@ -237,7 +307,7 @@ export function ArtifactSandboxedFrame({
 
   const edgeToEdge = fill || bleed
 
-  return <div className={bleed ? "relative h-full w-full min-h-0 flex-1" : fill ? "relative h-full" : "relative min-h-[520px]"}>
+  return <div ref={wrapperRef} className={bleed ? "relative h-full w-full min-h-0 flex-1" : fill ? "relative h-full" : "relative min-h-[520px]"}>
     {state === "loading" && !transparent && <div role="status" className={`absolute inset-0 grid place-items-center bg-surface-inset text-sm text-text-subtle ${edgeToEdge ? "" : "rounded-lg border border-border-default"}`}>Loading preview…</div>}
     <iframe
       ref={frameRef}
@@ -261,5 +331,6 @@ export function ArtifactSandboxedFrame({
         </div>
       ))}
     </div>}
+    {state === "ready" && renderOverlay && box.width > 0 && <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">{renderOverlay(box)}</div>}
   </div>
 }

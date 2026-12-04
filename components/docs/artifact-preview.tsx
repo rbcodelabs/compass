@@ -9,6 +9,7 @@ import {
   ArtifactSandboxedFrame,
   type AnchorRequest,
   type AnchorResolutionMap,
+  type FrameSelection,
   type PickedElement,
 } from "@/components/artifact-sandboxed-frame"
 import type { AnchorResolution } from "@/lib/artifact-anchor-match"
@@ -17,7 +18,7 @@ import { parseGoogleDriveLink } from "@/lib/google-drive-links"
 import type { ReactNode } from "react"
 
 export { ARTIFACT_IFRAME_SANDBOX, ARTIFACT_PREVIEW_MESSAGE_SCOPE, ARTIFACT_PREVIEW_READY_TIMEOUT_MS }
-export type { AnchorRequest, AnchorResolutionMap, PickedElement }
+export type { AnchorRequest, AnchorResolutionMap, FrameSelection, PickedElement }
 
 type AnchoredResolution = Extract<AnchorResolution, { status: "anchored" }>
 
@@ -48,6 +49,10 @@ export function ArtifactPreview({
   bleed = false,
   holdPrevious = false,
   settleOnReady = false,
+  quickComment,
+  onSelectionChange,
+  clearSelectionSignal,
+  renderOverlay,
 }: {
   title: string
   html?: string
@@ -70,6 +75,11 @@ export function ArtifactPreview({
   holdPrevious?: boolean
   /** Plain documents never report a slide fit, so release the held frame when the new one is ready instead. */
   settleOnReady?: boolean
+  /** Opt-in: report text selections and let Alt/Option-click pick an element (see ArtifactSandboxedFrame). */
+  quickComment?: boolean
+  onSelectionChange?: (selection: FrameSelection | null) => void
+  clearSelectionSignal?: number
+  renderOverlay?: (box: { width: number; height: number }) => ReactNode
 }) {
   const drive = externalUrl ? parseGoogleDriveLink(externalUrl) : null
   if (externalUrl && drive) {
@@ -147,6 +157,10 @@ export function ArtifactPreview({
     onAnchorsResolved={onAnchorsResolved}
     resolutions={resolutions}
     renderPin={renderPin}
+    quickComment={quickComment}
+    onSelectionChange={onSelectionChange}
+    clearSelectionSignal={clearSelectionSignal}
+    renderOverlay={renderOverlay}
     fill={fill}
     bleed={bleed}
   />
@@ -252,6 +266,10 @@ function ArtifactFrameStack({ html, holdPrevious, settleOnReady, ...frameProps }
   onAnchorsResolved?: (resolutions: AnchorResolutionMap) => void
   resolutions?: AnchorResolutionMap
   renderPin?: (commentId: string, resolution: AnchoredResolution) => ReactNode
+  quickComment?: boolean
+  onSelectionChange?: (selection: FrameSelection | null) => void
+  clearSelectionSignal?: number
+  renderOverlay?: (box: { width: number; height: number }) => ReactNode
   fill?: boolean
   bleed?: boolean
 }) {
