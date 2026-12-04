@@ -509,10 +509,11 @@ export function createDockerPersistentStopHooks(opts?: { cli?: ContainerCli; env
       }
     },
 
-    /** True only when the container that was stopped is still stopped: it exists, is not running, and has not been started since. */
+    /** True when the container is gone, or still exists stopped from the same run (never started since). */
     async isQuiescent(name: string, sessionId: string): Promise<boolean> {
       const info = await look(name)
-      return Boolean(info && info.status === "stopped" && info.startedAt === sessionId)
+      if (!info) return true
+      return info.status === "stopped" && info.startedAt === sessionId
     },
   }
 }

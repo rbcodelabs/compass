@@ -35,6 +35,8 @@ import { checkAgentRunCaps, checkAgentUsageLimit } from "@/lib/agent-limits"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
 import { agentKind, findAgentById } from "@/lib/agent-ownership"
 import { resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { isAcpHarness } from "@/lib/agent-acp-profiles"
+import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
 import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
 import { getRuntimeSnapshot } from "@/lib/agent-runtime-snapshots"
@@ -226,9 +228,10 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
   const harness = resolveAgentHarness(deps.env.AGENT_HARNESS)
   // The same provider/credential resolution the turn route uses (AGENT_MODEL_PROVIDER: anthropic or bedrock), plus the workspace's own Anthropic key (BYOK) when it has one. Only the Claude harness has one.
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, task.workspaceId, deps.env) : null
-  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(deps.env) : undefined
+  const acpAuth = isAcpHarness(harness) ? await resolveAcpHarnessAuth(harness, deps.env) : null
+  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : acpAuth?.ok ? acpAuth.gatewayApiKey : undefined
   const snapshotId = await deps.getSnapshotId()
-  if (!snapshotId || (resolvedModel !== null && !resolvedModel.ok) || (harness === "opencode" && !gatewayApiKey)) {
+  if (!snapshotId || (resolvedModel !== null && !resolvedModel.ok) || (acpAuth !== null && !acpAuth.ok) || (harness === "opencode" && !gatewayApiKey)) {
     return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}. The agent runtime is not set up on this deployment, so no run started.`, runAgent.name)
   }
   // The named agent may be a DEVELOPER-class agent: that boots the developer snapshot, or the run is refused (lib/agent-sandbox-class.ts).
@@ -333,6 +336,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     harness,
     model: resolvedModel?.ok ? resolvedModel : undefined,
     gatewayApiKey,
+    acpAuth: acpAuth?.ok ? acpAuth : null,
     budgetMs: DEFAULT_AGENT_RUN_BUDGET_MS,
     mcpBaseUrl: sandboxAppOrigin(deps.origin()),
     bypassSecret: deps.env.MCP_BYPASS_SECRET,
