@@ -73,6 +73,7 @@ import { parseTaskCards } from "@/lib/conversation-panel-messages"
 import { AttachMenu, uploadAgentFiles, type AttachedItem, type AttachedUpload } from "@/components/agent/composer/attach-menu"
 import { SeedContextChip } from "@/components/agent/seed-context-chip"
 import { AgentParticipantsPanel, type Roster } from "@/components/agent/agent-participants"
+import { LivePreviewPanel } from "@/components/agent/live-preview-panel"
 import { initialsOf } from "@/lib/user-initials"
 import {
   classifyBoardCard,
@@ -175,6 +176,8 @@ type Props = {
    * renders the thread and composer only.
    */
   variant?: "page" | "rail"
+  /** From `?preview=1` (the rail's Open preview button): open the live preview pane on arrival. Does nothing unless the preview feature is on and the sandbox can serve one. */
+  initialPreviewOpen?: boolean
   /**
    * Whether the docked rail's Agent pane is currently visible (`open && view === "agent"`).
    * Defaults to `true` when `variant === "rail"` so standalone renders work seamlessly.
@@ -268,6 +271,7 @@ export function AgentChat({
   onComposerSeedApplied,
   initialAgentId,
   variant = "page",
+  initialPreviewOpen = false,
   railActive,
   listOpen = true,
   reviewedIds,
@@ -1542,7 +1546,14 @@ export function AgentChat({
           column past the viewport inside the overflow-hidden root, pushing
           the Send button and the chip's own dismiss control off-screen on
           any width below ~1000px. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <LivePreviewPanel
+        conversationId={activeConversationId}
+        workspaceId={workspaceId}
+        busy={isStreaming}
+        compact={isRail}
+        initialOpen={initialPreviewOpen}
+        openFullScreen={activeConversationId ? () => router.push(`${basePath}/agent?c=${activeConversationId}&preview=1`) : undefined}
+      >
         {((resolvedTargetType && resolvedTargetId) || (activeConversationId && shared)) && !accessLost && (
           <div className={cn("flex items-center justify-between gap-2 border-b border-default bg-surface-inset text-xs", isRail ? "px-3 py-1.5" : "px-4 py-1.5")}>
             <div className="flex min-w-0 items-center gap-2">
@@ -2040,7 +2051,7 @@ export function AgentChat({
             }
           />
         </div>
-      </div>
+      </LivePreviewPanel>
     </div>
   )
 }
