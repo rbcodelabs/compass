@@ -16,9 +16,13 @@ import { resolveModelId, resolveProviderName } from "@/lib/agent-model"
 
 type Env = Record<string, string | undefined>
 
-/** Whether this deployment can honour any model choice: not on the Claude harness over Bedrock (or an unusable provider). */
+/** Whether this deployment can honour any model choice: Anthropic API or Claude subscription (with token), never Bedrock/unusable providers. */
 export function modelChoiceSupported(harness: AgentHarness, env: Env = process.env): boolean {
-  return harness !== "claude" || resolveProviderName(env) === "anthropic"
+  if (harness !== "claude") return true
+  const provider = resolveProviderName(env)
+  if (provider === "anthropic") return true
+  if (provider === "claude-subscription") return Boolean(env.CLAUDE_CODE_OAUTH_TOKEN?.trim())
+  return false
 }
 
 /** The models the chat picker offers on this deployment (empty = no picker). */
