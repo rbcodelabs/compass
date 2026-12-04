@@ -172,3 +172,11 @@ ACP harnesses run only on the Docker/Podman sandbox provider (`AGENT_SANDBOX_PRO
    ```
 3. **Enable in `app.conf.env`:** set `AGENT_HARNESS=antigravity` (or `opencode-acp`) and `AGENT_HARNESS_AUTH_DIR=/var/lib/compass-harness-auth`, then restart `compass-lan-test-app`.
 4. **Expired tokens:** If chat reports `AUTH_REQUIRED`, re-run `bin/auth-harness.sh antigravity` (or `opencode-acp`). Refreshed OAuth tokens are synced back atomically at the end of each turn.
+
+## UI registry / design system page (optional)
+
+`/ui` (`app/ui/page.tsx`) returns 404 in production builds unless `COMPASS_UI_REGISTRY=1` is set in `~/compass-lan-test/app.conf.env` (homelab/tailnet only; never set in Vercel production).
+
+- **Enable:** back up `~/compass-lan-test/app.conf.env`, append `COMPASS_UI_REGISTRY=1`, and run `systemctl --user restart compass-lan-test-app` followed by `bin/wait-healthy.sh` and `bin/health.sh`.
+- **Upgrades:** neither `bin/upgrade.sh` nor `compass-auto-upgrade.timer` (`bin/auto-upgrade.sh`) edits `app.conf.env`, so the flag persists across upgrades.
+- **Revert:** remove the `COMPASS_UI_REGISTRY=1` line (or restore the backup) and run `systemctl --user restart compass-lan-test-app`.
