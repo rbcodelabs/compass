@@ -168,7 +168,7 @@ export async function startAgentThread(
     model: runAgent.model ?? null,
     env: deps.env,
   })
-  if (!harnessPicked.ok) return fail("No thread was started: " + harnessPicked.message)
+  if (!harnessPicked.ok) return refuse(harnessPicked.code, "No thread was started: " + harnessPicked.message, { ...context, runId: parentRun.id })
   const harness = harnessPicked.harness
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId, deps.env) : null
   const acpAuth = isAcpHarness(harness) ? await resolveAcpHarnessAuth(harness, deps.env) : null

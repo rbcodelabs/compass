@@ -68,6 +68,8 @@ export type LaunchContext = {
   prompt: string
   snapshotId: string
   harness: AgentHarness
+  /** Optional explicit per-turn model override (e.g. preserved from the originating run). */
+  modelOverride?: string | null
   /** Resolved model provider + credential; required for the Claude harness. */
   model?: Extract<ResolvedAgentModel, { ok: true }>
   gatewayApiKey?: string
@@ -152,7 +154,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
       where: { id: run.id },
       data: {
         packProvenance: preparedPacks.provenanceJson,
-        model: effectiveTurnModel({ explicit: null, agentModel: ctx.agent?.model, harness: ctx.harness }).slice(0, 100),
+        model: effectiveTurnModel({ explicit: ctx.modelOverride ?? null, agentModel: ctx.agent?.model, harness: ctx.harness }).slice(0, 100),
         updatedAt: new Date(),
       },
       select: { id: true },
@@ -274,6 +276,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
               model: agentModelForHarness(ctx.agent.model, ctx.harness),
             }
           : undefined,
+        modelOverride: agentModelForHarness(ctx.modelOverride, ctx.harness),
         githubEnv: ctx.githubEnv ?? undefined,
         developer: ctx.developer,
       }),

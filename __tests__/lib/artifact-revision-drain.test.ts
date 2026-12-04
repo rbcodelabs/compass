@@ -44,4 +44,10 @@ describe("drainArtifactRevisionQueue", () => {
   it("pluralizes the prompt", () => {
     expect(buildRevisionQueuePrompt([{ author: "A", text: "x" }])).toContain("1 piece of feedback")
   })
+  it("forwards run.model as preferredModel so continuations keep per-chat model/harness", async () => {
+    const start = vi.fn().mockResolvedValue({ status: "started" })
+    const prisma = fakePrisma({ messages: [{ content: "@agent tighten spacing", authorName: "Rick" }] })
+    await drainArtifactRevisionQueue(prisma, { ...run, model: "claude-sonnet-5" }, start)
+    expect(start.mock.calls[0]![0]).toMatchObject({ preferredAgentId: "ag1", preferredModel: "claude-sonnet-5" })
+  })
 })

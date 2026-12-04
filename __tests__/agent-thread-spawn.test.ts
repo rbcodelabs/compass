@@ -81,6 +81,7 @@ const PARENT = "55555555-5555-4555-8555-555555555555"
 const RUN = "66666666-6666-4666-8666-666666666666"
 
 const prisma = {
+  agent: { findUnique: vi.fn() },
   agentRun: { findFirst: vi.fn() },
   workspace: { findFirst: vi.fn() },
   agentConversation: { findFirst: vi.fn() },
@@ -426,5 +427,39 @@ describe("starting a thread", () => {
     await expect(run()).rejects.toThrow("database is down")
     expect(m.discardSpawnedThread).toHaveBeenCalledTimes(1)
     expect(m.launch).not.toHaveBeenCalled()
+  })
+})
+
+describe("start_agent_thread: multi-harness resolution", () => {
+  it("resolves a Claude-model target agent onto claude while AGENT_HARNESS=antigravity", async () => {
+    prisma.agent.findUnique.mockResolvedValue({ harness: null })
+    m.resolveRunAgent.mockResolvedValue({ id: AGENT, name: "Developer", instructions: null, model: "claude-sonnet-5" })
+    const homelabEnv = { ...ENV_ON, AGENT_HARNESS: "antigravity", AGENT_ENABLED_HARNESSES: "claude,antigravity" }
+    const result = await startAgentThread({ workspaceId: WS, prompt: "Audit" }, withEnv(homelabEnv))
+    expect(result.structuredContent.ok).toBe(true)
+    expect(m.usage).toHaveBeenCalledWith(USER, expect.objectContaining({ workspaceId: WS, harness: "claude", env: homelabEnv }))
+    expect(m.launch).toHaveBeenCalledTimes(1)
+    expect(m.launch.mock.calls[0][0]).toMatchObject({ harness: "claude" })
+  })
+
+  it("fails closed with HARNESS_DISABLED and starts nothing when inferred harness is disabled", async () => {
+    prisma.agent.findUnique.mockResolvedValue({ harness: null })
+    m.resolveRunAgent.mockResolvedValue({ id: AGENT, name: "Developer", instructions: null, model: "claude-sonnet-5" })
+    const result = await startAgentThread({ workspaceId: WS, prompt: "Audit" }, withEnv({ ...ENV_ON, AGENT_HARNESS: "antigravity" }))
+    expect(result.structuredContent.ok).toBe(false)
+    expect(code(result)).toBe("HARNESS_DISABLED")
+    startedNothing()
+  })
+
+  it("fails closed with MODEL_HARNESS_MISMATCH and starts nothing when agent.harness and model disagree", async () => {
+    prisma.agent.findUnique.mockResolvedValue({ harness: "antigravity" })
+    m.resolveRunAgent.mockResolvedValue({ id: AGENT, name: "Developer", instructions: null, model: "claude-sonnet-5" })
+    const result = await startAgentThread(
+      { workspaceId: WS, prompt: "Audit" },
+      withEnv({ ...ENV_ON, AGENT_HARNESS: "antigravity", AGENT_ENABLED_HARNESSES: "claude,antigravity" }),
+    )
+    expect(result.structuredContent.ok).toBe(false)
+    expect(code(result)).toBe("MODEL_HARNESS_MISMATCH")
+    startedNothing()
   })
 })

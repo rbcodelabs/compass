@@ -964,7 +964,7 @@ export async function finalizeAgentRun({
   if (status === "SUCCEEDED") {
     try {
       const { drainArtifactRevisionQueue } = await import("@/lib/artifact-revision-drain")
-      await drainArtifactRevisionQueue(prisma, { id: runId, conversationId: run.conversationId, workspaceId: run.workspaceId, userId: run.userId, agentId: run.agentId })
+      await drainArtifactRevisionQueue(prisma, { id: runId, conversationId: run.conversationId, workspaceId: run.workspaceId, userId: run.userId, agentId: run.agentId, model: run.model ?? null })
     } catch {
       /* Feedback stays in the conversation; the next comment or turn picks it up. */
     }
