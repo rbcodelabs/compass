@@ -337,8 +337,8 @@ Supported `targetType` values are `OBJECTIVE`, `KEY_RESULT`, `OPPORTUNITY`, `SOL
 | Tool | Description |
 |---|---|
 | `add_comment` | Add a root comment or one-level reply. Requires `workspaceId`, `targetType`, `targetId`, `body`, and `authorName`; `parentId` is optional. For a root `ARTIFACT` comment on a `SLIDE_DECK` Artifact, optional `slideIndex` (zero-based, from `get_artifact` `slides[].index`) anchors it to that whole slide |
-| `list_comments` | List comments for an exact workspace and target, optionally filtered by `OPEN` or `RESOLVED` |
-| `get_comment` | Get one comment and any specialized Doc-anchor or Solution-plan metadata |
+| `list_comments` | List comments for an exact workspace and target, optionally filtered by `OPEN` or `RESOLVED`. For an Artifact target, comments left on a selection or element carry a picture of it: up to 6 are returned as image content (open threads first); the rest are counted in the text, and `get_comment` returns any one of them |
+| `get_comment` | Get one comment and any specialized Doc-anchor or Solution-plan metadata. When the comment is anchored to an Artifact element and has a picture of it, the picture is returned as image content (JPEG) |
 | `update_comment` | Edit a comment body |
 | `delete_comment` | Delete a reply, or a root and its replies |
 | `resolve_comment` | Mark a comment resolved |

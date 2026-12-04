@@ -14,6 +14,7 @@ const postTargetComment = vi.fn()
 const loadMentionCandidates = vi.fn()
 const loadCommentTaskCards = vi.fn()
 const agentIdsAssignedOnTarget = vi.fn()
+const isStoredScreenshot = vi.fn()
 
 vi.mock("@/lib/comment-browser", () => ({
   CommentHttpError: class extends Error {
@@ -37,6 +38,10 @@ vi.mock("@/lib/comment-target-tasks", () => ({
   postTargetCommentWithOptionalTask: (...args: unknown[]) => postTargetComment(...args),
   agentIdsAssignedOnTarget: (...args: unknown[]) => agentIdsAssignedOnTarget(...args),
   targetTitle: async () => "Roadmap title",
+}))
+vi.mock("@/lib/artifact-storage", () => ({ getArtifactStorage: () => ({ tag: "storage" }) }))
+vi.mock("@/lib/artifact-comment-screenshots", () => ({
+  isStoredCommentScreenshot: (...args: unknown[]) => isStoredScreenshot(...args),
 }))
 vi.mock("@/lib/doc-comment-tasks", () => ({
   loadMentionCandidates: (...args: unknown[]) => loadMentionCandidates(...args),
@@ -181,7 +186,7 @@ describe("POST /api/comments", () => {
       method: "POST",
       body: JSON.stringify({
         targetType: "ARTIFACT", targetId: "target-1", body: "Looks off",
-        elementAnchor: { pageUrl: "https://compass.test/acme/product/docs/artifacts/art-1", pagePath: "/acme/product/docs/artifacts/art-1", elementSelector: "button.cta", elementFingerprint: { tag: "button", rectXRatio: 0.2 }, screenshotUrl: "https://evil.example.com/tracker.png" },
+        elementAnchor: { pageUrl: "https://compass.test/acme/product/docs/artifacts/art-1", pagePath: "/acme/product/docs/artifacts/art-1", elementSelector: "button.cta", elementFingerprint: { tag: "button", rectXRatio: 0.2 } },
       }),
     }))
     expect(response.status).toBe(201)
@@ -193,9 +198,43 @@ describe("POST /api/comments", () => {
         elementFingerprint: { tag: "button", text: undefined, rectXRatio: 0.2, rectYRatio: undefined, rectWRatio: undefined, rectHRatio: undefined },
       },
     }))
-    // screenshotUrl is never forwarded from client input — rebuilt field by field.
     const [callArgs] = createComment.mock.calls[0]
     expect(callArgs.elementAnchor).not.toHaveProperty("screenshotUrl")
+    expect(isStoredScreenshot).not.toHaveBeenCalled()
+  })
+
+  describe("element screenshots", () => {
+    const own = "/api/artifacts/11111111-2222-4333-8444-555555555555/comment-screenshots/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.jpg"
+    const post = (screenshotUrl: unknown) => POST(request("/api/comments", {
+      method: "POST",
+      body: JSON.stringify({ targetType: "ARTIFACT", targetId: "11111111-2222-4333-8444-555555555555", body: "Looks off", elementAnchor: { pageUrl: "https://compass.test/a", pagePath: "/a", elementSelector: "p", screenshotUrl } }),
+    }))
+
+    it("attaches a screenshot that Compass stored for this artifact in this workspace", async () => {
+      isStoredScreenshot.mockResolvedValue(true)
+      const response = await post(own)
+      expect(response.status).toBe(201)
+      expect(isStoredScreenshot).toHaveBeenCalledWith({ workspaceId: "workspace-1", artifactId: "11111111-2222-4333-8444-555555555555", screenshotUrl: own }, { tag: "storage" })
+      expect(createComment).toHaveBeenCalledWith(expect.objectContaining({ elementAnchor: expect.objectContaining({ screenshotUrl: own }) }))
+    })
+
+    it.each([
+      ["a tracking pixel on another host", "https://evil.example.com/tracker.png"],
+      ["a path that is not a stored file", own],
+    ])("rejects %s with a 400 and creates no comment", async (_name, value) => {
+      isStoredScreenshot.mockResolvedValue(false)
+      const response = await post(value)
+      expect(response.status).toBe(400)
+      expect((await response.json()).error).toMatch(/screenshotUrl/)
+      expect(createComment).not.toHaveBeenCalled()
+    })
+
+    it("treats an explicit null as no screenshot", async () => {
+      const response = await post(null)
+      expect(response.status).toBe(201)
+      expect(isStoredScreenshot).not.toHaveBeenCalled()
+      expect(createComment.mock.calls[0][0].elementAnchor).not.toHaveProperty("screenshotUrl")
+    })
   })
 
   it("forwards a slide index and rejects a malformed one", async () => {
