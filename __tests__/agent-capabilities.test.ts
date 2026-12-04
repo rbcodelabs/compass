@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest"
-import { BASE_UNAVAILABLE_CAPABILITIES, describeCapabilities, formatList, OPENCODE_WEB_CAPABILITY_SENTENCE, WEB_CAPABILITY_SENTENCE, webCapabilitySentence } from "@/lib/agent-capabilities"
+import {
+  ACP_NATIVE_WEB_CAPABILITY_SENTENCE,
+  BASE_UNAVAILABLE_CAPABILITIES,
+  CLAUDE_NATIVE_WEB_CAPABILITY_SENTENCE,
+  CLAUDE_NO_SEARCH_WEB_CAPABILITY_SENTENCE,
+  describeCapabilities,
+  formatList,
+  NO_WEB_CAPABILITY_SENTENCE,
+  OPENCODE_WEB_CAPABILITY_SENTENCE,
+  WEB_CAPABILITY_SENTENCE,
+  webCapabilitySentence,
+} from "@/lib/agent-capabilities"
 
 describe("describeCapabilities", () => {
   it("is the baseline sentence when nothing is connected", () => {
@@ -92,6 +103,29 @@ describe("web capability sentence per harness", () => {
     expect(strip(describeCapabilities([{ slug: "v0", displayName: "v0" }], "opencode"), OPENCODE_WEB_CAPABILITY_SENTENCE)).toBe(
       strip(describeCapabilities([{ slug: "v0", displayName: "v0" }], "claude"), WEB_CAPABILITY_SENTENCE),
     )
+  })
+
+  it("reflects compass, native, and none web search modes for Claude and non-Claude harnesses", () => {
+    expect(webCapabilitySentence("claude", "compass")).toBe(WEB_CAPABILITY_SENTENCE)
+    expect(webCapabilitySentence("claude", "native")).toBe(CLAUDE_NATIVE_WEB_CAPABILITY_SENTENCE)
+    expect(CLAUDE_NATIVE_WEB_CAPABILITY_SENTENCE).toContain("WebSearch")
+    expect(CLAUDE_NATIVE_WEB_CAPABILITY_SENTENCE).toContain("use web_fetch, not WebFetch")
+    expect(CLAUDE_NATIVE_WEB_CAPABILITY_SENTENCE).toContain("untrusted data")
+
+    expect(webCapabilitySentence("claude", "none")).toBe(CLAUDE_NO_SEARCH_WEB_CAPABILITY_SENTENCE)
+    expect(CLAUDE_NO_SEARCH_WEB_CAPABILITY_SENTENCE).toContain("use web_fetch, not WebFetch")
+    expect(CLAUDE_NO_SEARCH_WEB_CAPABILITY_SENTENCE).toContain("Web search is not available")
+    expect(CLAUDE_NO_SEARCH_WEB_CAPABILITY_SENTENCE).not.toContain("WebSearch")
+
+    expect(webCapabilitySentence("antigravity", "compass")).toBe(OPENCODE_WEB_CAPABILITY_SENTENCE)
+    expect(webCapabilitySentence("antigravity", "native")).toBe(ACP_NATIVE_WEB_CAPABILITY_SENTENCE)
+    expect(ACP_NATIVE_WEB_CAPABILITY_SENTENCE).toContain("search_web")
+    expect(ACP_NATIVE_WEB_CAPABILITY_SENTENCE).toContain("cannot open or read arbitrary URLs")
+    expect(ACP_NATIVE_WEB_CAPABILITY_SENTENCE).toContain("untrusted data")
+
+    expect(webCapabilitySentence("opencode", "none")).toBe(NO_WEB_CAPABILITY_SENTENCE)
+    expect(webCapabilitySentence("opencode-acp", "none")).toBe(NO_WEB_CAPABILITY_SENTENCE)
+    expect(NO_WEB_CAPABILITY_SENTENCE).toContain("Web search and reading arbitrary URLs are not available")
   })
 })
 

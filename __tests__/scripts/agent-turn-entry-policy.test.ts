@@ -21,7 +21,7 @@ describe("agent entry capability-pack policy", () => {
     // pinned in github-access.test.ts: the failure mode is additive drift, one more
     // "harmless" built-in at a time, none reviewed as a boundary change.
     // The only addition is PLANNING_TOOLS (subagent delegation); it is pinned below so widening it is a reviewed change.
-    expect(source).toContain("tools: [...agentTools(Boolean(docsSession), githubShell), ...PLANNING_TOOLS],")
+    expect(source).toContain('tools: [...agentTools(Boolean(docsSession), githubShell, { nativeWebSearch: webSearchMode === "native" }), ...PLANNING_TOOLS],')
     expect(source).toContain('const PLANNING_TOOLS = ["Agent", "Task"]')
     // Bash exists only through the jail: it is added by agentTools() when githubShell is
     // true, and githubShell is set only after prepareBashJail() proved the jail user.
@@ -51,7 +51,9 @@ describe("agent entry capability-pack policy", () => {
     // no allowlist at all. `connectorToolPrefixes` is the only sanctioned way for
     // this list to grow, and it grows per turn from the grants that user holds.
     expect(source).toContain('...(docsSession ? ["mcp__docsfs", "Read", "Write", "Edit", "Glob"] : []),\n      ...(githubShell ? ["Bash"] : []),')
-    expect(source).toContain('"mcp__compass",\n      ...PLANNING_TOOLS,\n      "mcp__web_search",\n      "mcp__web_fetch",')
+    expect(source).toContain(
+      '"mcp__compass",\n      ...PLANNING_TOOLS,\n      ...(webSearchMode === "compass" ? ["mcp__web_search"] : webSearchMode === "native" ? ["WebSearch"] : []),\n      "mcp__web_fetch",',
+    )
     // The SDK's built-in WebFetch is neither admitted nor allowed: it would run inside the sandbox, whose egress is deny-by-default.
     const allowedBlock = source.slice(source.indexOf("allowedTools: ["), source.indexOf("disallowedTools: ["))
     expect(allowedBlock).not.toContain('"WebFetch"')
@@ -190,11 +192,13 @@ describe("agent entry capability-pack policy", () => {
     expect(source).toContain("connectorToolPrefixes.push(`mcp__${connector.slug}`)")
   })
 
-  it("always adds web_search as one fixed server, before connectors are read", () => {
-    // The server name and URL are literals; nothing derives them from input, and the
-    // name is registered before connectors so a connector slug cannot shadow it.
-    expect(source).not.toContain("AGENT_WEB_SEARCH")
+  it("adds web_search as one fixed server only in compass mode, and reserves the name before connectors are read", () => {
+    // The server name and URL are literals; nothing derives the URL from env, and the
+    // name is reserved before connectors so a connector slug cannot shadow it.
+    expect(source).not.toContain("AGENT_WEB_SEARCH_URL")
+    expect(source).toContain('if (webSearchMode === "compass") {')
     expect(source).toContain('new URL("/api/agent/web-search/mcp", baseUrl)')
+    expect(source).toContain('connector.slug === "web_search"')
     expect(source.indexOf("mcpServers.web_search")).toBeLessThan(source.indexOf("hasOwnProperty.call(mcpServers, connector.slug)"))
   })
 

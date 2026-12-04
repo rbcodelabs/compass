@@ -446,5 +446,6 @@ export const WEB_FETCH_TOOL_MATCHER = "mcp__web_fetch__.*"
 // The Compass-hosted search server is registered as `web_search` and exposes one tool,
 // `web_search`, so the model-facing name is `mcp__web_search__web_search`. A hook matcher made
 // only of [A-Za-z0-9_|] is an EXACT tool name, so the bare server prefix never matched anything;
-// the `.*` makes it a regex that covers every tool on that server.
-export const WEB_SEARCH_MATCHER = "mcp__web_search__.*"
+// the `.*` makes it a regex that covers every tool on that server, plus the native `WebSearch`
+// tool when AGENT_WEB_SEARCH_MODE=native (subscription fallback).
+export const WEB_SEARCH_MATCHER = "mcp__web_search__.*|WebSearch"

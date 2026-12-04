@@ -34,6 +34,7 @@ import {
   parseConnectors,
   unpackAcpSession,
   WEB_SEARCH_MCP_KEY,
+  webSearchModeFromEnv,
   type AcpPermissionRequestLike,
   type AcpProfileId,
   type AcpSessionUpdateLike,
@@ -199,10 +200,19 @@ async function main(): Promise<void> {
   const stateDir = process.env.AGENT_ACP_STATE_DIR?.trim() || (profile === "antigravity" ? "/vercel/sandbox/.acp-home" : "/vercel/sandbox/.acp-state")
   const gatewayApiKey = profile === "opencode-acp" ? process.env.AI_GATEWAY_API_KEY?.trim() || undefined : undefined
 
+  const webSearchMode = webSearchModeFromEnv(process.env)
+  const allowNativeWebSearch = webSearchMode === "native"
   const connectors = parseConnectors(process.env.AGENT_MCP_CONNECTORS, note)
   const connectorSlugs = connectors.map((c) => c.slug)
-  const allowedMcpServers = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, ...connectorSlugs]
-  const webSearchUrl = process.env.AGENT_WEB_SEARCH_URL?.trim() || `${baseUrl.replace(/\/+$/, "")}/api/agent/web-search/mcp`
+  const allowedMcpServers = [
+    COMPASS_MCP_KEY,
+    ...(webSearchMode === "compass" ? [WEB_SEARCH_MCP_KEY] : []),
+    ...connectorSlugs,
+  ]
+  const webSearchUrl =
+    webSearchMode === "compass"
+      ? process.env.AGENT_WEB_SEARCH_URL?.trim() || `${baseUrl.replace(/\/+$/, "")}/api/agent/web-search/mcp`
+      : undefined
 
   const runId = process.env.AGENT_RUN_ID
   const runToken = process.env.AGENT_RUN_TOKEN
@@ -269,7 +279,11 @@ async function main(): Promise<void> {
   const app = acp
     .client({ name: "compass" })
     .onRequest(acp.CLIENT_METHODS.session_request_permission, ({ params }) =>
-      evaluateAcpPermission(params as AcpPermissionRequestLike, { sandboxClass, allowedMcpServers }),
+      evaluateAcpPermission(params as AcpPermissionRequestLike, {
+        sandboxClass,
+        allowedMcpServers,
+        allowNativeWebSearch,
+      }),
     )
     .onNotification(acp.CLIENT_METHODS.session_update, ({ params }) => {
       if (replayingHistory) return

@@ -22,6 +22,18 @@ const SESSION_FORMAT = "compass-acp-session-v1"
 
 export type AcpProfileId = "antigravity" | "opencode-acp"
 
+export type AgentWebSearchMode = "compass" | "native" | "none"
+
+/**
+ * Web search mode handed down by the host (AGENT_WEB_SEARCH_MODE).
+ * Defaults to "compass" when unset or unrecognized so direct/legacy callers keep existing behavior.
+ */
+export function webSearchModeFromEnv(env: Record<string, string | undefined>): AgentWebSearchMode {
+  const raw = env.AGENT_WEB_SEARCH_MODE?.trim().toLowerCase()
+  if (raw === "native" || raw === "none" || raw === "compass") return raw
+  return "compass"
+}
+
 export type ConnectorRef = { slug: string; displayName: string; guidance?: string }
 
 export type AcpMcpServerHttp = {
@@ -214,20 +226,41 @@ function selectPermissionOption(options: readonly AcpPermissionOptionLike[] | un
 const DEVELOPER_ALLOWED_KINDS = new Set(["read", "edit", "delete", "move", "search", "execute", "fetch", "think", "other"])
 
 /**
+ * Explicit native web search tool names allowed in STANDARD sandboxes when the host enables
+ * native web search fallback (`AGENT_WEB_SEARCH_MODE=native`). Broad `kind === "search"` is
+ * deliberately NEVER allowed here because local filesystem search tools (`grep`, `glob`,
+ * `find_by_name`, `ripgrep`) also report `kind: "search"`.
+ */
+const NATIVE_WEB_SEARCH_TOOLS = new Set(["search_web", "web_search"])
+
+function isNativeWebSearchTool(rawName: string): boolean {
+  return NATIVE_WEB_SEARCH_TOOLS.has(rawName.toLowerCase())
+}
+
+/**
  * Enforces Compass's STANDARD vs DEVELOPER sandbox boundaries directly in the ACP
  * `session/request_permission` handler (so `--dangerously-skip-permissions` is never needed).
  *
  * - STANDARD: allows only tools belonging to `allowedMcpServers` (Compass MCP, `web_search`,
- *   connected third-party MCP gateways). Denies local shell, filesystem, and unknown tools.
+ *   connected third-party MCP gateways), plus explicit native web search tools (`search_web` /
+ *   `web_search`) when `allowNativeWebSearch` is true. Denies local shell, filesystem (including
+ *   local `kind: "search"` tools like `grep`/`glob`/`find_by_name`), and unknown tools.
  * - DEVELOPER: allows all `allowedMcpServers` tools plus workspace/terminal tool kinds.
  */
 export function evaluateAcpPermission(
   request: AcpPermissionRequestLike,
-  policy: { sandboxClass: "STANDARD" | "DEVELOPER"; allowedMcpServers: readonly string[] },
+  policy: {
+    sandboxClass: "STANDARD" | "DEVELOPER"
+    allowedMcpServers: readonly string[]
+    allowNativeWebSearch?: boolean
+  },
 ): AcpPermissionOutcome {
   const rawName = extractRawToolName(request.toolCall?.name, request.toolCall?.title)
   const normalized = normalizeAcpToolName(rawName, policy.allowedMcpServers)
   if (isAllowedMcpTool(normalized, policy.allowedMcpServers)) {
+    return selectPermissionOption(request.options, true)
+  }
+  if (policy.allowNativeWebSearch && isNativeWebSearchTool(rawName)) {
     return selectPermissionOption(request.options, true)
   }
   if (policy.sandboxClass === "DEVELOPER") {

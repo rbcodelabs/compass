@@ -52,11 +52,24 @@ export function githubAccessFromEnv(env: Env, docsRoot: string | undefined): Git
   return { enabled: true, repos }
 }
 
+export type AgentWebSearchMode = "compass" | "native" | "none"
+
+/**
+ * Web search mode handed down by the host (AGENT_WEB_SEARCH_MODE).
+ * Defaults to "compass" when unset or unrecognized so direct/legacy callers keep existing behavior.
+ */
+export function webSearchModeFromEnv(env: Env): AgentWebSearchMode {
+  const raw = env.AGENT_WEB_SEARCH_MODE?.trim().toLowerCase()
+  if (raw === "native" || raw === "none" || raw === "compass") return raw
+  return "compass"
+}
+
 /** The SDK `tools` list: the real gate on what the agent may call (allowedTools gates nothing under bypassPermissions). */
-export function agentTools(docs: boolean, shell: boolean): string[] {
-  // No web built-in: reading a URL is the Compass-hosted web_fetch MCP tool, which runs outside the sandbox.
-  if (!docs) return []
-  return shell ? ["Read", "Write", "Edit", "Glob", "Bash"] : ["Read", "Write", "Edit", "Glob"]
+export function agentTools(docs: boolean, shell: boolean, opts?: { nativeWebSearch?: boolean }): string[] {
+  // No WebFetch built-in: reading a URL is always the Compass-hosted web_fetch MCP tool, which runs outside the sandbox.
+  // Native WebSearch is admitted only when the host explicitly selected AGENT_WEB_SEARCH_MODE=native (subscription fallback).
+  const tools = !docs ? [] : shell ? ["Read", "Write", "Edit", "Glob", "Bash"] : ["Read", "Write", "Edit", "Glob"]
+  return opts?.nativeWebSearch ? [...tools, "WebSearch"] : tools
 }
 
 /** The Bash guard matcher: exactly the Bash tool. */
