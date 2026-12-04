@@ -1,0 +1,177 @@
+name: Publish self-host image
+
+# Builds deploy/selfhost/Dockerfile (linux/amd64) and pushes to GHCR only after
+# all main CI workflows pass on the exact commit SHA (or via manual dispatch).
+# Pushes immutable digest + :sha-<sha12> + :main with migration/env fingerprints
+# so the homelab auto-upgrade timer can pause on schema or required-env changes.
+
+on:
+  workflow_run:
+    workflows:
+      - "UI system"
+      - "Integration tests"
+      - "Secret scan"
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref or SHA on main to build (defaults to main)"
+        required: false
+        default: "main"
+
+concurrency:
+  group: publish-selfhost-image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+  actions: read
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Resolve target ref
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            echo "ref=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ inputs.ref || 'main' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+
+      - name: Compute image metadata and fingerprints
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          sha12="${sha:0:12}"
+          repo="$(printf '%s' "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+
+          # Deterministic fingerprint of prisma/migrations (paths + contents)
+          if [ -d prisma/migrations ]; then
+            migrations_sha256="$(find prisma/migrations -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | awk '{print $1}')"
+          else
+            migrations_sha256="none"
+          fi
+
+          # Required homelab env keys (non-commented keys in app.conf.env.example + core app.env keys)
+          required_env_keys="$(
+            {
+              grep -E '^[A-Z][A-Z0-9_]*=' deploy/selfhost/homelab/app.conf.env.example | cut -d= -f1
+              printf '%s\n' AUTH_SECRET MIGRATION_SECRET DATABASE_URL DATABASE_MIGRATION_URL
+            } | LC_ALL=C sort -u | paste -sd, -
+          )"
+
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "sha12=$sha12" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$repo" >> "$GITHUB_OUTPUT"
+          echo "migrations_sha256=$migrations_sha256" >> "$GITHUB_OUTPUT"
+          echo "required_env_keys=$required_env_keys" >> "$GITHUB_OUTPUT"
+
+      - name: Verify all required CI workflows passed on this exact SHA
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="${{ steps.meta.outputs.sha }}"
+          required=("UI system" "Integration tests" "Secret scan")
+          runs_json="$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${sha}&per_page=100")"
+
+          missing=0
+          for wf in "${required[@]}"; do
+            conclusion="$(printf '%s' "$runs_json" | jq -r --arg wf "$wf" '
+              [.workflow_runs[] | select(.name == $wf and .head_branch == "main")]
+              | sort_by(.created_at) | last | .conclusion // "pending"
+            ')"
+            echo "CI gate [$wf] @ ${sha:0:12}: $conclusion"
+            if [ "$conclusion" != "success" ]; then
+              missing=1
+            fi
+          done
+
+          if [ "$missing" -ne 0 ]; then
+            echo "Not all required main CI workflows have succeeded on $sha yet; skipping publish."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        if: steps.gate.outputs.should_publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check if sha tag is already published
+        id: exists
+        if: steps.gate.outputs.should_publish == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha12 }}"
+          if docker manifest inspect "$tag" >/dev/null 2>&1; then
+            echo "Image $tag already published; skipping duplicate build."
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+        if: steps.gate.outputs.should_publish == 'true' && steps.exists.outputs.already_published == 'false'
+
+      - name: Build and push self-host image
+        id: build
+        if: steps.gate.outputs.should_publish == 'true' && steps.exists.outputs.already_published == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/selfhost/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}:main
+            ${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha12 }}
+          labels: |
+            compass.git-sha=${{ steps.meta.outputs.sha }}
+            compass.migrations-sha256=${{ steps.meta.outputs.migrations_sha256 }}
+            compass.required-env-keys=${{ steps.meta.outputs.required_env_keys }}
+            purpose=compass-selfhost
+            org.opencontainers.image.revision=${{ steps.meta.outputs.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Record published digest in job summary
+        if: steps.gate.outputs.should_publish == 'true' && steps.exists.outputs.already_published == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### Published Self-Host Image"
+            echo "- **Commit:** \`${{ steps.meta.outputs.sha }}\`"
+            echo "- **Pinned digest:** \`${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}\`"
+            echo "- **Tags:** \`${{ steps.meta.outputs.image }}:main\`, \`${{ steps.meta.outputs.image }}:sha-${{ steps.meta.outputs.sha12 }}\`"
+            echo "- **Migrations SHA-256:** \`${{ steps.meta.outputs.migrations_sha256 }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

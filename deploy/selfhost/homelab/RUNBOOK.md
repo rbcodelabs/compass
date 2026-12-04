@@ -127,6 +127,26 @@ The build tree is a checkout of `main` (this directory is part of it). Before up
 3. **Verify:** `bin/health.sh`; the app's `/api/health` and `/login` on its real URL; `bin/e2e-turn.sh` (plain reply) and `bin/e2e-turn.sh --expect opportunit "<a prompt that calls list_opportunities>"` (`e2e-turn.sh` archives the test conversation via the app API and removes its labeled sandbox container on exit, including on failure; pass `--keep` to keep both for debugging); restart the app and the sandbox service; `bin/rebuild-golden.sh status` (rebuild only if it says stale; needs >= 6 GB free).
 4. **Rollback:** `bin/rollback.sh` swaps `current` and `previous` and restarts. If a migration ran that the old build cannot read, also `bin/restore-db.sh --replace <pre-upgrade dump>`.
 
+## Auto-upgrade from GHCR
+
+GitHub Actions (`.github/workflows/publish-selfhost-image.yml`) builds and pushes `ghcr.io/rbcodelabs/compass:main` and `:sha-<sha12>` (linux/amd64, pinned by digest) only after `UI system`, `Integration tests`, and `Secret scan` all succeed on `main` (or via manual `workflow_dispatch`).
+
+**One-time host setup:**
+1. Refresh host scripts and units: run `deploy/selfhost/homelab/bin/install.sh` (installs `bin/auto-upgrade.sh`, `sandbox-client/`, `state/`, and `compass-auto-upgrade.{service,timer}`).
+2. **Registry auth:** `rbcodelabs/compass` is public, so no GHCR read token is needed while the GHCR package visibility is public. If the package is kept private, retrieve a read-only `read:packages` token via 1Password / the `request_secret` flow and run `podman login ghcr.io -u <github-username>` on the host (never commit tokens to the repo, logs, or run notes).
+3. Bootstrap the first digest-pinned image manually so the running image carries the migration/env fingerprint labels: `bin/upgrade.sh --image ghcr.io/rbcodelabs/compass:main`.
+4. Enable the 15-minute polling timer:
+   ```
+   systemctl --user enable --now compass-auto-upgrade.timer
+   ```
+
+**Guardrails & operations:**
+- **Single-flight & backoff:** `auto-upgrade.sh` holds an `flock` on `~/compass-lan-test/state/auto-upgrade.lock` and records failed SHAs in `state/last-failed-sha` so a broken image will not retry-loop (remove that file to retry the same SHA).
+- **Active agent turns:** Defers to the next tick if any sandbox container is running in `~/compass-lan-test/sbx/root`.
+- **Disk & backups:** Enforces the `>= 8 GB` free-disk preflight before pulling/upgrading, always runs `bin/backup-db.sh` (`pg_dump`) first, keeps `:previous` pinned (`pin-previous.sh`), auto-rolls back via `wait-healthy.sh`, and never rebuilds the agent golden image automatically.
+- **Pause on migrations or new required env vars:** If `prisma/migrations` changed since the running image or a required env key is missing from `app.conf.env` / `app.env` / `secrets.env`, `auto-upgrade.sh` **pauses** (writes `~/compass-lan-test/state/paused-upgrade.txt`, logs loudly, and optionally invokes `COMPASS_NOTIFY_CMD` from `~/compass-lan-test/auto-upgrade.env`) instead of auto-applying migrations. Review the diff and run the printed `bin/upgrade.sh --image <digest>` command manually.
+- **Logs / pause / revert:** `journalctl --user -u compass-auto-upgrade -f`; stop with `systemctl --user disable --now compass-auto-upgrade.timer`; roll back with `bin/rollback.sh`.
+
 ## Troubleshooting
 
 - Agent turn fails with `Agent request could not start` and the app log says `Capability pack artifact not found`: the artifacts directory is missing or empty (see Layout). Check the `/tmp/compass-artifacts` mount in the app unit, then reinstall the pack from the capability-pack settings.
