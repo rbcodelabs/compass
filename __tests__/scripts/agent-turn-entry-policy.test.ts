@@ -87,12 +87,16 @@ describe("agent entry capability-pack policy", () => {
   it("ADR 0019: confines the file tools with a PreToolUse path guard and keeps run credentials out of the CLI's environment", () => {
     // Without the hook, `Read /proc/self/environ` returns every secret in this process.
     expect(source).toContain('from "./docs-path-guard.ts"')
-    // Same guard and matcher; the only grant beyond the docs root is READ-ONLY roots (repo workdir for a shell turn,
-    // plus the sibling uploads dir the host drops attached files into). Never a writable root.
-    expect(source).toContain("{ matcher: DOCS_GUARDED_TOOLS_MATCHER, hooks: [createDocsPreToolUseHook(docsRoot, { readOnlyRoots: [...(githubShell ? [REPOS_DIR] : []), resolvePath(docsRoot, \"..\", \"uploads\")] })] }")
+    // Same guard and matcher; the only grants beyond the docs root are READ-ONLY roots (repo workdir for a shell turn,
+    // plus the sibling uploads dir the host drops attached files into) and Read-only background task output files under the
+    // private 0700 CLI temp root (shell turns only). Never a writable root.
+    expect(source).toMatch(
+      /\{\s*matcher: DOCS_GUARDED_TOOLS_MATCHER,\s*hooks: \[\s*createDocsPreToolUseHook\(docsRoot, \{\s*readOnlyRoots: \[\.\.\.\(githubShell \? \[REPOS_DIR\] : \[\]\), resolvePath\(docsRoot, "\.\.", "uploads"\)\],\s*(?:\/\/[^\n]*\n\s*)*taskOutputRoot: githubShell \? taskOutputRoot : undefined,\s*\}\),\s*\],\s*\}/,
+    )
+    expect(source).toContain("taskOutputRoot = prepareTaskOutputRoot(resolveTaskOutputRoot(process.env))")
     expect(source).toContain("env: scrubbedAgentEnv(process.env, { github: githubShell, npm: githubShell && process.env.AGENT_SANDBOX_CLASS === \"DEVELOPER\" }),")
     // The path guard and the Bash hook are registered exactly when the file tools are.
-    expect(source).toMatch(/\.\.\.\(docsSession && docsRoot\s*\?\s*\[\s*(\/\/[^\n]*\n\s*)*\{ matcher: DOCS_GUARDED_TOOLS_MATCHER/)
+    expect(source).toMatch(/\.\.\.\(docsSession && docsRoot\s*\?\s*\[\s*(\/\/[^\n]*\n\s*)*\{\s*matcher: DOCS_GUARDED_TOOLS_MATCHER/)
   })
 
   it("installs the web_fetch URL guard on every run, including one with no materialized docs tree", () => {

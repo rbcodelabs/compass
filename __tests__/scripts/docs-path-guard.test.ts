@@ -10,7 +10,7 @@
  * back as "Blocked: file_path is outside the docs directory" (see the PR notes).
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import {
@@ -24,6 +24,8 @@ import {
   createWebFetchPreToolUseHook,
   extractUrls,
   normalizeFetchUrl,
+  prepareTaskOutputRoot,
+  resolveTaskOutputRoot,
   scrubbedAgentEnv,
   WEB_FETCH_TOOL_MATCHER,
   WEB_SEARCH_MATCHER,
@@ -567,5 +569,130 @@ describe("Compass-hosted web_fetch is gated by the same exact-URL allowlist", ()
   it("names the tool the model should use in its refusal", async () => {
     const out = (await createWebFetchPreToolUseHook(createAllowedUrls(""))({ tool_input: { url: "https://x.example/" } })) as { hookSpecificOutput: { permissionDecisionReason: string } }
     expect(out.hookSpecificOutput.permissionDecisionReason).toMatch(/web_fetch only opens URLs the user gave you or that web_search returned/)
+  })
+})
+
+describe("background task output files", () => {
+  let cliTmp: string
+  let tasksDir: string
+  let taskFile: string
+  beforeAll(() => {
+    cliTmp = prepareTaskOutputRoot(path.join(base, "tmp", "claude-1000"))!
+    expect(cliTmp).toBeDefined()
+    tasksDir = path.join(cliTmp, "-vercel-sandbox-docs", "79df7774-10f2-4519-89c2-da9a9714bc51", "tasks")
+    mkdirSync(tasksDir, { recursive: true })
+    taskFile = path.join(tasksDir, "b0si7hhzp.output")
+    writeFileSync(taskFile, "out\n")
+    writeFileSync(path.join(cliTmp, "secret.txt"), "not a task output")
+    writeFileSync(path.join(tasksDir, "secret.txt"), "wrong extension")
+    writeFileSync(path.join(tasksDir, ".output"), "empty id")
+    writeFileSync(path.join(tasksDir, "a.b.output"), "dot in id")
+    mkdirSync(path.join(tasksDir, "dir.output"))
+    symlinkSync("/etc/passwd", path.join(tasksDir, "link-out.output"))
+    symlinkSync(taskFile, path.join(tasksDir, "link-in.output"))
+    symlinkSync(path.join(outside, "missing.output"), path.join(tasksDir, "dangling.output"))
+    symlinkSync(path.dirname(tasksDir), path.join(cliTmp, "symlink-session"))
+  })
+
+  const read = (file: string, tool = "Read") => checkDocsToolUse(tool, { file_path: file }, root, { taskOutputRoot: cliTmp })
+
+  it("lets Read open an existing regular task output file under the private CLI root", () => {
+    expect(read(taskFile)).toEqual({ allowed: true })
+  })
+
+  it("does not open other files, wrong shapes/extensions, other tools, or dot-dot/relative paths", () => {
+    expect(read(path.join(cliTmp, "secret.txt")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "secret.txt")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, ".output")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "a.b.output")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "dir.output")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "missing.output")).allowed).toBe(false)
+    expect(read(path.join(path.dirname(tasksDir), "TASKS", "b0si7hhzp.output")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "b0si7hhzp.OUTPUT")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "..", "..", "secret.txt")).allowed).toBe(false)
+    expect(read(`${tasksDir}/../tasks/b0si7hhzp.output`).allowed).toBe(false)
+    expect(read(path.relative(root, taskFile)).allowed).toBe(false)
+    for (const tool of ["Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep"]) {
+      expect(read(taskFile, tool).allowed, tool).toBe(false)
+    }
+  })
+
+  it("rejects symlinks (escaping, internal, dangling, or intermediate directory)", () => {
+    expect(read(path.join(tasksDir, "link-out.output")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "link-in.output")).allowed).toBe(false)
+    expect(read(path.join(tasksDir, "dangling.output")).allowed).toBe(false)
+    expect(read(path.join(cliTmp, "symlink-session", "tasks", "b0si7hhzp.output")).allowed).toBe(false)
+  })
+
+  it("enforces rawValueProblem, docsRoot availability, and all PATH_FIELDS", () => {
+    for (const bad of [
+      ` ${taskFile}`,
+      `${taskFile} `,
+      `${taskFile}\n`,
+      `\ufeff${taskFile}`,
+      `${taskFile}\u0000`,
+      path.join(cliTmp, "$VAR", "tasks", "b0si7hhzp.output"),
+      path.join(cliTmp, "%VAR%", "tasks", "b0si7hhzp.output"),
+      `"${taskFile}"`,
+      `file://${taskFile}`,
+    ]) {
+      expect(read(bad).allowed, JSON.stringify(bad)).toBe(false)
+    }
+    // Fail closed if docsRoot itself is unavailable.
+    expect(checkDocsToolUse("Read", { file_path: taskFile }, path.join(base, "missing-root"), { taskOutputRoot: cliTmp }).allowed).toBe(false)
+    // Smuggled secondary path fields must still be checked and denied.
+    expect(checkDocsToolUse("Read", { file_path: taskFile, path: "/proc/self/environ" }, root, { taskOutputRoot: cliTmp }).allowed).toBe(false)
+    expect(checkDocsToolUse("Read", { file_path: taskFile, notebook_path: "/etc/passwd" }, root, { taskOutputRoot: cliTmp }).allowed).toBe(false)
+    // Only `file_path` (not `path`) is eligible for task output files.
+    expect(checkDocsToolUse("Read", { path: taskFile }, root, { taskOutputRoot: cliTmp }).allowed).toBe(false)
+  })
+
+  it("rejects a group-writable or world-writable taskOutputRoot (TOCTOU symlink-race defense)", () => {
+    const looseRoot = path.join(base, "tmp", "claude-loose")
+    const looseTasks = path.join(looseRoot, "proj", "sess", "tasks")
+    mkdirSync(looseTasks, { recursive: true })
+    const looseFile = path.join(looseTasks, "abc.output")
+    writeFileSync(looseFile, "out\n")
+    chmodSync(looseRoot, 0o775)
+    expect(checkDocsToolUse("Read", { file_path: looseFile }, root, { taskOutputRoot: looseRoot }).allowed).toBe(false)
+    chmodSync(looseRoot, 0o777)
+    expect(checkDocsToolUse("Read", { file_path: looseFile }, root, { taskOutputRoot: looseRoot }).allowed).toBe(false)
+    chmodSync(looseRoot, 0o700)
+    expect(checkDocsToolUse("Read", { file_path: looseFile }, root, { taskOutputRoot: looseRoot }).allowed).toBe(true)
+  })
+
+  it("does not match a tasks/ segment that belongs to taskOutputRoot itself", () => {
+    const tasksNamedRoot = prepareTaskOutputRoot(path.join(base, "tmp", "tasks"))!
+    const topLevelOutput = path.join(tasksNamedRoot, "abc.output")
+    writeFileSync(topLevelOutput, "not in a nested tasks dir\n")
+    expect(checkDocsToolUse("Read", { file_path: topLevelOutput }, root, { taskOutputRoot: tasksNamedRoot }).allowed).toBe(false)
+  })
+
+  it("grants nothing unless the turn configured the root", () => {
+    expect(checkDocsToolUse("Read", { file_path: taskFile }, root).allowed).toBe(false)
+  })
+
+  it("prepareTaskOutputRoot locks the directory to 0700 and fails closed on symlinks or files", () => {
+    const fresh = path.join(base, "tmp", "claude-fresh")
+    const prepared = prepareTaskOutputRoot(fresh)
+    expect(prepared).toBeDefined()
+    expect(statSync(prepared!).mode & 0o777).toBe(0o700)
+
+    const symRoot = path.join(base, "tmp", "claude-symlink")
+    symlinkSync(outside, symRoot)
+    expect(prepareTaskOutputRoot(symRoot)).toBeUndefined()
+
+    const fileRoot = path.join(base, "tmp", "claude-file")
+    writeFileSync(fileRoot, "not a dir")
+    expect(prepareTaskOutputRoot(fileRoot)).toBeUndefined()
+  })
+
+  it("resolveTaskOutputRoot validates CLAUDE_CODE_TMPDIR and falls back to os.tmpdir()", () => {
+    const fallback = path.join(tmpdir(), "claude-1000")
+    expect(resolveTaskOutputRoot({}, 1000)).toBe(fallback)
+    expect(resolveTaskOutputRoot({ CLAUDE_CODE_TMPDIR: "/custom/tmp" }, 1000)).toBe(path.join("/custom/tmp", "claude-1000"))
+    for (const bad of ["", "   ", "relative/tmp", "/tmp/../etc", "/proc/self", "/tmp/$HOME", "/tmp/a\nb"]) {
+      expect(resolveTaskOutputRoot({ CLAUDE_CODE_TMPDIR: bad }, 1000), JSON.stringify(bad)).toBe(fallback)
+    }
   })
 })
