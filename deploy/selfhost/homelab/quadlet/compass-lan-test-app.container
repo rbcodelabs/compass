@@ -25,6 +25,8 @@ Environment=CONTAINER_HOST=unix:///run/podman-sbx/podman.sock
 Volume=%h/compass-lan-test/healthcheck.js:/healthcheck.js:ro
 # Local artifact storage (capability packs, agent sessions, import assets) must survive container recreation.
 Volume=%h/compass-lan-test/artifacts:/tmp/compass-artifacts
+# Homelab ACP harness subscription credentials (mode 700 on host, seeded per turn into Docker sandboxes; never baked into images).
+Volume=%h/compass-lan-test/harness-auth:/var/lib/compass-harness-auth
 LogDriver=journald
 HealthCmd=node /healthcheck.js
 HealthInterval=30s

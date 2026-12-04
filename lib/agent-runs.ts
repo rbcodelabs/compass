@@ -961,7 +961,22 @@ export async function finalizeAgentRun({
 
   // Persistent stops go through the sweeper's durable owner. This also covers
   // terminal callbacks that win before the launch has released its reservation.
+  // Best-effort atomic OAuth refresh sync-back for Docker ACP sandboxes before pausing/stopping.
   const sandboxName = run.sandboxName ?? agentRunSandboxName(runId)
+  if (sandboxProviderId() === "docker") {
+    try {
+      const { isAcpHarness, resolveAgentHarness } = await import("@/lib/agent-harness")
+      const harness = resolveAgentHarness(process.env.AGENT_HARNESS)
+      if (isAcpHarness(harness)) {
+        const { getSandboxProvider } = await import("@/lib/sandbox-provider-select")
+        const { syncRefreshedAcpAuthFromSandbox } = await import("@/lib/agent-acp-auth")
+        const sandbox = await getSandboxProvider().getByName(sandboxName, { resume: false })
+        await syncRefreshedAcpAuthFromSandbox({ sandbox, harness })
+      }
+    } catch {
+      /* best-effort: never block run finalization */
+    }
+  }
   if (isConversationSandboxName(sandboxName)) return { finalized: true as const, status }
   try {
     await effects.stopSandbox(sandboxName)
