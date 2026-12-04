@@ -556,7 +556,7 @@ describe("multi-harness resolution on task assignment", () => {
     )
     expect(outcome.status).toBe("started")
     expect(launch).toHaveBeenCalledTimes(1)
-    expect(launch.mock.calls[0]![0]).toMatchObject({ harness: "claude" })
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ harness: "claude" }))
   })
 
   it("fails closed with HARNESS_DISABLED when the model's harness is not enabled, creating no run", async () => {

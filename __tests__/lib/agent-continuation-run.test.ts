@@ -219,10 +219,12 @@ describe("startConversationContinuationRun multi-harness resolution", () => {
     expect(mocks.resolveWorkspaceAgentModel).toHaveBeenCalledWith(prisma, "ws-1", homelabEnv)
     expect(mocks.resolveAcpHarnessAuth).not.toHaveBeenCalled()
     expect(launch).toHaveBeenCalledTimes(1)
-    expect(launch.mock.calls[0]![0]).toMatchObject({
-      harness: "claude",
-      agent: expect.objectContaining({ id: "agent-claude", model: "claude-sonnet-5" }),
-    })
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        harness: "claude",
+        agent: expect.objectContaining({ id: "agent-claude", model: "claude-sonnet-5" }),
+      }),
+    )
   })
 
   it("preserves a per-chat Claude model override on built-in continuations while AGENT_HARNESS=antigravity", async () => {
@@ -253,10 +255,12 @@ describe("startConversationContinuationRun multi-harness resolution", () => {
 
     expect(outcome).toEqual({ status: "started", runId: "run-cont-1", conversationId: "conv-1" })
     expect(launch).toHaveBeenCalledTimes(1)
-    expect(launch.mock.calls[0]![0]).toMatchObject({
-      harness: "claude",
-      modelOverride: "claude-sonnet-5",
-    })
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        harness: "claude",
+        modelOverride: "claude-sonnet-5",
+      }),
+    )
     expect(mocks.createAgentRun).toHaveBeenCalledWith(
       expect.objectContaining({ model: "claude-sonnet-5" }),
     )
@@ -404,9 +408,11 @@ describe("startConversationContinuationRun multi-harness resolution", () => {
 
     expect(result).toEqual({ started: true, pending: 1 })
     expect(launch).toHaveBeenCalledTimes(1)
-    expect(launch.mock.calls[0]![0]).toMatchObject({
-      harness: "claude",
-      modelOverride: "claude-sonnet-5",
-    })
+    expect(launch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        harness: "claude",
+        modelOverride: "claude-sonnet-5",
+      }),
+    )
   })
 })
