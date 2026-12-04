@@ -294,4 +294,34 @@ describe("launchQueuedAgentRun", () => {
     m.finalize.mockRejectedValue(new Error("db down"))
     await expect(launchQueuedAgentRun(context())).resolves.toEqual({ started: false })
   })
+
+  it("finalizes the run FAILED with captured stderr when the detached command exits immediately during startup", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      m.runCommand.mockResolvedValueOnce({
+        cmdId: "cmd-1",
+        exitCode: 1,
+        wait: vi.fn().mockResolvedValue({ exitCode: 1 }),
+        async *logs() {
+          yield { stream: "stderr", data: "SyntaxError: Unexpected token in entry.ts\n" }
+        },
+      })
+
+      await expect(launchQueuedAgentRun(context())).resolves.toEqual({ started: true })
+      expect(m.started).toHaveBeenCalledWith(expect.objectContaining({ runId: "run-1", apiKeyId: "key-1" }))
+
+      await vi.waitFor(() => {
+        expect(m.finalize).toHaveBeenCalledWith(
+          expect.objectContaining({
+            runId: "run-1",
+            status: "FAILED",
+            errorCode: "RUN_START_FAILED",
+            error: expect.stringContaining("SyntaxError: Unexpected token in entry.ts"),
+          }),
+        )
+      })
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

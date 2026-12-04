@@ -34,7 +34,7 @@
 // session itself (401 otherwise).
 
 import { randomUUID } from "node:crypto"
-import { NextRequest } from "next/server"
+import { NextRequest, after } from "next/server"
 import { auth } from "@/auth"
 import getPrisma from "@/lib/db"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
@@ -109,6 +109,7 @@ import {
 } from "@/lib/agent-runs"
 import { buildResumePrompt, commitAgentSession, isSessionUuid, planAgentSession } from "@/lib/agent-session"
 import { BoundedStderr } from "@/lib/agent-sandbox-stderr"
+import { watchDetachedRunStartup } from "@/lib/agent-run-bootstrap-watch"
 import { buildAgentEnv, readEntryModules, readEntryScript, RUN_INFRA_GRACE_MS, workspaceFraming } from "@/lib/agent-run-sandbox"
 import { shouldStartRunChannel, startRunChannel } from "@/lib/agent-run-channel-runtime"
 import { authorColumn, loadConversationAttribution, type ConversationAttribution } from "@/lib/agent-attribution"
@@ -915,7 +916,7 @@ export async function POST(request: NextRequest) {
       }
       // Never awaited, by design. `timeoutMs` is enforced sandbox-side, so the
       // command is bounded whether or not anyone is listening.
-      await sandbox.runCommand({
+      const command = await sandbox.runCommand({
         cmd: "node",
         args: ["entry.ts"],
         env: buildAgentEnv({
@@ -953,6 +954,18 @@ export async function POST(request: NextRequest) {
       // QUEUED → RUNNING only now: before this, there was nothing to revoke or
       // stop, and a run that dies short of here is collected off `statusChangedAt`.
       await markAgentRunStarted({ prisma, runId: run.id, apiKeyId, sandboxName: runSandboxName })
+      const watchStartup = () =>
+        watchDetachedRunStartup({ prisma, runId: run.id, command }).catch((watchError) => {
+          console.warn("[agent-turn] bootstrap startup watch failed", {
+            runId: run.id,
+            error: watchError instanceof Error ? watchError.message : String(watchError),
+          })
+        })
+      try {
+        after(watchStartup)
+      } catch {
+        void watchStartup()
+      }
       // Experimental run channel (AGENT_RUN_CHANNEL=1): this container also reads the run's events over a WebSocket it opens to the
       // sandbox. Needs the flag AND a provider handle that can host a run server; the Vercel handle has none, so nothing starts there.
       if (shouldStartRunChannel(sandbox)) startRunChannel(run.id)

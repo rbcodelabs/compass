@@ -38,7 +38,6 @@ import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
 import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
-import { getRuntimeSnapshot } from "@/lib/agent-runtime-snapshots"
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity"
 import { AgentRunError, DEFAULT_AGENT_RUN_BUDGET_MS, agentRunAttributionAvailable, agentRunsAvailable, createAgentRun } from "@/lib/agent-runs"
 import { launchQueuedAgentRun, type LaunchContext } from "@/lib/agent-run-launch"
@@ -177,7 +176,7 @@ export async function startAgentThread(
   const picked = await resolveRunSnapshot(
     prisma,
     { workspaceId: input.workspaceId, agentId: runAgent.id },
-    { getStandardSnapshotId: async () => snapshotId, getDeveloperSnapshotId: async () => (await getRuntimeSnapshot("DEVELOPER"))?.snapshotId ?? null },
+    { getStandardSnapshotId: async () => snapshotId },
   )
   if (!picked.ok) return fail("No thread was started: " + picked.message)
 
