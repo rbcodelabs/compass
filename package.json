@@ -117,7 +117,7 @@
     "unified": "^11.0.5",
     "ws": "8.22.1",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
