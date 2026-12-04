@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import type { AgentHarness } from "@/lib/agent-harness-resolve"
 
 /** `model` is the model the agent runs on here (null = the deployment default). */
-export type AgentChoice = { id: string; name: string; shared: boolean; model?: string | null }
-export type ModelChoice = { value: string; label: string }
+export type AgentChoice = { id: string; name: string; shared: boolean; model?: string | null; harness?: AgentHarness | null }
+export type ModelChoice = { value: string; label: string; harness?: AgentHarness }
 /** A third-party account the signed-in user has connected (Settings → Agents). `access` is the connected access-level id, if any. */
 export type ConnectorChoice = { slug: string; name: string; access: string | null }
 export type AgentChoices = {

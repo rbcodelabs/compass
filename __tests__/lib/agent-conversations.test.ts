@@ -47,15 +47,17 @@ describe("getAgentConversationMessages", () => {
   it("returns messages oldest-first when owned", async () => {
     mockPrisma.agentConversation.findFirst.mockResolvedValue({ userId: "user-1" })
     mockPrisma.agentMessage.findMany.mockResolvedValue([
-      { id: "m1", role: "user", content: "hi", createdAt: new Date(), authorUserId: null },
-      { id: "m2", role: "assistant", content: "hello", createdAt: new Date(), authorUserId: null },
+      { id: "m1", role: "user", content: "hi", createdAt: new Date(), authorUserId: null, model: null },
+      { id: "m2", role: "assistant", content: "hello", createdAt: new Date(), authorUserId: null, model: "gemini-4-neon-high" },
     ])
     const res = await getAgentConversationMessages("c1", "ws-1", "user-1")
     expect(res).toHaveLength(2)
+    expect(res?.[0].model).toBeNull()
+    expect(res?.[1].model).toBe("gemini-4-neon-high")
     expect(mockPrisma.agentMessage.findMany).toHaveBeenCalledWith({
       where: { conversationId: "c1" },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true, role: true, content: true, createdAt: true, authorUserId: true, authorType: true, messageKind: true, editedAt: true },
+      select: { id: true, role: true, content: true, createdAt: true, model: true, authorUserId: true, authorType: true, messageKind: true, editedAt: true },
     })
   })
 })

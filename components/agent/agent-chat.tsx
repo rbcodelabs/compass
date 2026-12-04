@@ -39,9 +39,9 @@ import { trackedDecisionIdsFromText, trackedDecisionRequestIds } from "@/lib/tra
 import { LinkedObjectsCard } from "@/components/agent/linked-objects-card"
 import type { ConversationObjectLink } from "@/lib/links/conversation-links"
 import { useAgentTurn } from "@/components/agent/use-agent-turn"
-import { useAgentChoices } from "@/components/agent/use-agent-choices"
+import { useAgentChoices, type AgentChoices } from "@/components/agent/use-agent-choices"
 import { ToolsMenu, connectorsEnabledFor } from "@/components/agent/tools-menu"
-import { ModelPicker, modelLabelFor, useModelPick } from "@/components/agent/model-picker"
+import { ModelPicker, harnessBadgeForModel, lastConversationModel, modelLabelFor, useModelPick } from "@/components/agent/model-picker"
 import { AgentChip } from "@/components/agent/composer/agent-chip"
 import { AgentModeChip } from "@/components/agent/composer/agent-mode-chip"
 import {
@@ -114,6 +114,8 @@ type Message = {
   editedAt?: string | null
   authorType?: string | null
   messageKind?: string | null
+  /** Model id that produced an assistant message, if known (drives the per-message harness badge). */
+  model?: string | null
   /** Computed by the server for the signed-in user (author or workspace admin). Never inferred here. */
   canEdit?: boolean
   /** Always false: there is no per-message removal (TASK-195 S2). The whole thread is archived instead. */
@@ -538,7 +540,15 @@ export function AgentChat({
     return true
   }, [])
   const defaultAgentName = agentChoices.agents.find((agent) => agent.id === agentChoices.defaultAgentId)?.name ?? "Compass Agent"
-  const modelPick = useModelPick({ userId, workspaceId, choices: agentChoices, agentSelection })
+  const conversationLastModel = useMemo(() => lastConversationModel(messages), [messages])
+  const modelPick = useModelPick({
+    userId,
+    workspaceId,
+    choices: agentChoices,
+    agentSelection,
+    conversationId: activeConversationId,
+    conversationLastModel,
+  })
   const turn = useAgentTurn({
     workspaceId,
     // Archived while this tab was open: the next send answers 404 with an "archived" marker. Show the read-only
@@ -558,7 +568,7 @@ export function AgentChat({
     },
     onSettled: ({ assistant, detached }) => {
       if (assistant) {
-        setMessages((m) => [...m, { id: assistant.id, role: "assistant", content: assistant.content, toolCalls: assistant.toolCalls, plan: assistant.plan, subagents: assistant.subagents }])
+        setMessages((m) => [...m, { id: assistant.id, role: "assistant", content: assistant.content, toolCalls: assistant.toolCalls, plan: assistant.plan, subagents: assistant.subagents, model: assistant.model ?? null }])
       }
       // In a shared conversation the server also stored this reply under its own id,
       // and other people's turns are in the history too, so take the stored
@@ -776,6 +786,7 @@ export function AgentChat({
       seedContext: seedContextForThisTurn,
       agentId: agentSelection || undefined,
       model: modelPick.model || undefined,
+      harness: modelPick.harness || undefined,
       ...(agentMode !== "AUTO" ||
       agentModeState.userEdited ||
       defaultVisibility === "WORKSPACE" ||
@@ -793,7 +804,7 @@ export function AgentChat({
       retry,
       continueTurn: !handoff && Boolean(processing?.canContinue),
     })
-  }, [input, activeConversationId, isRail, processing?.canContinue, pendingSeedEntity, attachedItems, attachedUploads, googleResources, sending, startTurn, agentSelection, modelPick.model, agentMode, defaultVisibility, resolvedTargetType, resolvedTargetId])
+  }, [input, activeConversationId, isRail, processing?.canContinue, pendingSeedEntity, attachedItems, attachedUploads, googleResources, sending, startTurn, agentSelection, modelPick.model, modelPick.harness, agentMode, defaultVisibility, resolvedTargetType, resolvedTargetId])
 
   // The agent's plan is its Compass tasks for this conversation (TaskCreate/TaskUpdate), read from the server so it
   // survives a reload and reaches participants. Refetched when a task tool call finishes (planVersion) and when a turn ends.
@@ -1707,12 +1718,12 @@ export function AgentChat({
               </p>
             )}
             {messages.map((m) => (
-              <MessageRow key={m.id} focused={Boolean(focusMessageId) && m.id === focusMessageId} message={m} userInitials={userInitials} userId={userId} shared={shared} workspaceId={workspaceId} conversationId={activeConversationId} basePath={basePath} onInspectSubagent={selectChildRun} mentionOptions={mentionOptions} onOpenMentions={loadMentionOptions} onMessageEdited={applyMessageEdit} taskCard={taskCards[m.id]} />
+              <MessageRow key={m.id} focused={Boolean(focusMessageId) && m.id === focusMessageId} message={m} userInitials={userInitials} userId={userId} shared={shared} workspaceId={workspaceId} conversationId={activeConversationId} basePath={basePath} onInspectSubagent={selectChildRun} mentionOptions={mentionOptions} onOpenMentions={loadMentionOptions} onMessageEdited={applyMessageEdit} taskCard={taskCards[m.id]} choices={agentChoices} />
             ))}
 
             {isStreaming && (
               <MessageRow
-                message={{ id: "streaming", role: "assistant", content: streamingText, toolCalls: liveToolSteps, plan: livePlan, subagents: liveSubagents }}
+                message={{ id: "streaming", role: "assistant", content: streamingText, toolCalls: liveToolSteps, plan: livePlan, subagents: liveSubagents, model: activeRun?.model ?? (modelPick.model || modelPick.defaultModel) }}
                 userInitials={userInitials}
                 userId={userId}
                 shared={shared}
@@ -1722,6 +1733,7 @@ export function AgentChat({
                 basePath={basePath}
                 onInspectSubagent={selectChildRun}
                 mentionOptions={mentionOptions}
+                choices={agentChoices}
               />
             )}
 
@@ -2083,6 +2095,7 @@ function MessageRow({
   onOpenMentions,
   onMessageEdited,
   taskCard,
+  choices,
 }: {
   message: Message
   /** The message a deep link points at: ringed and marked `data-comment-focused`. */
@@ -2099,11 +2112,13 @@ function MessageRow({
   onOpenMentions?: () => void
   onMessageEdited?: (edit: { id: string; content: string; editedAt: string }) => void
   taskCard?: CommentTaskCardData
+  choices?: Pick<AgentChoices, "models" | "modelLabels">
 }) {
   const isUser = message.role === "user"
   // A message with no recorded author is this tab's own, not yet reported back.
   const fromOther = shared && isUser && Boolean(message.authorUserId) && message.authorUserId !== userId
   const authorName = fromOther ? (message.authorName ?? "Participant") : null
+  const harnessBadge = !isUser ? harnessBadgeForModel(message.model, choices) : null
   const stepDecisionIds = !isUser && workspaceId
     ? trackedDecisionRequestIds([...(message.toolCalls ?? []), ...(message.subagents ?? []).flatMap((agent) => agent.steps)])
     : []
@@ -2127,6 +2142,16 @@ function MessageRow({
       </Avatar>
       <div className="flex min-w-0 max-w-[85%] flex-col gap-1">
         {authorName && <span className="px-1 text-xs text-text-subtle">{authorName}</span>}
+        {!isUser && harnessBadge && (
+          <span
+            data-testid="message-harness-badge"
+            data-harness={harnessBadge.harness}
+            title={harnessBadge.title}
+            className="inline-flex w-fit items-center rounded-md border border-default bg-surface-inset px-1.5 py-0.5 text-[10px] font-medium text-text-subtle"
+          >
+            {harnessBadge.label}
+          </span>
+        )}
         <div
           className={`min-w-0 rounded-xl px-4 py-2.5 text-sm ${
             isUser

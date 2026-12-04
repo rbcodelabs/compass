@@ -35,7 +35,7 @@ import {
 
 export type StreamPhase = "idle" | "booting" | "running"
 
-export type TurnAssistantMessage = { id: string; content: string; toolCalls: ToolStep[]; plan: PlanItem[]; subagents: Subagent[] }
+export type TurnAssistantMessage = { id: string; content: string; toolCalls: ToolStep[]; plan: PlanItem[]; subagents: Subagent[]; model?: string | null }
 
 export type TurnSettlement = {
   /** The reply to show, or null when the run produced nothing and did not succeed. */
@@ -58,6 +58,8 @@ export type StartTurnParams = {
   agentId?: string
   /** An explicit model pick (an id from /api/agent/choices `models`). Omitted = the agent's own model, else the deployment default. */
   model?: string
+  /** Optional explicit harness derived from the picked model so model-picker switching overrides an agent's configured harness. */
+  harness?: string
   /** Which page the user is looking at, for surfaces that float over it. */
   pageUrl?: string
   /** Explicit agent participation mode ("AUTO" | "MENTION_ONLY" | "NONE"). */
@@ -288,7 +290,7 @@ export function useAgentTurn({ workspaceId, onConversationCreated, onSettled, on
       // the next server render — never a lost reply.
       const assistant: TurnAssistantMessage | null =
         text || succeeded
-          ? { id: `run-${runId}`, content: text || "(no response)", toolCalls: settled.steps, plan: settled.plan, subagents: settled.subagents }
+          ? { id: `run-${runId}`, content: text || "(no response)", toolCalls: settled.steps, plan: settled.plan, subagents: settled.subagents, model: finalRun?.model ?? null }
           : null
       if (reportedFailure) setError(reportedFailure)
       else if (finalRun && !succeeded) setError(runFailureText(finalRun.status, finalRun.error))
@@ -395,6 +397,7 @@ export function useAgentTurn({ workspaceId, onConversationCreated, onSettled, on
           ...(params.googleLinks?.length ? { googleLinks: params.googleLinks } : {}),
           ...(params.agentId ? { agentId: params.agentId } : {}),
           ...(params.model ? { model: params.model } : {}),
+          ...(params.harness ? { harness: params.harness } : {}),
           ...(params.pageUrl ? { pageUrl: params.pageUrl } : {}),
           ...(params.agentMode ? { agentMode: params.agentMode } : {}),
           ...(params.visibility ? { visibility: params.visibility } : {}),
@@ -500,6 +503,7 @@ export function useAgentTurn({ workspaceId, onConversationCreated, onSettled, on
         toolCalls: settled.steps,
         plan: settled.plan,
         subagents: settled.subagents,
+        model: params.model ?? null,
       }
       clearLive()
       setSuggestion(turn.suggestion ?? null)

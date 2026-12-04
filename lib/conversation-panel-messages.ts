@@ -20,6 +20,7 @@ export type PanelLoadedMessage = {
   messageKind?: string
   canEdit?: boolean
   canDelete?: boolean
+  model?: string
 }
 
 export type ParsedConversationMessages = { messages: PanelLoadedMessage[]; taskCards: Record<string, CommentTaskCardData> }
@@ -42,6 +43,7 @@ export function parseConversationMessagesResponse(body: unknown): ParsedConversa
       ...(typeof m.messageKind === "string" ? { messageKind: m.messageKind } : {}),
       ...(typeof m.canEdit === "boolean" ? { canEdit: m.canEdit } : {}),
       ...(typeof m.canDelete === "boolean" ? { canDelete: m.canDelete } : {}),
+      ...(typeof m.model === "string" ? { model: m.model } : {}),
     }]
   })
   return { messages, taskCards: parseTaskCards(body.taskCards) }

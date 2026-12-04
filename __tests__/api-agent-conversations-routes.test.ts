@@ -187,17 +187,17 @@ describe("GET /api/agent/conversations/:conversationId/messages", () => {
     expect(await response.json()).toEqual({
       messages: [
         // Pre-sharing message: no author on disk, reported as the owner's.
-        { id: "m-1", role: "user", content: "hello", createdAt: iso, authorUserId: "user-1", authorName: "Dana Admin Reyes", ...NO_EDIT_FIELDS },
+        { id: "m-1", role: "user", content: "hello", createdAt: iso, authorUserId: "user-1", authorName: "Dana Admin Reyes", ...NO_EDIT_FIELDS, model: null },
         // The agent is not a participant, even though the row records who asked.
-        { id: "m-2", role: "assistant", content: "hi", createdAt: iso, authorUserId: null, authorName: null, ...NO_EDIT_FIELDS },
-        { id: "m-3", role: "user", content: "me too", createdAt: iso, authorUserId: "user-2", authorName: "lee", ...NO_EDIT_FIELDS },
+        { id: "m-2", role: "assistant", content: "hi", createdAt: iso, authorUserId: null, authorName: null, ...NO_EDIT_FIELDS, model: null },
+        { id: "m-3", role: "user", content: "me too", createdAt: iso, authorUserId: "user-2", authorName: "lee", ...NO_EDIT_FIELDS, model: null },
       ],
       taskCards: {},
     })
     expect(mockPrisma.agentMessage.findMany).toHaveBeenCalledWith({
       where: { conversationId: CONVERSATION_ID },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true, role: true, content: true, createdAt: true, authorUserId: true, authorType: true, messageKind: true, editedAt: true },
+      select: { id: true, role: true, content: true, createdAt: true, model: true, authorUserId: true, authorType: true, messageKind: true, editedAt: true },
     })
   })
 
@@ -228,7 +228,7 @@ describe("GET /api/agent/conversations/:conversationId/messages", () => {
 
     expect(response.status).toBe(200)
     expect(mockPrisma.agentMessage.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ select: { id: true, role: true, content: true, createdAt: true } }),
+      expect.objectContaining({ select: { id: true, role: true, content: true, createdAt: true, model: true } }),
     )
     expect((await response.json()).messages[0]).toMatchObject({ authorUserId: "user-1", authorName: "Dana" })
   })

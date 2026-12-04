@@ -71,9 +71,25 @@ describe("GET /api/agent/choices", () => {
     it("offers the allowed models the Claude harness can serve, the deployment default, and a label for each model in use", async () => {
       process.env.COMPASS_CLOUD_AGENT_MODELS = "claude-opus-9"
       const body = await (await get("workspaceId=ws-1")).json()
-      expect(body.models).toEqual([{ value: "claude-sonnet-5", label: "Claude Sonnet 5" }, { value: "claude-opus-9", label: "claude-opus-9" }])
+      expect(body.models).toEqual([
+        { value: "claude-sonnet-5", label: "Claude Sonnet 5", harness: "claude" },
+        { value: "claude-opus-9", label: "claude-opus-9", harness: "claude" },
+      ])
       expect(body.deploymentModel).toBe("claude-sonnet-5")
       expect(body.modelLabels).toMatchObject({ "claude-sonnet-5": "Claude Sonnet 5", "claude-opus-9": "claude-opus-9" })
+    })
+
+    it("tags each model with its owning harness when multiple harnesses are enabled", async () => {
+      process.env.AGENT_HARNESS = "claude"
+      process.env.AGENT_ENABLED_HARNESSES = "claude,antigravity,opencode-acp"
+      const body = await (await get("workspaceId=ws-1")).json()
+      expect(body.models).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ value: "claude-sonnet-5", harness: "claude" }),
+          expect.objectContaining({ value: "gemini-4-neon-high", harness: "antigravity" }),
+          expect.objectContaining({ value: "anthropic/claude-sonnet-5.5", harness: "opencode-acp" }),
+        ]),
+      )
     })
 
     it("returns no models to a non-member, even when the deployment offers several", async () => {
