@@ -20,12 +20,13 @@ test("toggle to the board, see each status column, open a card into the chat, an
   const pool = new pg.Pool({ connectionString: isolatedE2EConnectionString() });
   const baseURL = test.info().project.use.baseURL as string;
   const suffix = randomUUID().slice(0, 8);
-  const seeded: Record<"working" | "failed" | "fresh" | "done" | "ready", Seeded> = {
+  const seeded: Record<"working" | "failed" | "fresh" | "done" | "ready" | "archived", Seeded> = {
     working: { id: randomUUID(), title: `Board working ${suffix}` },
     failed: { id: randomUUID(), title: `Board failed ${suffix}` },
     fresh: { id: randomUUID(), title: `Board new ${suffix}` },
     done: { id: randomUUID(), title: `Board done ${suffix}` },
     ready: { id: randomUUID(), title: `Board ready ${suffix}` },
+    archived: { id: randomUUID(), title: `Board archived ${suffix}` },
   };
   let workspaceId = "";
   let userId = "";
@@ -35,10 +36,10 @@ test("toggle to the board, see each status column, open a card into the chat, an
   const reviews = async (conversationId: string, forUser = userId) =>
     (await pool.query(`SELECT reviewed_at FROM "${S}".agent_conversation_reviews WHERE conversation_id = $1 AND user_id = $2`, [conversationId, forUser])).rows;
 
-  async function seedConversation(s: Seeded, opts: { messages: boolean; run?: string; ageMinutes: number }) {
+  async function seedConversation(s: Seeded, opts: { messages: boolean; run?: string; ageMinutes: number; archived?: boolean }) {
     await pool.query(
-      `INSERT INTO "${S}".agent_conversations (id, workspace_id, user_id, title, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, NOW() - ($5 || ' minutes')::interval, NOW() - ($5 || ' minutes')::interval)`,
+      `INSERT INTO "${S}".agent_conversations (id, workspace_id, user_id, title, created_at, updated_at, archived_at)
+       VALUES ($1, $2, $3, $4, NOW() - ($5 || ' minutes')::interval, NOW() - ($5 || ' minutes')::interval, ${opts.archived ? "NOW()" : "NULL"})`,
       [s.id, workspaceId, userId, s.title, String(opts.ageMinutes)],
     );
     if (opts.messages) {
@@ -72,6 +73,7 @@ test("toggle to the board, see each status column, open a card into the chat, an
     await seedConversation(seeded.fresh, { messages: true, run: "SUCCEEDED", ageMinutes: 10 });
     await seedConversation(seeded.done, { messages: true, run: "SUCCEEDED", ageMinutes: 20 });
     await seedConversation(seeded.ready, { messages: false, ageMinutes: 30 });
+    await seedConversation(seeded.archived, { messages: true, run: "SUCCEEDED", ageMinutes: 2, archived: true });
     // `done` was reviewed after its last activity; everything else was never reviewed.
     await pool.query(
       `INSERT INTO "${S}".agent_conversation_reviews (id, conversation_id, workspace_id, user_id, reviewed_at) VALUES (gen_random_uuid(), $1, $2, $3, NOW())`,
@@ -97,6 +99,7 @@ test("toggle to the board, see each status column, open a card into the chat, an
     await expect(column(page, "new").locator(`[data-board-card="${seeded.fresh.id}"]`)).toBeVisible();
     await expect(column(page, "done").locator(`[data-board-card="${seeded.done.id}"]`)).toBeVisible();
     await expect(column(page, "ready").locator(`[data-board-card="${seeded.ready.id}"]`)).toBeVisible();
+    await expect(card(page, seeded.archived)).toHaveCount(0);
     // Geode's column order, and the count in each header.
     const order = await page.locator("[data-board-column]").evaluateAll((els) => els.map((el) => el.getAttribute("data-board-column")));
     expect(order).toEqual(["working", "new", "done", "failed", "ready"]);
@@ -137,6 +140,18 @@ test("toggle to the board, see each status column, open a card into the chat, an
     await expect(column(page, "done").locator(`[data-board-card="${seeded.fresh.id}"]`)).toBeVisible({ timeout: 15_000 });
     await pool.query(`UPDATE "${S}".agent_conversations SET updated_at = NOW() + interval '1 minute' WHERE id = $1`, [seeded.fresh.id]);
     await expect(column(page, "new").locator(`[data-board-card="${seeded.fresh.id}"]`)).toBeVisible({ timeout: 20_000 });
+
+    // ── Archive & restore: archiving removes a card live; unarchiving restores it ─
+    const archiveRes = await page.request.patch(`/api/agent/conversations/${seeded.ready.id}?workspaceId=${workspaceId}`, {
+      data: { archived: true },
+    });
+    expect(archiveRes.status()).toBe(200);
+    await expect(card(page, seeded.ready)).toHaveCount(0, { timeout: 20_000 });
+    const restoreRes = await page.request.patch(`/api/agent/conversations/${seeded.ready.id}?workspaceId=${workspaceId}`, {
+      data: { archived: false },
+    });
+    expect(restoreRes.status()).toBe(200);
+    await expect(column(page, "ready").locator(`[data-board-card="${seeded.ready.id}"]`)).toBeVisible({ timeout: 20_000 });
 
     // ── Reviews are per user and access-checked ────────────────────────────────
     const stranger = `board-stranger-${suffix}@localhost.dev`;

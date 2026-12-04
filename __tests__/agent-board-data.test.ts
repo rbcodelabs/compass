@@ -94,6 +94,7 @@ describe("listAgentBoardCards", () => {
     const where = prisma.agentConversation.findMany.mock.calls[0][0].where
     expect(where).toMatchObject({ workspaceId: WS, workspace: { members: { some: { userId: "me" } } } })
     expect(where.OR).toEqual(expect.arrayContaining([{ userId: "me" }]))
+    expect(where.archivedAt).toBeNull()
   })
 
   it("reads reviews only for the caller", async () => {
@@ -141,6 +142,7 @@ describe("listAgentBoardCards", () => {
     expect(cards[0].id).toBe("pre-119")
     expect(prisma.agentConversation.findMany).toHaveBeenCalledTimes(2)
     expect(prisma.agentConversation.findMany.mock.calls[1][0].select).not.toHaveProperty("squadId")
+    expect(prisma.agentConversation.findMany.mock.calls[1][0].where.archivedAt).toBeNull()
   })
 
   it("batches squad, fallback summary + PR URL, capped plan subtasks, and non-plan linked objects", async () => {
