@@ -11,7 +11,7 @@
  * buildAgentEnv already does). The opencode harness has no provider switch, so it offers the gateway ids.
  */
 import { allowedAgentModels, type AgentModelOption } from "@/lib/agent-models"
-import { acpDefaultModel, agentModelForHarness, isAcpHarness, opencodeModel, type AgentHarness } from "@/lib/agent-harness"
+import { acpDefaultModel, agentModelForHarness, enabledAgentHarnesses, isAcpHarness, opencodeModel, type AgentHarness } from "@/lib/agent-harness"
 import { resolveModelId, resolveProviderName } from "@/lib/agent-model"
 
 type Env = Record<string, string | undefined>
@@ -25,6 +25,21 @@ export function modelChoiceSupported(harness: AgentHarness, env: Env = process.e
 export function selectableTurnModels(harness: AgentHarness, env: Env = process.env): AgentModelOption[] {
   if (!modelChoiceSupported(harness, env)) return []
   return allowedAgentModels(env).filter((option) => agentModelForHarness(option.value, harness) !== null)
+}
+
+/** Deduplicated union of selectable models across every harness enabled on this deployment. */
+export function selectableTurnModelsForEnabledHarnesses(env: Env = process.env): AgentModelOption[] {
+  const seen = new Set<string>()
+  const out: AgentModelOption[] = []
+  for (const harness of enabledAgentHarnesses(env)) {
+    for (const option of selectableTurnModels(harness, env)) {
+      if (!seen.has(option.value)) {
+        seen.add(option.value)
+        out.push(option)
+      }
+    }
+  }
+  return out
 }
 
 /** What a turn runs on when neither the user nor the agent chooses: the deployment's own default. */

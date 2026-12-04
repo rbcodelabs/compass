@@ -163,7 +163,11 @@ export async function startAgentThread(
   if (!(await agentRunsAvailable(prisma)) || !(await agentRunAttributionAvailable(prisma))) {
     return fail("No thread was started: background agent runs are not available on this deployment yet.")
   }
-  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent.id, env: deps.env })
+  const harnessPicked = await resolveRunHarness(prisma, {
+    agentId: runAgent.id,
+    model: runAgent.model ?? null,
+    env: deps.env,
+  })
   if (!harnessPicked.ok) return fail("No thread was started: " + harnessPicked.message)
   const harness = harnessPicked.harness
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId, deps.env) : null
@@ -182,7 +186,7 @@ export async function startAgentThread(
 
   // The same daily turn and spend caps as a chat turn (including AGENT_SPEND_CAP_MODE, resolved for THIS workspace's credential), but
   // against a fraction of them, so work an agent starts on its own can never use the last of the person's day.
-  const usage = await checkAgentUsageLimit(userId, { workspaceId: input.workspaceId, env: deps.env, capFraction: config.usageFraction })
+  const usage = await checkAgentUsageLimit(userId, { workspaceId: input.workspaceId, harness, env: deps.env, capFraction: config.usageFraction })
   if (!usage.allowed) return refuse("USER_LIMIT_REACHED", "No thread was started: " + usage.reason, { ...context, runId: parentRun.id })
   const capped = await checkAgentRunCaps(prisma, runAgent.id)
   if (!capped.allowed) return refuse("AGENT_CAP_REACHED", "No thread was started: " + capped.reason, { ...context, runId: parentRun.id })

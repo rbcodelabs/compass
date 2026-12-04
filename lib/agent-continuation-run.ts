@@ -223,7 +223,11 @@ export async function startConversationContinuationRun(
     sandboxClass = picked.sandboxClass
   }
 
-  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent?.id ?? null, env: deps.env })
+  const harnessPicked = await resolveRunHarness(prisma, {
+    agentId: runAgent?.id ?? null,
+    model: runAgent?.model ?? null,
+    env: deps.env,
+  })
   if (!harnessPicked.ok) {
     return { status: "refused", code: harnessPicked.code, message: harnessPicked.message }
   }

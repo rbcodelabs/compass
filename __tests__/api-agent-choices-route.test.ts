@@ -15,7 +15,7 @@ import { resetCatalogFailureCache } from "@/lib/agent-model-catalog"
 
 const get = (query: string) => GET(new Request(`https://compass.test/api/agent/choices?${query}`))
 
-afterEach(() => { delete process.env.COMPASS_CLOUD_AGENT_MODELS; delete process.env.AGENT_MODEL_PROVIDER; delete process.env.AGENT_MODEL_ID; delete process.env.AGENT_HARNESS })
+afterEach(() => { delete process.env.COMPASS_CLOUD_AGENT_MODELS; delete process.env.AGENT_MODEL_PROVIDER; delete process.env.AGENT_MODEL_ID; delete process.env.AGENT_HARNESS; delete process.env.AGENT_ENABLED_HARNESSES })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -116,6 +116,25 @@ describe("GET /api/agent/choices", () => {
       expect(body.models).toEqual([])
       expect(body.agents[0].model).toBeNull()
       expect(body.deploymentModel).toBe("global.anthropic.claude-sonnet-5-5")
+    })
+
+    it("unions models across enabled harnesses and infers an agent's harness from its model when AGENT_HARNESS=antigravity", async () => {
+      process.env.AGENT_HARNESS = "antigravity"
+      process.env.AGENT_ENABLED_HARNESSES = "claude,antigravity,opencode-acp"
+      identity.list.mockResolvedValue({
+        agents: [
+          { id: "a1", name: "Claude Agent", ownerType: "WORKSPACE", model: "claude-sonnet-5" },
+          { id: "a2", name: "Gemini Agent", ownerType: "WORKSPACE", model: "gemini-4-neon-high" },
+        ],
+        defaultAgentId: "a1",
+      })
+      const body = await (await get("workspaceId=ws-1")).json()
+      const offered = body.models.map((m: { value: string }) => m.value)
+      expect(offered).toContain("claude-sonnet-5")
+      expect(offered).toContain("gemini-4-neon-high")
+      expect(offered).toContain("anthropic/claude-sonnet-5.5")
+      expect(body.agents[0].model).toBe("claude-sonnet-5")
+      expect(body.agents[1].model).toBe("gemini-4-neon-high")
     })
   })
 })

@@ -15,7 +15,7 @@
 
 import getPrisma, { type AppPrismaClient } from "@/lib/db"
 import { LIVE_AGENT_RUN_STATUSES } from "@/lib/agent-run-identity"
-import { resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveAgentHarness, type AgentHarness } from "@/lib/agent-harness"
 import { resolveProviderName } from "@/lib/agent-model"
 import type { AgentCredentialSource } from "@/lib/agent-credential-source"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
@@ -61,6 +61,8 @@ export type UsageLimitOptions = {
   credentialSource?: AgentCredentialSource | null
   /** Otherwise, resolve it for this workspace (a workspace's own API key beats the platform subscription). */
   workspaceId?: string
+  /** Resolved execution harness for this turn, when already known (defaults to AGENT_HARNESS fallback). */
+  harness?: AgentHarness
   env?: Record<string, string | undefined>
   /**
    * Check against this share (0 < f <= 1) of each cap instead of the whole cap. Work that agents start on their own (start_agent_thread)
@@ -71,7 +73,7 @@ export type UsageLimitOptions = {
 
 async function credentialSourceForCap(prisma: AppPrismaClient, opts: UsageLimitOptions, env: Record<string, string | undefined>): Promise<AgentCredentialSource | null> {
   if (opts.credentialSource !== undefined) return opts.credentialSource
-  const harness = resolveAgentHarness(env.AGENT_HARNESS)
+  const harness = opts.harness ?? resolveAgentHarness(env.AGENT_HARNESS)
   if (harness === "antigravity") return "acp-subscription"
   if (harness === "opencode" || harness === "opencode-acp") return "gateway"
   // Only the subscription provider can exempt a turn, so every other deployment skips the workspace-key lookup.

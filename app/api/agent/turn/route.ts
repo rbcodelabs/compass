@@ -69,8 +69,9 @@ import {
   reservePersistentSandboxLaunch,
 } from "@/lib/agent-sandbox-fence"
 import { AGENT_SANDBOX_IDLE_MS, agentSandboxReuseEnabled, sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
-import { resolveGatewayCredential, resolveAgentHarness, agentModelForHarness } from "@/lib/agent-harness"
+import { resolveGatewayCredential, agentModelForHarness, parseAgentHarness, type AgentHarness } from "@/lib/agent-harness"
 import { resolveRunHarness } from "@/lib/agent-harness-store"
+import { allowedAgentModels } from "@/lib/agent-models"
 import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth, seedAcpAuthIntoSandbox, syncRefreshedAcpAuthFromSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
 import { sandboxProviderId } from "@/lib/sandbox-provider-select"
@@ -261,12 +262,28 @@ export async function POST(request: NextRequest) {
     throw error
   }
 
-  // ── Which model: explicit pick > the agent's own model > the deployment default ─────────────────────────────────────
-  // The pick is validated here, before anything is written, against the allowed set the active harness can serve; the
-  // client's list is only a convenience. The effective model is settled below, once the agent is final.
-  const requestedModel = parseRequestedTurnModel(body.model, resolveAgentHarness(process.env.AGENT_HARNESS))
-  if (!requestedModel.ok) return Response.json({ error: requestedModel.message, code: requestedModel.code }, { status: 400 })
-  const explicitModel = requestedModel.model
+  // ── Optional explicit harness override & model syntax check (before passive turns or DB writes) ───────────────────
+  let requestedHarness: AgentHarness | null = null
+  if (body.harness !== undefined && body.harness !== null && body.harness !== "") {
+    const parsed = parseAgentHarness(body.harness)
+    if (!parsed) {
+      return Response.json({ error: "harness must be one of the recognized harnesses.", code: "INVALID_HARNESS" }, { status: 400 })
+    }
+    requestedHarness = parsed
+  }
+  let rawRequestedModel: string | null = null
+  if (body.model !== undefined && body.model !== null) {
+    if (typeof body.model !== "string") {
+      return Response.json({ error: "model must be one of the available models.", code: "INVALID_MODEL" }, { status: 400 })
+    }
+    const trimmedModel = body.model.trim()
+    if (trimmedModel) {
+      if (!allowedAgentModels(process.env).some((option) => option.value === trimmedModel)) {
+        return Response.json({ error: `"${trimmedModel.slice(0, 60)}" is not an available model.`, code: "INVALID_MODEL" }, { status: 400 })
+      }
+      rawRequestedModel = trimmedModel
+    }
+  }
 
   // ── Unified Conversations (OPP-67 / SOL-117): explicit agent participation mode & passive human turns ───────────────
   const requestedTargetType =
@@ -405,8 +422,32 @@ export async function POST(request: NextRequest) {
     )
   }
 
+  // ── Harness & model resolution (before usage limits or DB writes) ───────────
+  // Precedence: explicit conversation/turn override > agent.harness > infer from model id > deployment default AGENT_HARNESS.
+  // Fails closed on disabled harnesses or cross-family model/harness mismatches (never silently runs a different model family).
+  const harnessPicked = await resolveRunHarness(prisma, {
+    agentId: runAgent?.id ?? null,
+    conversationHarness: requestedHarness,
+    model: rawRequestedModel ?? runAgent?.model ?? null,
+  })
+  if (!harnessPicked.ok) {
+    if (typeof conversationId === "string") await failPendingInterviewProcessing(conversationId, userId, workspaceId)
+    const code =
+      rawRequestedModel && !requestedHarness && harnessPicked.code === "HARNESS_DISABLED" && harnessPicked.source === "model"
+        ? "INVALID_MODEL"
+        : harnessPicked.code
+    return Response.json({ error: harnessPicked.message, code }, { status: 400 })
+  }
+  const harness = harnessPicked.harness
+  const requestedModel = parseRequestedTurnModel(rawRequestedModel, harness)
+  if (!requestedModel.ok) {
+    if (typeof conversationId === "string") await failPendingInterviewProcessing(conversationId, userId, workspaceId)
+    return Response.json({ error: requestedModel.message, code: requestedModel.code }, { status: 400 })
+  }
+  const explicitModel = requestedModel.model
+
   // ── Rate + cost guardrail (Phase 5): cap turns/spend per user per day ───────
-  const limit = await checkAgentUsageLimit(userId, { workspaceId }).catch(async error => {
+  const limit = await checkAgentUsageLimit(userId, { workspaceId, harness }).catch(async error => {
     if (typeof conversationId === "string") await failPendingInterviewProcessing(conversationId, userId, workspaceId)
     throw error
   })
@@ -528,20 +569,10 @@ export async function POST(request: NextRequest) {
       { status: 503 }
     )
   }
-  // HARNESS is the outer choice. Only the Claude harness consults the model
-  // provider (AGENT_MODEL_PROVIDER); a Bedrock selection is ignored for opencode,
-  // which uses only the AI Gateway credential below. resolveAgentModel's
-  // `.trim()` check is load-bearing: a var added with no value (or later cleared)
-  // is stored as "" rather than unset, and a whitespace-only value would be
-  // forwarded into the sandbox as a credential and only fail after a sandbox boot
-  // and an MCP key mint, as an opaque auth error. Reject it here, where it is free.
-  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent?.id ?? null })
-  if (!harnessPicked.ok) {
-    await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
-    return Response.json({ error: harnessPicked.message, code: harnessPicked.code }, { status: 400 })
-  }
-  const harness = harnessPicked.harness
-  // A workspace's own Anthropic key (BYOK, TASK-89) beats the platform key and forces the Anthropic provider; absent one, the platform resolution is unchanged.
+  // HARNESS was resolved above (conversation override > agent.harness > model inference > AGENT_HARNESS fallback).
+  // Only the Claude harness consults the model provider (AGENT_MODEL_PROVIDER); a Bedrock selection is ignored for
+  // opencode and ACP harnesses. A workspace's own Anthropic key (BYOK, TASK-89) beats the platform key and forces the
+  // Anthropic provider; absent one, the platform resolution is unchanged.
   const resolved = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, workspaceId) : null
   if (resolved && !resolved.ok) {
     await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)

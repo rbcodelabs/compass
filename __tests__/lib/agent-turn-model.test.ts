@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { agentOwnModel, deploymentDefaultModel, effectiveTurnModel, modelChoiceSupported, parseRequestedTurnModel, selectableTurnModels } from "@/lib/agent-turn-model"
+import { agentOwnModel, deploymentDefaultModel, effectiveTurnModel, modelChoiceSupported, parseRequestedTurnModel, selectableTurnModels, selectableTurnModelsForEnabledHarnesses } from "@/lib/agent-turn-model"
 
 const EXTRA = { COMPASS_CLOUD_AGENT_MODELS: "claude-opus-9,openai/gpt-9" }
 
@@ -12,6 +12,16 @@ describe("selectableTurnModels", () => {
     expect(selectableTurnModels("claude", { ...EXTRA, AGENT_MODEL_PROVIDER: "bedrock" })).toEqual([])
     expect(selectableTurnModels("claude", { AGENT_MODEL_PROVIDER: "vertex" })).toEqual([])
     expect(modelChoiceSupported("opencode", { AGENT_MODEL_PROVIDER: "bedrock" })).toBe(true)
+  })
+  it("unions selectable models across all enabled harnesses without duplicates", () => {
+    const values = selectableTurnModelsForEnabledHarnesses({
+      AGENT_HARNESS: "antigravity",
+      AGENT_ENABLED_HARNESSES: "claude,antigravity,opencode-acp",
+    }).map((m) => m.value)
+    expect(values).toContain("claude-sonnet-5")
+    expect(values).toContain("gemini-4-neon-high")
+    expect(values).toContain("anthropic/claude-sonnet-5.5")
+    expect(new Set(values).size).toBe(values.length)
   })
 })
 

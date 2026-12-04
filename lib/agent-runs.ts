@@ -967,7 +967,7 @@ export async function finalizeAgentRun({
     try {
       const { isAcpHarness } = await import("@/lib/agent-acp-profiles")
       const { resolveRunHarness } = await import("@/lib/agent-harness-store")
-      const picked = await resolveRunHarness(prisma, { agentId: run.agentId ?? null })
+      const picked = await resolveRunHarness(prisma, { agentId: run.agentId ?? null, model: run.model ?? null })
       if (picked.ok && isAcpHarness(picked.harness)) {
         const { getSandboxProvider } = await import("@/lib/sandbox-provider-select")
         const { syncRefreshedAcpAuthFromSandbox } = await import("@/lib/agent-acp-auth")

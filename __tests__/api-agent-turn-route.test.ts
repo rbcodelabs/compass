@@ -24,6 +24,7 @@ const mockPrisma = {
   // every turn. Empty by default -- these guard tests aren't about docs.
   doc: { findMany: vi.fn(), findUnique: vi.fn() },
   agentConversationParticipant: { findFirst: vi.fn(), findMany: vi.fn() },
+  agent: { findUnique: vi.fn() },
   user: { findMany: vi.fn() },
 }
 
@@ -1067,6 +1068,56 @@ describe("agent turn route — detached runs", () => {
         expect(env(runCommand).AGENT_MODEL).toBe("openai/gpt-9")
       } finally {
         delete process.env.AI_GATEWAY_API_KEY
+      }
+    })
+
+    it("infers claude harness for a claude-sonnet-5 agent even when AGENT_HARNESS=antigravity (multi-harness coexistence)", async () => {
+      process.env.AGENT_HARNESS = "antigravity"
+      process.env.AGENT_ENABLED_HARNESSES = "claude,antigravity,opencode-acp"
+      try {
+        mockPrisma.agent.findUnique.mockResolvedValueOnce({ harness: null })
+        identityMocks.resolve.mockResolvedValue({ ...agent, model: "claude-sonnet-5" })
+        const { runCommand } = sandbox()
+        const response = await POST(req({ workspaceId: "ws-1", message: "hi", agentId: AGENT_ID }))
+        expect(response.status).toBe(202)
+        expect(env(runCommand).AGENT_MODEL).toBe("claude-sonnet-5")
+        expect(env(runCommand).AGENT_ACP_PROFILE).toBeUndefined()
+      } finally {
+        mockPrisma.agent.findUnique.mockResolvedValue(null)
+        delete process.env.AGENT_ENABLED_HARNESSES
+      }
+    })
+
+    it("refuses cross-family model/harness mismatch and invalid/disabled explicit harness overrides before DB writes", async () => {
+      process.env.AGENT_HARNESS = "antigravity"
+      process.env.AGENT_ENABLED_HARNESSES = "claude,antigravity"
+      try {
+        // Agent pinned to antigravity with a claude model -> 400 MODEL_HARNESS_MISMATCH
+        mockPrisma.agent.findUnique.mockResolvedValue({ harness: "antigravity" })
+        identityMocks.resolve.mockResolvedValue({ ...agent, model: "claude-sonnet-5" })
+        const mismatch = await POST(req({ workspaceId: "ws-1", message: "hi", agentId: AGENT_ID }))
+        expect(mismatch.status).toBe(400)
+        expect(await mismatch.json()).toMatchObject({ code: "MODEL_HARNESS_MISMATCH" })
+        expect(mockPrisma.agentConversation.create).not.toHaveBeenCalled()
+
+        // Explicit body.harness overrides agent.harness when enabled and compatible
+        const { runCommand } = sandbox()
+        const overridden = await POST(req({ workspaceId: "ws-1", message: "hi", agentId: AGENT_ID, harness: "claude" }))
+        expect(overridden.status).toBe(202)
+        expect(env(runCommand).AGENT_MODEL).toBe("claude-sonnet-5")
+
+        // Disabled explicit harness -> 400 HARNESS_DISABLED
+        const disabled = await POST(req({ workspaceId: "ws-1", message: "hi", harness: "opencode-acp" }))
+        expect(disabled.status).toBe(400)
+        expect(await disabled.json()).toMatchObject({ code: "HARNESS_DISABLED" })
+
+        // Unrecognized explicit harness -> 400 INVALID_HARNESS
+        const invalid = await POST(req({ workspaceId: "ws-1", message: "hi", harness: "bogus" }))
+        expect(invalid.status).toBe(400)
+        expect(await invalid.json()).toMatchObject({ code: "INVALID_HARNESS" })
+      } finally {
+        mockPrisma.agent.findUnique.mockResolvedValue(null)
+        delete process.env.AGENT_ENABLED_HARNESSES
       }
     })
   })
