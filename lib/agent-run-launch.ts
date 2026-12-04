@@ -23,7 +23,8 @@ import {
   reservePersistentSandboxLaunch,
 } from "@/lib/agent-sandbox-fence"
 import { AGENT_SANDBOX_IDLE_MS, agentSandboxReuseEnabled, sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
-import { agentModelForHarness, isAcpHarness, type AgentHarness } from "@/lib/agent-harness"
+import { agentModelForHarness, type AgentHarness } from "@/lib/agent-harness"
+import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { seedAcpAuthIntoSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
 import { sandboxProviderId } from "@/lib/sandbox-provider-select"
 import { mintAgentMcpKey, revokeAgentMcpKey } from "@/lib/agent-mcp-key"

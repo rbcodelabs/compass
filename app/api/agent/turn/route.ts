@@ -69,7 +69,8 @@ import {
   reservePersistentSandboxLaunch,
 } from "@/lib/agent-sandbox-fence"
 import { AGENT_SANDBOX_IDLE_MS, agentSandboxReuseEnabled, sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
-import { resolveGatewayCredential, resolveAgentHarness, agentModelForHarness, isAcpHarness } from "@/lib/agent-harness"
+import { resolveGatewayCredential, resolveAgentHarness, agentModelForHarness } from "@/lib/agent-harness"
+import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth, seedAcpAuthIntoSandbox, syncRefreshedAcpAuthFromSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
 import { sandboxProviderId } from "@/lib/sandbox-provider-select"
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity"
