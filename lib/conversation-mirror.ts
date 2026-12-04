@@ -1,7 +1,10 @@
 /**
  * The Discussion `Comment` tables are mirrored into `AgentConversation` / `AgentMessage`
  * (OPP-67 / SOL-117). The bridge is id equality: for a root comment, comment id == conversation id
- * == root message id; for a reply, comment id == message id. This module is the single owner of
+ * == root message id; for a reply, comment id == message id. The one exception is ARTIFACT comments:
+ * every comment on an artifact (root or reply) is a message in the artifact's single shared revision
+ * conversation (`lib/artifact-revision-conversation.ts`), so only message ids equal comment ids there.
+ * This module is the single owner of
  * every mirror write so the create path, the repair path and the backfill cannot drift:
  *
  *  - `mirrorCommentThread` is the one place a thread is promoted (conversation upsert, message
@@ -48,6 +51,7 @@ import type { AppPrismaClient, AppTransactionClient } from "@/lib/db"
 import { deriveConversationSummary } from "@/lib/agent-card-derive"
 import { isMissingTable, pages } from "@/lib/batched-delete"
 import { runAfterCommit } from "@/lib/following-commit"
+import { ARTIFACT_REVISION_TITLE_PREFIX, artifactRevisionConversationId } from "@/lib/artifact-revision-conversation"
 
 // lib/comments.ts (loaded almost everywhere) imports this module, so the heavier dependencies (the link
 // service and the conversation-link recorder) are imported lazily, only on the paths that need them.
@@ -256,6 +260,11 @@ export async function ensureConversationForComment(
   const root = comment.parentId ? await prisma.comment.findUnique({ where: { id: comment.parentId }, include }) : comment
   if (!root) return null
 
+  // Every ARTIFACT comment, root or reply, lives in the artifact's ONE shared revision conversation, never in a
+  // conversation of its own (lib/artifact-revision-conversation.ts). This is the single choke point for the create path,
+  // the locate repair and anything else that calls here, so none of them can re-create a per-comment artifact conversation.
+  if (root.targetType === "ARTIFACT") return ensureArtifactRevisionMessage(prisma, comment, root, options)
+
   let ownerUserId = root.authorId ?? options.fallbackUserId ?? null
   if (!ownerUserId) {
     const member = await prisma.workspaceMember.findFirst({ where: { workspaceId: root.workspaceId }, select: { userId: true } })
@@ -286,6 +295,89 @@ export async function ensureConversationForComment(
     return null
   }
   return { conversationId: root.id, messageId: comment.id }
+}
+
+/**
+ * Writes an ARTIFACT comment's message into the artifact's shared revision conversation (id from
+ * `artifactRevisionConversationId`), creating the header if absent. The message id is the comment id, so edits made through
+ * `updateCommentBody` still find it. Scope "comment" writes only that comment; otherwise the thread (bounded for the read-path
+ * repair). An existing header is only ever moved forward in time, never overwritten with an older summary.
+ */
+async function ensureArtifactRevisionMessage(
+  prisma: AppPrismaClient,
+  comment: MirrorSourceComment,
+  root: MirrorSourceComment,
+  options: { fallbackUserId?: string; scope?: "thread" | "comment" | "create-only" },
+): Promise<{ conversationId: string; messageId: string } | null> {
+  let ownerUserId = root.authorId ?? options.fallbackUserId ?? null
+  if (!ownerUserId) {
+    const member = await prisma.workspaceMember.findFirst({ where: { workspaceId: root.workspaceId }, select: { userId: true } })
+    ownerUserId = member?.userId ?? null
+  }
+  if (!ownerUserId) return null
+
+  const conversationId = artifactRevisionConversationId(root.workspaceId, root.targetId)
+  let items: MirrorSourceComment[] = [comment]
+  if (options.scope !== "comment") {
+    const replies = await prisma.comment.findMany({
+      where: { parentId: root.id },
+      include: { solutionPlanProposal: { select: { commentId: true } } },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      ...(options.scope === "create-only" ? { take: LOCATE_REPAIR_REPLY_CAP } : {}),
+    })
+    items = [root, ...replies]
+    if (!items.some((item) => item.id === comment.id)) items.push(comment)
+  }
+  const newest = items.reduce((latest, item) => (item.createdAt > latest.createdAt ? item : latest), items[0]!)
+  const summary = deriveConversationSummary(newest.body) ?? deriveConversationTitleFromComment(root.body).slice(0, 140)
+
+  await prisma.agentConversation.createMany({
+    data: [{
+      id: conversationId,
+      workspaceId: root.workspaceId,
+      userId: ownerUserId,
+      title: ARTIFACT_REVISION_TITLE_PREFIX,
+      summary,
+      targetType: "ARTIFACT",
+      targetId: root.targetId,
+      visibility: "WORKSPACE",
+      status: "OPEN",
+      agentMode: "MENTION_ONLY",
+      source: root.source ?? "BROWSER",
+      createdAt: root.createdAt,
+      updatedAt: newest.createdAt,
+    }],
+    skipDuplicates: true,
+  })
+  if (options.scope !== "create-only") {
+    // Conditional on the stored updatedAt still being older, so a newer message or run keeps its time and summary.
+    await prisma.agentConversation.updateMany({ where: { id: conversationId, updatedAt: { lt: newest.createdAt } }, data: { summary, updatedAt: newest.createdAt } })
+  }
+  for (const item of items) {
+    const isAssistant = item.authorType === "AGENT" || item.authorType === "AI"
+    await prisma.agentMessage.upsert({
+      where: { id: item.id },
+      create: {
+        id: item.id,
+        conversationId,
+        role: isAssistant ? "assistant" : "user",
+        content: item.body,
+        authorUserId: item.authorId,
+        authorName: item.authorName,
+        authorType: item.authorType ?? (isAssistant ? "AGENT" : "HUMAN"),
+        messageKind: commentMirrorMessageKind(Boolean(item.solutionPlanProposal)),
+        createdAt: item.createdAt,
+      },
+      update: { content: item.body },
+    })
+  }
+
+  // Create-vs-delete race: a comment deleted while we wrote leaves no ghost message. The shared conversation itself stays.
+  const written = await prisma.comment.findMany({ where: { id: { in: items.map((item) => item.id) } }, select: { id: true } })
+  const alive = new Set(written.map((row) => row.id))
+  const gone = items.filter((item) => !alive.has(item.id)).map((item) => item.id)
+  if (gone.length) await prisma.agentMessage.deleteMany({ where: { id: { in: gone }, conversationId } })
+  return alive.has(comment.id) ? { conversationId, messageId: comment.id } : null
 }
 
 /**
@@ -395,6 +487,22 @@ async function hasNonMirrorContent(
 export async function removeCommentMirror(prisma: AppPrismaClient, input: RemoveCommentMirrorInput): Promise<void> {
   const { conversationId, commentIds, threadDeleted } = input
   const ids = [...new Set(commentIds)]
+
+  // An ARTIFACT comment's message sits in the artifact's shared revision conversation, not in `conversationId`
+  // (the comment's own root id). Drop those messages too and refresh that conversation's summary; the shared conversation
+  // itself is never deleted here.
+  for (const page of pages(ids, MESSAGE_PAGE)) {
+    const strays = await prisma.agentMessage.findMany({ where: { id: { in: page }, conversationId: { not: conversationId } }, select: { id: true, conversationId: true } })
+    for (const sharedId of new Set(strays.map((row) => row.conversationId))) {
+      await prisma.agentMessage.deleteMany({ where: { conversationId: sharedId, id: { in: strays.filter((row) => row.conversationId === sharedId).map((row) => row.id) } } })
+      const [latest, shared] = await Promise.all([
+        prisma.agentMessage.findFirst({ where: { conversationId: sharedId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { content: true } }),
+        prisma.agentConversation.findUnique({ where: { id: sharedId }, select: { updatedAt: true } }),
+      ])
+      // updatedAt is restated: the write extension would otherwise bump it to now.
+      if (shared) await prisma.agentConversation.updateMany({ where: { id: sharedId }, data: { summary: latest ? deriveConversationSummary(latest.content) ?? null : null, updatedAt: shared.updatedAt } })
+    }
+  }
 
   if (!threadDeleted) {
     await deleteMirrorMessages(prisma, conversationId, ids)

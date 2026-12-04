@@ -10,6 +10,7 @@ vi.mock("@/lib/links/service", () => ({ deleteLinksForEntity: links.deleteLinksF
 const dbHolder = vi.hoisted(() => ({ current: null as unknown }))
 vi.mock("@/lib/db", () => ({ default: () => dbHolder.current }))
 
+import { artifactRevisionConversationId } from "@/lib/artifact-revision-conversation"
 import {
   ARCHIVED_MIRROR_TITLE,
   COMMENT_MIRROR_MESSAGE_KIND,
@@ -49,13 +50,16 @@ function fakeDb(comments: Row[], extra: Extra = {}) {
   for (const message of extra.panelMessages ?? []) messages.set(message.id as string, message)
   const counts = extra.counts ?? {}
   const countOf = (name: string) => vi.fn(async () => counts[name] ?? 0)
-  const inIds = (where: { id?: { in?: string[]; notIn?: string[] }; conversationId?: string }, m: Row) =>
-    (where.conversationId === undefined || m.conversationId === where.conversationId) &&
+  const inIds = (where: { id?: { in?: string[]; notIn?: string[] }; conversationId?: string | { not?: string } }, m: Row) =>
+    (where.conversationId === undefined ||
+      (typeof where.conversationId === "object" ? m.conversationId !== where.conversationId.not : m.conversationId === where.conversationId)) &&
     (where.id?.in === undefined || where.id.in.includes(m.id as string))
   const db = {
     comment: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => comments.find((c) => c.id === where.id) ?? null),
-      findMany: vi.fn(async ({ where }: { where: { parentId?: string } }) => comments.filter((c) => (where.parentId ? c.parentId === where.parentId : true))),
+      findMany: vi.fn(async ({ where }: { where: { parentId?: string; id?: { in: string[] } } }) =>
+        comments.filter((c) => (where.parentId ? c.parentId === where.parentId : true) && (where.id?.in ? where.id.in.includes(c.id as string) : true)),
+      ),
     },
     workspaceMember: { findFirst: vi.fn(async () => ({ userId: "member-1" })) },
     agentConversation: {
@@ -410,5 +414,51 @@ describe("editedAt follows content, not updatedAt (resolve and reopen bump the r
     comments[0] = root({ body: "Changed text", updatedAt: t2 })
     await ensureConversationForComment(db as never, ROOT)
     expect(messages.get(ROOT)).toMatchObject({ content: "Changed text", editedAt: t2 })
+  })
+})
+
+
+describe("ARTIFACT comments land in the shared revision conversation", () => {
+  const SHARED = artifactRevisionConversationId(WS, TARGET)
+  const artifactRoot = (over: Row = {}) => root({ targetType: "ARTIFACT", ...over })
+  const artifactReply = (over: Row = {}) => reply({ targetType: "ARTIFACT", ...over })
+
+  it("never creates a per-comment conversation: the create path writes the message into the shared one", async () => {
+    const { db, conversations, messages } = fakeDb([artifactRoot()])
+    dbHolder.current = db
+    await mirrorCommentAfterCommit(ROOT)
+    expect([...conversations.keys()]).toEqual([SHARED])
+    expect(conversations.has(ROOT)).toBe(false)
+    expect(messages.get(ROOT)?.conversationId).toBe(SHARED)
+    expect(links.recordConversationLink).not.toHaveBeenCalled()
+  })
+
+  it("returns the shared conversation id for the locate repair, for a root and for a reply", async () => {
+    const { db, conversations, messages } = fakeDb([artifactRoot(), artifactReply()])
+    dbHolder.current = db
+    await expect(ensureConversationForComment(db as never, ROOT, { scope: "create-only" })).resolves.toEqual({ conversationId: SHARED, messageId: ROOT })
+    await expect(ensureConversationForComment(db as never, REPLY, { scope: "comment" })).resolves.toEqual({ conversationId: SHARED, messageId: REPLY })
+    expect([...conversations.keys()]).toEqual([SHARED])
+    expect(messages.get(REPLY)?.conversationId).toBe(SHARED)
+  })
+
+  it("a reply and a full-thread repair share the same conversation and never lower its updatedAt", async () => {
+    const { db, conversations, messages } = fakeDb([artifactRoot(), artifactReply()])
+    await ensureConversationForComment(db as never, REPLY)
+    expect([...conversations.keys()]).toEqual([SHARED])
+    expect([...messages.values()].map((m) => m.conversationId)).toEqual([SHARED, SHARED])
+    conversations.set(SHARED, { ...conversations.get(SHARED)!, updatedAt: t2 })
+    await ensureConversationForComment(db as never, ROOT)
+    expect(conversations.get(SHARED)?.updatedAt).toEqual(t2)
+  })
+
+  it("deleting an artifact comment removes its message from the shared conversation and keeps the conversation", async () => {
+    const { db, conversations, messages } = fakeDb([artifactRoot(), artifactReply()])
+    await ensureConversationForComment(db as never, ROOT)
+    await ensureConversationForComment(db as never, REPLY)
+    await removeCommentMirror(db as never, { conversationId: REPLY, commentIds: [REPLY], threadDeleted: false })
+    expect(messages.has(REPLY)).toBe(false)
+    expect(messages.has(ROOT)).toBe(true)
+    expect(conversations.has(SHARED)).toBe(true)
   })
 })

@@ -959,6 +959,17 @@ export async function finalizeAgentRun({
     }
   }
 
+  // Feedback that queued behind this artifact revision run becomes one follow-up run. This sits before the early return
+  // below so it also runs for conversation sandboxes, which is where artifact revision runs live.
+  if (status === "SUCCEEDED") {
+    try {
+      const { drainArtifactRevisionQueue } = await import("@/lib/artifact-revision-drain")
+      await drainArtifactRevisionQueue(prisma, { id: runId, conversationId: run.conversationId, workspaceId: run.workspaceId, userId: run.userId, agentId: run.agentId })
+    } catch {
+      /* Feedback stays in the conversation; the next comment or turn picks it up. */
+    }
+  }
+
   // Persistent stops go through the sweeper's durable owner. This also covers
   // terminal callbacks that win before the launch has released its reservation.
   // Best-effort atomic OAuth refresh sync-back for Docker ACP sandboxes before pausing/stopping.

@@ -10,6 +10,8 @@
  */
 
 import type { AppPrismaClient } from "@/lib/db"
+import { deriveConversationSummary } from "@/lib/agent-card-derive"
+import { ARTIFACT_REVISION_TITLE_PREFIX, artifactRevisionConversationId } from "@/lib/artifact-revision-conversation"
 import { deriveConversationTitleFromComment, mirrorCommentThread } from "@/lib/conversation-mirror"
 
 export { deriveConversationTitleFromComment }
@@ -87,6 +89,43 @@ export async function backfillUnifiedConversations(
       if (!ownerUserId) continue
 
       const replies = repliesByParent.get(root.id) ?? []
+      // Artifact feedback shares one revision conversation (lib/artifact-revision-conversation.ts). Promoting each root
+      // comment to its own conversation here would re-create, on every list load, the per-comment conversations that
+      // let several agents edit one artifact at once.
+      if (root.targetType === "ARTIFACT") {
+        const allMessages = [root, ...replies]
+        const lastMessage = allMessages[allMessages.length - 1]!
+        const updatedAt = lastMessage.updatedAt > root.updatedAt ? lastMessage.updatedAt : root.updatedAt
+        const summary = deriveConversationSummary(lastMessage.body) ?? deriveConversationTitleFromComment(root.body).slice(0, 140)
+        const conversationId = artifactRevisionConversationId(workspaceId, root.targetId)
+        await prisma.agentConversation.upsert({
+          where: { id: conversationId },
+          create: { id: conversationId, workspaceId, userId: ownerUserId, title: ARTIFACT_REVISION_TITLE_PREFIX, summary, targetType: "ARTIFACT", targetId: root.targetId, visibility: "WORKSPACE", status: "OPEN", agentMode: "MENTION_ONLY", source: root.source ?? "BROWSER", createdAt: root.createdAt, updatedAt },
+          update: {},
+        })
+        for (const item of allMessages) {
+          const isAssistant = item.authorType === "AGENT" || item.authorType === "AI"
+          const editedAt = item.updatedAt > item.createdAt ? item.updatedAt : null
+          await prisma.agentMessage.upsert({
+            where: { id: item.id },
+            create: {
+              id: item.id,
+              conversationId,
+              role: isAssistant ? "assistant" : "user",
+              content: item.body,
+              authorUserId: item.authorId,
+              authorName: item.authorName,
+              authorType: item.authorType ?? (isAssistant ? "AGENT" : "HUMAN"),
+              messageKind: "COMMENT",
+              editedAt,
+              createdAt: item.createdAt,
+            },
+            update: { content: item.body, editedAt },
+          })
+          messagesPromoted++
+        }
+        continue
+      }
       const { messagesPromoted: promoted, linkCreated } = await mirrorCommentThread(prisma, { root, replies, ownerUserId })
       conversationsPromoted++
       messagesPromoted += promoted
