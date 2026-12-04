@@ -64,7 +64,9 @@ export function LivePreviewPanel({
   const base = conversationId ? `/api/agent/conversations/${conversationId}/preview?workspaceId=${encodeURIComponent(workspaceId)}` : null
   // Track the active request base so stale GET/POST responses from a previous conversation never overwrite the current one.
   const activeBaseRef = useRef<string | null>(base)
-  activeBaseRef.current = base
+  useEffect(() => {
+    activeBaseRef.current = base
+  }, [base])
 
   const refreshInfo = useCallback(
     async (signal?: AbortSignal) => {
