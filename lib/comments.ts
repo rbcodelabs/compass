@@ -8,7 +8,7 @@ import { followingAvailable } from "@/lib/following-flag"
 import { runAfterCommit } from "@/lib/following-commit"
 import { applyFollowingEffects, buildCommentEffects, resolveCommentFollowActor } from "@/lib/following-hooks"
 import { isSubjectTypeActive } from "@/lib/followable"
-import { mirrorCommentAfterCommit, removeCommentMirrorAfterCommit } from "@/lib/conversation-mirror"
+import { ensureConversationForComment, mirrorCommentAfterCommit, removeCommentMirrorAfterCommit } from "@/lib/conversation-mirror"
 import type { AppTransactionClient } from "@/lib/db"
 
 export const COMMENT_TARGET_TYPES = [
@@ -128,6 +128,23 @@ export async function createCommentRows(
   return comment
 }
 
+/**
+ * Artifact feedback shares ONE revision conversation per artifact (lib/artifact-revision-conversation.ts) instead of
+ * the per-root-comment mirror every other target gets (lib/conversation-mirror.ts). Written after the comment has committed, on the
+ * global client, and logs instead of throwing, like the mirror. Status and title belong to the artifact's conversation, not to
+ * whichever comment arrived last.
+ */
+async function mirrorArtifactCommentAfterCommit(commentId: string): Promise<void> {
+  await runAfterCommit(async () => {
+    try {
+      // ensureConversationForComment routes every ARTIFACT comment to the shared revision conversation.
+      await ensureConversationForComment(getPrisma(), commentId, { scope: "comment" })
+    } catch (error) {
+      console.error("[comments] artifact revision conversation write failed", error)
+    }
+  })
+}
+
 export async function resolveCommentTarget(targetType: CommentTargetType, targetId: string) {
   const prisma = getPrisma()
   switch (targetType) {
@@ -245,7 +262,7 @@ export async function createComment(input: CreateCommentInput, options: { before
   return comment
   }, { atomic: Boolean(options.beforeCreate) })
   // The mirror is written after the comment has committed, outside its transaction (never throws).
-  await mirrorCommentAfterCommit(comment.id)
+  await (comment.targetType === "ARTIFACT" ? mirrorArtifactCommentAfterCommit(comment.id) : mirrorCommentAfterCommit(comment.id))
   await followAfterComment(input, comment.id)
   return getComment(comment.id)
 }
@@ -308,7 +325,7 @@ export async function setCommentStatus(commentId: string, status: CommentStatus)
 
 export async function deleteComment(commentId: string) {
   const prisma = getPrisma()
-  const existing = await prisma.comment.findUnique({ where: { id: commentId }, select: { id: true, parentId: true } })
+  const existing = await prisma.comment.findUnique({ where: { id: commentId }, select: { id: true, parentId: true, targetType: true } })
   if (!existing) return null
   const replies = existing.parentId ? [] : await prisma.comment.findMany({ where: { parentId: commentId }, select: { id: true } })
   const ids = [...replies.map((reply) => reply.id), commentId]
@@ -318,6 +335,6 @@ export async function deleteComment(commentId: string) {
   await prisma.commentExternalAuthor.deleteMany({ where: { commentId: { in: ids } } })
   if (!existing.parentId) await prisma.comment.deleteMany({ where: { parentId: commentId } })
   await prisma.comment.delete({ where: { id: commentId } })
-  await removeCommentMirrorAfterCommit({ conversationId: existing.parentId ?? commentId, commentIds: ids, threadDeleted: !existing.parentId })
+  if (existing.targetType !== "ARTIFACT") await removeCommentMirrorAfterCommit({ conversationId: existing.parentId ?? commentId, commentIds: ids, threadDeleted: !existing.parentId })
   return { id: commentId, deletedReplies: replies.length }
 }

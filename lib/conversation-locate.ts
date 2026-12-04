@@ -26,6 +26,7 @@
 import { accessibleConversationsWhere } from "@/lib/agent-conversation-access"
 import type { AppPrismaClient } from "@/lib/db"
 import { ensureConversationForComment } from "@/lib/conversation-mirror"
+import { artifactRevisionConversationId } from "@/lib/artifact-revision-conversation"
 import { COMMENT_TARGET_TYPES, resolveCommentTarget, type CommentTargetType } from "@/lib/comments"
 
 /** True when the comment's target still exists in `workspaceId` (the comments API's own authorization precondition). */
@@ -77,7 +78,8 @@ export async function locateConversationMessage(
 
   const comment = await prisma.comment.findUnique({ where: { id: messageId }, select: { id: true, workspaceId: true, parentId: true, targetType: true, targetId: true } })
   if (!comment || comment.workspaceId !== workspaceId) return null
-  const rootId = comment.parentId ?? comment.id
+  // An ARTIFACT comment's message lives in the artifact's shared revision conversation, not one named by its root.
+  const rootId = comment.targetType === "ARTIFACT" ? artifactRevisionConversationId(workspaceId, comment.targetId) : (comment.parentId ?? comment.id)
 
   const existing = await prisma.agentConversation.findUnique({ where: { id: rootId }, select: { id: true } })
   if (existing) {
