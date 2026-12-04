@@ -15,7 +15,7 @@ import { resetCatalogFailureCache } from "@/lib/agent-model-catalog"
 
 const get = (query: string) => GET(new Request(`https://compass.test/api/agent/choices?${query}`))
 
-afterEach(() => { delete process.env.COMPASS_CLOUD_AGENT_MODELS; delete process.env.AGENT_MODEL_PROVIDER; delete process.env.AGENT_MODEL_ID; delete process.env.AGENT_HARNESS; delete process.env.AGENT_ENABLED_HARNESSES })
+afterEach(() => { delete process.env.COMPASS_CLOUD_AGENT_MODELS; delete process.env.AGENT_MODEL_PROVIDER; delete process.env.AGENT_MODEL_ID; delete process.env.AGENT_HARNESS; delete process.env.AGENT_ENABLED_HARNESSES; delete process.env.CLAUDE_CODE_OAUTH_TOKEN })
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -135,6 +135,31 @@ describe("GET /api/agent/choices", () => {
       expect(offered).toContain("anthropic/claude-sonnet-5.5")
       expect(body.agents[0].model).toBe("claude-sonnet-5")
       expect(body.agents[1].model).toBe("gemini-4-neon-high")
+    })
+
+    it("lists claude-* models on claude-subscription when CLAUDE_CODE_OAUTH_TOKEN is set, and omits them when missing or disabled", async () => {
+      process.env.AGENT_HARNESS = "antigravity"
+      process.env.AGENT_ENABLED_HARNESSES = "claude,antigravity,opencode-acp"
+      process.env.AGENT_MODEL_PROVIDER = "claude-subscription"
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-test"
+      const withToken = await (await get("workspaceId=ws-1")).json()
+      const offeredWithToken = withToken.models.map((m: { value: string }) => m.value)
+      expect(offeredWithToken).toContain("claude-sonnet-5")
+      expect(offeredWithToken).toContain("gemini-4-neon-high")
+      expect(offeredWithToken).toContain("anthropic/claude-sonnet-5.5")
+
+      delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+      const withoutToken = await (await get("workspaceId=ws-1")).json()
+      const offeredWithoutToken = withoutToken.models.map((m: { value: string }) => m.value)
+      expect(offeredWithoutToken).not.toContain("claude-sonnet-5")
+      expect(offeredWithoutToken).toContain("gemini-4-neon-high")
+
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-ant-oat01-test"
+      process.env.AGENT_ENABLED_HARNESSES = "antigravity"
+      const claudeDisabled = await (await get("workspaceId=ws-1")).json()
+      const offeredDisabled = claudeDisabled.models.map((m: { value: string }) => m.value)
+      expect(offeredDisabled).not.toContain("claude-sonnet-5")
+      expect(offeredDisabled).toContain("gemini-4-neon-high")
     })
   })
 })
