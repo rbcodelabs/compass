@@ -16,7 +16,8 @@ install -m 0644 "$HERE"/systemd/* "$HOME/.config/systemd/user/"
 install -m 0644 "$HERE/healthcheck.js" "$COMPASS_HOME/healthcheck.js"
 [ -f "$HERE/RUNBOOK.md" ] && install -m 0644 "$HERE/RUNBOOK.md" "$COMPASS_HOME/RUNBOOK.md"
 [ -f "$COMPASS_HOME/app.conf.env" ] || install -m 0644 "$HERE/app.conf.env.example" "$COMPASS_HOME/app.conf.env"
-printf '[engine]\nimage_copy_tmp_dir="/tmp/compass-sbx-copy"\n' > "$COMPASS_HOME/sbx/containers.conf"
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+printf '[engine]\nimage_copy_tmp_dir="/tmp/compass-sbx-copy"\ntmp_dir="%s/compass-sbx-tmp"\n' "$RUNTIME_DIR" > "$COMPASS_HOME/sbx/containers.conf"
 # Secret files derived from generated.env (PGPW, AUTH_SECRET, MIGRATION_SECRET): never printed, always mode 600.
 if [ -f "$COMPASS_HOME/generated.env" ]; then
   # shellcheck disable=SC1091

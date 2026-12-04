@@ -15,7 +15,7 @@ Single-operator, private-network deployment of Compass with LAN sign-in and the 
 |---|---|---|
 | PostgreSQL 16 | `compass-lan-test-pg.service` (Quadlet) | image pinned by digest; data in the named volume `compass-pgdata` |
 | App | `compass-lan-test-app.service` (Quadlet) | image `localhost/compass-lan-test:current`; port 3180; healthcheck on `/api/health`; `Restart=always` |
-| Sandbox Podman API | `compass-sbx-podman.service` | isolated storage `~/compass-lan-test/sbx/root`; socket directory `/run/user/1000/compass-sbx-api`; holds the agent base and golden images |
+| Sandbox Podman API | `compass-sbx-podman.service` | isolated storage `~/compass-lan-test/sbx/root`; runroot `/run/user/1000/compass-sbx`; isolated per-boot `tmp_dir` `/run/user/1000/compass-sbx-tmp` (must stay separate from the default `/run/user/1000/libpod/tmp` so Podman recreates `overlay-containers/*/userdata` after a host reboot instead of failing container resume with `userdata/resolv.conf: no such file or directory`); socket directory `/run/user/1000/compass-sbx-api`; holds the agent base and golden images |
 | Artifacts | `~/compass-lan-test/artifacts` mounted at `/tmp/compass-artifacts` | with no S3/Blob storage the app keeps capability-pack files, agent session files and import assets here. Without this mount they vanish when the container is recreated and every agent turn fails with `Capability pack artifact not found`. Back it up with the database; the pack can be reinstalled from its settings if lost |
 | Backups | `compass-backup.timer` | daily 03:15, `pg_dump -Fc`, keeps 14, in `~/compass-lan-test/backups` (dir 700, files 600) |
 
