@@ -4,6 +4,7 @@ import { listRunnableAgents } from "@/lib/agent-run-identity"
 import { agentModelLabel } from "@/lib/agent-models"
 import { loadAgentModelCatalog } from "@/lib/agent-model-catalog"
 import { resolveAgentHarness } from "@/lib/agent-harness"
+import { loadAgentHarnesses } from "@/lib/agent-harness-store"
 import { connectorDefinition, connectorAccessView } from "@/lib/mcp-connectors/config"
 import { listConnectedGrants } from "@/lib/mcp-connectors/store"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
@@ -40,10 +41,14 @@ export async function GET(request: Request) {
   if (!workspace) return empty
   const harness = resolveAgentHarness(process.env.AGENT_HARNESS)
   const { agents, defaultAgentId } = await listRunnableAgents(prisma, { userId: session.user.id, workspaceId: workspace.id })
+  const agentHarnesses = await loadAgentHarnesses(prisma, agents.map((a) => a.id))
   const supported = modelChoiceSupported(harness)
   const models = selectableTurnModels(harness)
   const deploymentModel = deploymentDefaultModel(harness)
-  const agentList = agents.map((agent) => ({ id: agent.id, name: agent.name, shared: agent.ownerType === "WORKSPACE", model: agentOwnModel(agent.model, harness) }))
+  const agentList = agents.map((agent) => {
+    const effectiveHarness = agentHarnesses.get(agent.id) ?? harness
+    return { id: agent.id, name: agent.name, shared: agent.ownerType === "WORKSPACE", model: agentOwnModel(agent.model, effectiveHarness), harness: agentHarnesses.get(agent.id) ?? null }
+  })
   const labelled = new Set<string>([deploymentModel, ...agentList.flatMap((agent) => (agent.model ? [agent.model] : []))])
   // An agent can own a gateway-catalog model (set in agent setup) that the curated chat menu does not list: show its catalog
   // name when the catalog is readable, else the bare id. The chat menu itself stays on the curated list.

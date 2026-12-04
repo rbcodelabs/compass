@@ -23,10 +23,71 @@ import { ACP_HARNESS_PROFILES, acpDefaultModel, isAcpHarness, type AcpHarnessId 
 
 export type AgentHarness = "claude" | "opencode" | AcpHarnessId
 
+export const ALL_AGENT_HARNESSES: readonly AgentHarness[] = ["claude", "opencode", "antigravity", "opencode-acp"]
+
+export const AGENT_HARNESS_LABELS: Readonly<Record<AgentHarness, string>> = {
+  claude: "Claude (Agent SDK)",
+  opencode: "OpenCode (AI Gateway)",
+  antigravity: "Gemini Antigravity (ACP)",
+  "opencode-acp": "OpenCode (ACP)",
+}
+
 export const DEFAULT_AGENT_HARNESS: AgentHarness = "claude"
 
 export { isAcpHarness, acpDefaultModel }
 export type { AcpHarnessId }
+
+/** Strict parser for stored or user-submitted harness values. Unknown/blank values return null. */
+export function parseAgentHarness(value: unknown): AgentHarness | null {
+  if (typeof value !== "string") return null
+  const normalized = value.trim().toLowerCase()
+  if (normalized === "claude" || normalized === "opencode" || normalized === "antigravity" || normalized === "opencode-acp") {
+    return normalized
+  }
+  return null
+}
+
+/**
+ * Harnesses allowed on this deployment. Always includes the deployment default (`AGENT_HARNESS`).
+ * Additional harnesses are opted in via comma-separated `AGENT_ENABLED_HARNESSES` (e.g. `claude,antigravity,opencode-acp`).
+ * Unset/blank `AGENT_ENABLED_HARNESSES` returns only the deployment default, so existing deployments see no harness picker.
+ */
+export function enabledAgentHarnesses(env: Record<string, string | undefined> = process.env): AgentHarness[] {
+  const defaultHarness = resolveAgentHarness(env.AGENT_HARNESS)
+  const out: AgentHarness[] = [defaultHarness]
+  const raw = env.AGENT_ENABLED_HARNESSES ?? ""
+  for (const part of raw.split(",")) {
+    const parsed = parseAgentHarness(part)
+    if (parsed && !out.includes(parsed)) out.push(parsed)
+  }
+  return out
+}
+
+export type EffectiveHarnessResolution =
+  | { ok: true; harness: AgentHarness }
+  | { ok: false; code: "HARNESS_DISABLED"; message: string }
+
+/**
+ * Resolves the effective harness for a run. Fails closed when an agent asks for a harness that is
+ * not enabled on this deployment (never silently downgrades to Claude).
+ */
+export function resolveEffectiveAgentHarness(input: {
+  agentHarness?: AgentHarness | null
+  env?: Record<string, string | undefined>
+}): EffectiveHarnessResolution {
+  const env = input.env ?? process.env
+  const deploymentHarness = resolveAgentHarness(env.AGENT_HARNESS)
+  if (!input.agentHarness) return { ok: true, harness: deploymentHarness }
+  const allowed = enabledAgentHarnesses(env)
+  if (!allowed.includes(input.agentHarness)) {
+    return {
+      ok: false,
+      code: "HARNESS_DISABLED",
+      message: `This agent is configured to run on the "${input.agentHarness}" harness, which is not enabled on this deployment.`,
+    }
+  }
+  return { ok: true, harness: input.agentHarness }
+}
 
 /**
  * Exact version of both `opencode-ai` (CLI) and `@opencode-ai/sdk`. Baked into the golden

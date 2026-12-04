@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { changedRunLimits, CloudAgentFields, EMPTY_CLOUD_AGENT_VALUES, runLimitText, type CloudAgentFormValues, type CloudAgentModelOption, type CloudAgentModelUi } from "@/components/settings/cloud-agent-form";
+import { changedRunLimits, CloudAgentFields, EMPTY_CLOUD_AGENT_VALUES, runLimitText, type CloudAgentFormValues, type CloudAgentHarnessOption, type CloudAgentModelOption, type CloudAgentModelUi } from "@/components/settings/cloud-agent-form";
+import type { AgentHarness } from "@/lib/agent-harness";
 import type { AgentInvokePolicy } from "@/lib/agent-ownership";
 
 export type WorkspaceAgentRow = {
@@ -33,6 +34,8 @@ export type WorkspaceAgentRow = {
   maxRunsPerDay?: number | null;
   /** STANDARD | DEVELOPER. Only sent for editable cloud agents. */
   sandboxClass?: "STANDARD" | "DEVELOPER";
+  /** Configured execution harness (null = deployment default). Only sent for editable cloud agents. */
+  harness?: AgentHarness | null;
   /** Git author for commits (both or neither). Only sent for editable cloud agents. */
   gitAuthorName?: string | null;
   gitAuthorEmail?: string | null;
@@ -54,13 +57,13 @@ function SandboxClassSelect({ id, value, onChange, developerSandboxEnabled, disa
   </div>;
 }
 
-function CloudAgentEditor({ agent, models, modelUi, disabled, developerSandboxEnabled, onSave }: { agent: WorkspaceAgentRow; models: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi; disabled: boolean; developerSandboxEnabled: boolean; onSave: (values: CloudAgentFormValues, sandboxClass: "STANDARD" | "DEVELOPER", gitAuthor: { name: string; email: string }) => void }) {
+function CloudAgentEditor({ agent, models, modelUi, harnessOptions, defaultHarness, disabled, developerSandboxEnabled, onSave }: { agent: WorkspaceAgentRow; models: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi; harnessOptions?: CloudAgentHarnessOption[]; defaultHarness?: AgentHarness; disabled: boolean; developerSandboxEnabled: boolean; onSave: (values: CloudAgentFormValues, sandboxClass: "STANDARD" | "DEVELOPER", gitAuthor: { name: string; email: string }) => void }) {
   const [gitName, setGitName] = useState(agent.gitAuthorName ?? "");
   const [gitEmail, setGitEmail] = useState(agent.gitAuthorEmail ?? "");
   const [sandboxClass, setSandboxClass] = useState<"STANDARD" | "DEVELOPER">(agent.sandboxClass ?? "STANDARD");
-  const [values, setValues] = useState<CloudAgentFormValues>({ name: agent.name, description: agent.description ?? "", instructions: agent.instructions ?? "", model: agent.model ?? "", invokePolicy: agent.invokePolicy ?? "WORKSPACE_MEMBERS", maxConcurrentRuns: runLimitText(agent.maxConcurrentRuns), maxRunsPerDay: runLimitText(agent.maxRunsPerDay) });
+  const [values, setValues] = useState<CloudAgentFormValues>({ name: agent.name, description: agent.description ?? "", instructions: agent.instructions ?? "", model: agent.model ?? "", harness: agent.harness ?? "", invokePolicy: agent.invokePolicy ?? "WORKSPACE_MEMBERS", maxConcurrentRuns: runLimitText(agent.maxConcurrentRuns), maxRunsPerDay: runLimitText(agent.maxRunsPerDay) });
   return <form className="mt-3 min-w-0 space-y-2 border-t border-border-default pt-3" aria-label={`Edit ${agent.name}`} onSubmit={(e) => { e.preventDefault(); onSave(values, sandboxClass, { name: gitName, email: gitEmail }); }}>
-    <CloudAgentFields values={values} onChange={setValues} models={models} modelUi={modelUi} disabled={disabled} showInvokePolicy={!!agent.shared} showRunLimits />
+    <CloudAgentFields values={values} onChange={setValues} models={models} modelUi={modelUi} harnessOptions={harnessOptions} defaultHarness={defaultHarness} disabled={disabled} showInvokePolicy={!!agent.shared} showRunLimits />
     {agent.shared && <SandboxClassSelect id={`sandbox-class-${agent.id}`} value={sandboxClass} onChange={setSandboxClass} developerSandboxEnabled={developerSandboxEnabled} disabled={disabled} />}
     <div className="space-y-1">
       <Label htmlFor={`git-author-name-${agent.id}`}>Git author name</Label>
@@ -73,7 +76,7 @@ function CloudAgentEditor({ agent, models, modelUi, disabled, developerSandboxEn
   </form>;
 }
 
-export function WorkspaceAgentsPanel({ orgSlug, workspaceSlug, agents, canManage, models = [], modelUi, developerSandboxEnabled = false }: { orgSlug: string; workspaceSlug: string; agents: WorkspaceAgentRow[]; canManage: boolean; models?: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi; developerSandboxEnabled?: boolean }) {
+export function WorkspaceAgentsPanel({ orgSlug, workspaceSlug, agents, canManage, models = [], modelUi, harnessOptions = [], defaultHarness, developerSandboxEnabled = false }: { orgSlug: string; workspaceSlug: string; agents: WorkspaceAgentRow[]; canManage: boolean; models?: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi; harnessOptions?: CloudAgentHarnessOption[]; defaultHarness?: AgentHarness; developerSandboxEnabled?: boolean }) {
   const router = useRouter();
   const [selected, setSelected] = useState("");
   const [access, setAccess] = useState<"READ" | "WRITE">("READ");
@@ -118,13 +121,13 @@ export function WorkspaceAgentsPanel({ orgSlug, workspaceSlug, agents, canManage
           {canManage && <Button variant="outline" size="sm" aria-label={`Revoke access to ${a.name}`} disabled={pending} onClick={() => run(() => revokeWorkspaceAgent(orgSlug, workspaceSlug, a.id))}>Revoke access</Button>}
         </div>
       </div>
-      {editing === a.id && <CloudAgentEditor agent={a} models={models} modelUi={modelUi} disabled={pending} developerSandboxEnabled={developerSandboxEnabled} onSave={(values, sandboxClass, gitAuthor) => run(() => updateCloudAgent(a.id, { name: values.name, description: values.description, instructions: values.instructions, model: values.model || null, ...(a.shared ? { invokePolicy: values.invokePolicy === "OWNER" ? "ADMINS" : values.invokePolicy } : {}), ...changedRunLimits(values, a), ...(a.shared && sandboxClass !== (a.sandboxClass ?? "STANDARD") ? { sandboxClass } : {}), ...(gitAuthor.name.trim() !== (a.gitAuthorName ?? "") || gitAuthor.email.trim() !== (a.gitAuthorEmail ?? "") ? { gitAuthorName: gitAuthor.name, gitAuthorEmail: gitAuthor.email } : {}) }), () => setEditing(null))} />}
+      {editing === a.id && <CloudAgentEditor agent={a} models={models} modelUi={modelUi} harnessOptions={harnessOptions} defaultHarness={defaultHarness} disabled={pending} developerSandboxEnabled={developerSandboxEnabled} onSave={(values, sandboxClass, gitAuthor) => run(() => updateCloudAgent(a.id, { name: values.name, description: values.description, instructions: values.instructions, model: values.model || null, ...((values.harness || null) !== (a.harness ?? null) ? { harness: (values.harness || null) as AgentHarness | null } : {}), ...(a.shared ? { invokePolicy: values.invokePolicy === "OWNER" ? "ADMINS" : values.invokePolicy } : {}), ...changedRunLimits(values, a), ...(a.shared && sandboxClass !== (a.sandboxClass ?? "STANDARD") ? { sandboxClass } : {}), ...(gitAuthor.name.trim() !== (a.gitAuthorName ?? "") || gitAuthor.email.trim() !== (a.gitAuthorEmail ?? "") ? { gitAuthorName: gitAuthor.name, gitAuthorEmail: gitAuthor.email } : {}) }), () => setEditing(null))} />}
     </li>)}</ul>
     {(creating
       ? <form className="min-w-0 space-y-2 rounded-md border border-border-default p-3" aria-label="New cloud agent" onSubmit={(e) => {
           e.preventDefault();
           run(async () => {
-            const result = await createCloudAgent({ orgSlug, workspaceSlug, name: draft.name, description: draft.description, instructions: draft.instructions, model: draft.model || null, ownerType, access: newAccess, ...(ownerType === "WORKSPACE" ? { invokePolicy: draft.invokePolicy === "OWNER" ? "ADMINS" : draft.invokePolicy, ...(newSandboxClass === "DEVELOPER" ? { sandboxClass: newSandboxClass } : {}) } : {}) });
+            const result = await createCloudAgent({ orgSlug, workspaceSlug, name: draft.name, description: draft.description, instructions: draft.instructions, model: draft.model || null, ...(draft.harness ? { harness: draft.harness as AgentHarness } : {}), ownerType, access: newAccess, ...(ownerType === "WORKSPACE" ? { invokePolicy: draft.invokePolicy === "OWNER" ? "ADMINS" : draft.invokePolicy, ...(newSandboxClass === "DEVELOPER" ? { sandboxClass: newSandboxClass } : {}) } : {}) });
             setNotice(result.enabledInWorkspace ? "Agent created and enabled in this workspace." : "Agent created. A workspace administrator needs to enable it before it can run here.");
           }, () => { setCreating(false); setDraft(EMPTY_CLOUD_AGENT_VALUES); setNewSandboxClass("STANDARD"); });
         }}>
@@ -134,7 +137,7 @@ export function WorkspaceAgentsPanel({ orgSlug, workspaceSlug, agents, canManage
           <option value="USER">Personal (only you can run it)</option>
           {canManage && <option value="WORKSPACE">Shared (owned by this workspace)</option>}
         </select>
-        <CloudAgentFields values={draft} onChange={setDraft} models={models} modelUi={modelUi} disabled={pending} showInvokePolicy={ownerType === "WORKSPACE"} />
+        <CloudAgentFields values={draft} onChange={setDraft} models={models} modelUi={modelUi} harnessOptions={harnessOptions} defaultHarness={defaultHarness} disabled={pending} showInvokePolicy={ownerType === "WORKSPACE"} />
         {ownerType === "WORKSPACE" ? <SandboxClassSelect id="new-agent-sandbox" value={newSandboxClass} onChange={setNewSandboxClass} developerSandboxEnabled={developerSandboxEnabled} disabled={pending} /> : <p className="text-xs text-muted-foreground">Personal agents run in the standard sandbox. Make the agent shared to use the developer sandbox.</p>}
         {canManage && <>
           <Label htmlFor="new-agent-access">Access in this workspace</Label>

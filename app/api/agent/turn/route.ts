@@ -70,6 +70,7 @@ import {
 } from "@/lib/agent-sandbox-fence"
 import { AGENT_SANDBOX_IDLE_MS, agentSandboxReuseEnabled, sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
 import { resolveGatewayCredential, resolveAgentHarness, agentModelForHarness } from "@/lib/agent-harness"
+import { resolveRunHarness } from "@/lib/agent-harness-store"
 import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth, seedAcpAuthIntoSandbox, syncRefreshedAcpAuthFromSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
 import { sandboxProviderId } from "@/lib/sandbox-provider-select"
@@ -533,7 +534,12 @@ export async function POST(request: NextRequest) {
   // is stored as "" rather than unset, and a whitespace-only value would be
   // forwarded into the sandbox as a credential and only fail after a sandbox boot
   // and an MCP key mint, as an opaque auth error. Reject it here, where it is free.
-  const harness = resolveAgentHarness(process.env.AGENT_HARNESS)
+  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent?.id ?? null })
+  if (!harnessPicked.ok) {
+    await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
+    return Response.json({ error: harnessPicked.message, code: harnessPicked.code }, { status: 400 })
+  }
+  const harness = harnessPicked.harness
   // A workspace's own Anthropic key (BYOK, TASK-89) beats the platform key and forces the Anthropic provider; absent one, the platform resolution is unchanged.
   const resolved = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, workspaceId) : null
   if (resolved && !resolved.ok) {
@@ -611,7 +617,7 @@ export async function POST(request: NextRequest) {
   }
   const developer = { enabled: sandboxClass === "DEVELOPER", npmToken: developerNpmToken() }
   // Final now (a default agent may have yielded to the built-in one above): what the run really runs on, recorded on the run.
-  const turnModel = effectiveTurnModel({ explicit: explicitModel, agentModel: runAgent?.model, harness: resolveAgentHarness(process.env.AGENT_HARNESS) })
+  const turnModel = effectiveTurnModel({ explicit: explicitModel, agentModel: runAgent?.model, harness })
   if (linkedConversation?.interviewProcessingJson && !explicitContinuation) {
     const leaseMs = detached ? budgetMs + RUN_INFRA_GRACE_MS : DEFAULT_INTERVIEW_CLAIM_LEASE_MS
     try { interviewClaim = await claimInterviewProcessing(conversationIdResolved, userId, workspaceId, body.retry === true, leaseMs) }

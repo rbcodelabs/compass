@@ -965,13 +965,14 @@ export async function finalizeAgentRun({
   const sandboxName = run.sandboxName ?? agentRunSandboxName(runId)
   if (sandboxProviderId() === "docker") {
     try {
-      const { isAcpHarness, resolveAgentHarness } = await import("@/lib/agent-harness")
-      const harness = resolveAgentHarness(process.env.AGENT_HARNESS)
-      if (isAcpHarness(harness)) {
+      const { isAcpHarness } = await import("@/lib/agent-acp-profiles")
+      const { resolveRunHarness } = await import("@/lib/agent-harness-store")
+      const picked = await resolveRunHarness(prisma, { agentId: run.agentId ?? null })
+      if (picked.ok && isAcpHarness(picked.harness)) {
         const { getSandboxProvider } = await import("@/lib/sandbox-provider-select")
         const { syncRefreshedAcpAuthFromSandbox } = await import("@/lib/agent-acp-auth")
         const sandbox = await getSandboxProvider().getByName(sandboxName, { resume: false })
-        await syncRefreshedAcpAuthFromSandbox({ sandbox, harness })
+        await syncRefreshedAcpAuthFromSandbox({ sandbox, harness: picked.harness })
       }
     } catch {
       /* best-effort: never block run finalization */
