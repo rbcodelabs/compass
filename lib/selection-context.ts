@@ -127,6 +127,26 @@ export function resolveSelectionContext(
   }
 }
 
+/**
+ * The context for text selected inside an artifact's sandboxed preview, where no
+ * data-ctx-* annotations can reach. Workspace slugs come from the page's own path
+ * (/<org>/<workspace>/...), the same source resolveSelectionContext falls back to.
+ */
+export function artifactSelectionContext(
+  artifact: { id: string; title: string },
+  pathname: string,
+): SelectionContext | null {
+  const base = slugsFromPath(pathname)
+  if (!base || !isEntityId(artifact.id)) return null
+  const entityTitle = oneLine(artifact.title, CTX_TITLE_MAX)
+  return {
+    entityType: "artifact",
+    entityId: artifact.id,
+    ...(entityTitle ? { entityTitle } : {}),
+    url: entityPath({ ...base, type: "artifact", id: artifact.id }),
+  }
+}
+
 function slugsFromPath(pathname: string): { orgSlug: string; workspaceSlug: string } | null {
   const [org, workspace] = pathname.split("/").filter(Boolean)
   if (!org || !workspace) return null

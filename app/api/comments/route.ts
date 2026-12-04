@@ -42,6 +42,7 @@ function parseElementFingerprint(value: unknown): ElementAnchorInput["elementFin
     rectYRatio: num("rectYRatio"),
     rectWRatio: num("rectWRatio"),
     rectHRatio: num("rectHRatio"),
+    quote: str("quote", 500),
   }
 }
 

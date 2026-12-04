@@ -5,7 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 type PreviewProps = {
   pickMode?: boolean
-  onElementPicked?: (picked: { selector: string | null; fingerprint: Record<string, unknown> }) => void
+  quickComment?: boolean
+  onSelectionChange?: (selection: unknown) => void
+  renderOverlay?: (box: { width: number; height: number }) => React.ReactNode
+  onElementPicked?: (picked: { selector: string | null; fingerprint: Record<string, unknown>; geometry?: { left: number; top: number; width: number; height: number } }) => void
   onAnchorsResolved?: (resolutions: Record<string, unknown>) => void
   resolutions?: Record<string, { status: string }>
   renderPin?: (commentId: string, resolution: { status: string }) => React.ReactNode
@@ -21,6 +24,7 @@ vi.mock("@/components/docs/artifact-preview", () => ({
     latestProps = props
     return (
       <div data-testid="preview-stub" data-pick-mode={props.pickMode ? "true" : "false"}>
+        {props.renderOverlay?.({ width: 800, height: 600 })}
         {Object.entries(props.resolutions ?? {}).map(([commentId, resolution]) =>
           resolution.status === "anchored" ? <div key={commentId}>{props.renderPin?.(commentId, resolution)}</div> : null,
         )}
@@ -234,4 +238,84 @@ it("hides Resolve when the viewer can't moderate and shows the error when it is 
   fireEvent.click(screen.getByRole("button", { name: "Resolve thread by Dana" }))
   expect(await screen.findByRole("alert")).toHaveTextContent("Not found")
   expect(screen.getByRole("button", { name: "Resolve thread by Dana" })).toBeInTheDocument()
+})
+
+const SELECTION = {
+  text: "Rates updated daily",
+  rect: { left: 100, top: 200, width: 120, height: 18 },
+  selector: "main > p",
+  fingerprint: { tag: "p", text: "Rates updated daily at noon", quote: "Rates updated daily" },
+}
+
+it("opts the preview into quick comment", async () => {
+  render(<ArtifactViewer {...props} />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  expect(latestProps.quickComment).toBe(true)
+})
+
+it("shows a Comment pill for a text selection and nothing when it clears", async () => {
+  render(<ArtifactViewer {...props} />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  expect(screen.queryByTestId("artifact-selection-pill")).not.toBeInTheDocument()
+  act(() => latestProps.onSelectionChange?.(SELECTION))
+  expect(screen.getByTestId("artifact-selection-pill")).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "Comment" })).toBeInTheDocument()
+  act(() => latestProps.onSelectionChange?.(null))
+  expect(screen.queryByTestId("artifact-selection-pill")).not.toBeInTheDocument()
+})
+
+it("comments on a selection from an anchored popover and posts the quote with the anchor", async () => {
+  render(<ArtifactViewer {...props} />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  act(() => latestProps.onSelectionChange?.(SELECTION))
+  fireEvent.click(screen.getByRole("button", { name: "Comment" }))
+
+  expect(screen.queryByTestId("artifact-selection-pill")).not.toBeInTheDocument()
+  const popover = screen.getByTestId("artifact-comment-popover")
+  expect(popover).toHaveTextContent("Commenting on “Rates updated daily”")
+
+  fetchMock.mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify({ id: "comment-2" }), { status: 201 })))
+  fireEvent.change(screen.getByRole("textbox", { name: "Anchored feedback" }), { target: { value: "Which timezone?" } })
+  fireEvent.click(screen.getByRole("button", { name: "Post feedback" }))
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+  const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")
+  const body = JSON.parse(postCall?.[1].body as string)
+  expect(body.elementAnchor.elementSelector).toBe("main > p")
+  expect(body.elementAnchor.elementFingerprint.quote).toBe("Rates updated daily")
+  await waitFor(() => expect(screen.queryByTestId("artifact-comment-popover")).not.toBeInTheDocument())
+})
+
+it("opens the popover for an Alt-click pick that reports where the element is, and Escape cancels it", async () => {
+  render(<ArtifactViewer {...props} />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  act(() => latestProps.onElementPicked?.({ selector: "button.cta", fingerprint: { tag: "button", text: "Buy now" }, geometry: { left: 40, top: 60, width: 80, height: 30 } }))
+  expect(screen.getByTestId("artifact-comment-popover")).toHaveTextContent(/commenting on: button/i)
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Anchored feedback" }), { key: "Escape" })
+  expect(screen.queryByTestId("artifact-comment-popover")).not.toBeInTheDocument()
+})
+
+it("hides the selection pill while the Leave feedback picker is active", async () => {
+  render(<ArtifactViewer {...props} />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  act(() => latestProps.onSelectionChange?.(SELECTION))
+  fireEvent.click(screen.getByRole("button", { name: "Leave feedback" }))
+  expect(screen.queryByTestId("artifact-selection-pill")).not.toBeInTheDocument()
+})
+
+it("offers Ask only when the palette is listening, and hands over the artifact as context", async () => {
+  const { registerAskHandler } = await import("@/lib/ask-selection-bus")
+  const artifactId = "11111111-2222-4333-8444-555555555555"
+  window.history.pushState({}, "", `/acme/product/docs/artifacts/${artifactId}`)
+  render(<ArtifactViewer {...props} artifactId={artifactId} />)
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+  act(() => latestProps.onSelectionChange?.(SELECTION))
+  expect(screen.queryByRole("button", { name: /ask/i })).not.toBeInTheDocument()
+
+  const handler = vi.fn()
+  const unregister = registerAskHandler(handler)
+  act(() => latestProps.onSelectionChange?.({ ...SELECTION, text: "Rates updated daily!" }))
+  fireEvent.click(screen.getByRole("button", { name: /ask/i }))
+  expect(handler).toHaveBeenCalledWith("Rates updated daily!", expect.objectContaining({ entityType: "artifact", entityId: artifactId, entityTitle: "Prototype" }))
+  unregister()
+  window.history.pushState({}, "", "/")
 })

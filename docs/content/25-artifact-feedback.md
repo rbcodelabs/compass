@@ -33,6 +33,28 @@ never reaches the prototype's own buttons or links, so you cannot
 accidentally submit a form or navigate away while leaving feedback. Press
 **Escape** to cancel picking without leaving a comment.
 
+## Quick comments
+
+You do not have to press **Leave feedback** first. In the artifact preview:
+
+- **Select some text.** A small **Comment** pill appears next to the selection
+  (plus **Ask…**, which opens Ask Compass on the selected text with the
+  artifact as its context, when Ask is available). Press **Comment** and write
+  your note in a popover right at the selection. The comment keeps the text you
+  selected as a quote, shown in the popover and again in the pin's card.
+- **Hold ⌥ Option (Alt on Windows) and click an element.** The element is
+  outlined as you hover and the click is captured, never reaching the
+  prototype's own buttons or links, just like the picker. The same popover
+  opens at the element.
+
+A plain click or drag works as it always did, so you can still use the prototype
+normally. Press **Escape** in the popover to close it. Text selected inside a form
+field in the prototype is left alone. Quick comments are an ordinary element-anchored
+comment underneath, so everything below about pins applies to them.
+
+Quick comments are available in the artifact viewer only. The picker's popover
+also appears at the element you picked, instead of at the bottom of the page.
+
 ## Pins
 
 A comment left this way is anchored to the element you clicked and renders as
