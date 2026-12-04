@@ -24,6 +24,7 @@ import {
   gitAuthorFromEnv,
   AGENT_GIT_NAME,
   AGENT_GIT_EMAIL,
+  webSearchModeFromEnv,
   type JailRunner,
 } from "../../scripts/agent/github-access"
 import { SHARED_BROWSERS_PATH as BUILD_SHARED_BROWSERS_PATH } from "@/lib/agent-sandbox"
@@ -56,6 +57,30 @@ describe("agentTools", () => {
     expect(agentTools(true, true)).toEqual(["Read", "Write", "Edit", "Glob", "Bash"])
     // The SDK's built-in WebFetch runs inside the sandbox, whose egress is deny-by-default; reading a URL is the Compass-hosted web_fetch.
     for (const docs of [false, true]) for (const shell of [false, true]) expect(agentTools(docs, shell)).not.toContain("WebFetch")
+  })
+
+  it("includes native WebSearch only when explicitly enabled, and still never includes WebFetch", () => {
+    expect(agentTools(false, false, { nativeWebSearch: false })).toEqual([])
+    expect(agentTools(true, false, { nativeWebSearch: false })).toEqual(["Read", "Write", "Edit", "Glob"])
+    expect(agentTools(false, false, { nativeWebSearch: true })).toEqual(["WebSearch"])
+    expect(agentTools(true, false, { nativeWebSearch: true })).toEqual(["Read", "Write", "Edit", "Glob", "WebSearch"])
+    expect(agentTools(true, true, { nativeWebSearch: true })).toEqual(["Read", "Write", "Edit", "Glob", "Bash", "WebSearch"])
+    for (const docs of [false, true]) {
+      for (const shell of [false, true]) {
+        expect(agentTools(docs, shell, { nativeWebSearch: true })).not.toContain("WebFetch")
+      }
+    }
+  })
+})
+
+describe("webSearchModeFromEnv", () => {
+  it("parses compass, native, and none, defaulting to compass when unset or invalid", () => {
+    expect(webSearchModeFromEnv({})).toBe("compass")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: "" })).toBe("compass")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: "bogus" })).toBe("compass")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: "compass" })).toBe("compass")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: " Native " })).toBe("native")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: "NONE" })).toBe("none")
   })
 })
 

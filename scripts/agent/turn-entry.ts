@@ -100,6 +100,7 @@ import {
   gitAuthorFromEnv,
   REPOS_DIR,
   SHELL_UNAVAILABLE_NOTICE,
+  webSearchModeFromEnv,
 } from "./github-access.ts"
 import { collectFinalDocState, isValidDocName, postDocsReconcile, type CollectedDocState } from "./docs-final-state.ts"
 import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
@@ -735,13 +736,16 @@ async function main(): Promise<void> {
     // `chat` (show_image + AskUserQuestion) only exists for a durable run: callbacks need the run bearer token.
     ...(runCallbackHeaders ? { [SHOW_IMAGE_SERVER]: createShowImageServer(baseUrl, onDeadlinePark) } : {}),
   }
-  // Compass-hosted search. The name is reserved before connectors are
-  // read so a connector slug cannot shadow it.
+  // Compass-hosted search. Registered only in "compass" mode; the name is always
+  // reserved before connectors are read so a connector slug cannot shadow it.
   // No Gateway credential enters the sandbox: it presents the same MCP_TOKEN.
-  mcpServers.web_search = {
-    type: "http",
-    url: new URL("/api/agent/web-search/mcp", baseUrl).toString(),
-    headers,
+  const webSearchMode = webSearchModeFromEnv(process.env)
+  if (webSearchMode === "compass") {
+    mcpServers.web_search = {
+      type: "http",
+      url: new URL("/api/agent/web-search/mcp", baseUrl).toString(),
+      headers,
+    }
   }
   // Compass-hosted page reader. It replaces the SDK's built-in WebFetch, which runs inside the sandbox and so
   // cannot reach arbitrary hosts under the deny-by-default egress policy. The sandbox only talks to the Compass
@@ -757,7 +761,7 @@ async function main(): Promise<void> {
   for (const connector of connectors) {
     // `compass` is this file's own entry, and shadowing it would silently
     // redirect the agent's entire tool catalog through the gateway.
-    if (connector.slug === SHOW_IMAGE_SERVER || Object.prototype.hasOwnProperty.call(mcpServers, connector.slug)) {
+    if (connector.slug === SHOW_IMAGE_SERVER || connector.slug === "web_search" || Object.prototype.hasOwnProperty.call(mcpServers, connector.slug)) {
       note(`ignoring connector "${connector.slug}": name is reserved`)
       continue
     }
@@ -811,7 +815,7 @@ async function main(): Promise<void> {
     // native access to the doc tree at `cwd`. Bash is omitted by default (see
     // buildDocsFsServer for why); it is added ONLY by agentTools(docs, githubShell) and only after the jail user was
     // proven (see above); its commands are rewritten to run as that user by the Bash hook.
-    tools: [...agentTools(Boolean(docsSession), githubShell), ...PLANNING_TOOLS],
+    tools: [...agentTools(Boolean(docsSession), githubShell, { nativeWebSearch: webSearchMode === "native" }), ...PLANNING_TOOLS],
     // Scopes the agent's native file tools to the materialized doc tree.
     ...(docsSession && docsRoot ? { cwd: docsRoot } : {}),
     // `cwd` alone confines nothing: under bypassPermissions Read/Write/Edit/Glob
@@ -863,7 +867,7 @@ async function main(): Promise<void> {
     allowedTools: [
       "mcp__compass",
       ...PLANNING_TOOLS,
-      "mcp__web_search",
+      ...(webSearchMode === "compass" ? ["mcp__web_search"] : webSearchMode === "native" ? ["WebSearch"] : []),
       "mcp__web_fetch",
       ...(runCallbackHeaders ? [`mcp__${SHOW_IMAGE_SERVER}`] : []),
       ...(docsSession ? ["mcp__docsfs", "Read", "Write", "Edit", "Glob"] : []),

@@ -206,6 +206,14 @@ Vercel OIDC via `AWS_ROLE_ARN` on Vercel, otherwise the standard AWS credential 
 identity needs `bedrock-agentcore:InvokeGateway` on the gateway. The region comes from the
 gateway URL, else `AWS_REGION`, else `us-east-1`. No search API key is stored.
 
+When no Compass web-search backend is configured (for example, a self-hosted deployment with
+no Vercel AI Gateway, Bedrock, or AgentCore search credentials), subscription-backed harnesses
+automatically fall back to their native web search tool (`WebSearch` for `claude-subscription`
+and `search_web` for `antigravity` ACP) instead of registering the Compass `web_search` MCP
+server. Reading specific URLs (`web_fetch`) always remains Compass-hosted on Claude runs
+(built-in `WebFetch` stays disallowed). Non-subscription runs without a configured search
+backend omit `web_search` rather than registering an unbacked endpoint.
+
 ### Harness and provider
 
 `AGENT_HARNESS` is the outer choice; the model provider only applies inside the

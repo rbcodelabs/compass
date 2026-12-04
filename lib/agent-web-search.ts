@@ -450,6 +450,20 @@ export function selectSearchBackend(env: Env = process.env): SearchBackend {
   return gatewayPerplexitySearch
 }
 
+/**
+ * Whether a Compass-hosted web-search backend is configured in `env`.
+ *
+ * - `bedrock`: requires `BEDROCK_API_KEY` (`bedrockSearchConfig(env)`).
+ * - `agentcore`: requires `AGENT_WEB_SEARCH_GATEWAY_URL` (`agentCoreSearchConfig(env)`).
+ * - default (Vercel AI Gateway): requires `AI_GATEWAY_API_KEY`, `VERCEL_OIDC_TOKEN`, or running on `VERCEL`.
+ */
+export function isCompassWebSearchConfigured(env: Env = process.env): boolean {
+  const forced = env.AGENT_WEB_SEARCH_BACKEND?.trim().toLowerCase()
+  if (forced === "bedrock") return Boolean(bedrockSearchConfig(env))
+  if (forced === "agentcore") return Boolean(agentCoreSearchConfig(env))
+  return Boolean(env.AI_GATEWAY_API_KEY?.trim() || env.VERCEL_OIDC_TOKEN?.trim() || env.VERCEL?.trim())
+}
+
 export function webSearchQueryLimit(): number {
   return selectSearchBackend() === agentCoreWebSearch ? AGENTCORE_MAX_QUERY_LENGTH : MAX_QUERY_LENGTH
 }

@@ -18,6 +18,7 @@ import {
   bedrockWebSearch,
   extractBedrockCitations,
   gatewayPerplexitySearch,
+  isCompassWebSearchConfigured,
   selectSearchBackend,
   agentCoreSearchConfig,
   agentCoreWebSearch,
@@ -385,5 +386,32 @@ describe("AgentCore Gateway web search backend", () => {
     expect(errorLog).toHaveBeenCalled()
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(query)
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(result)
+  })
+})
+
+describe("isCompassWebSearchConfigured", () => {
+  it("detects Vercel AI Gateway configuration (VERCEL, VERCEL_OIDC_TOKEN, or AI_GATEWAY_API_KEY)", () => {
+    expect(isCompassWebSearchConfigured({})).toBe(false)
+    expect(isCompassWebSearchConfigured({ AI_GATEWAY_API_KEY: "   ", VERCEL_OIDC_TOKEN: "", VERCEL: " " })).toBe(false)
+    expect(isCompassWebSearchConfigured({ VERCEL: "1" })).toBe(true)
+    expect(isCompassWebSearchConfigured({ VERCEL_OIDC_TOKEN: "oidc-tok" })).toBe(true)
+    expect(isCompassWebSearchConfigured({ AI_GATEWAY_API_KEY: "vck_key" })).toBe(true)
+  })
+
+  it("checks BEDROCK_API_KEY when AGENT_WEB_SEARCH_BACKEND=bedrock", () => {
+    expect(isCompassWebSearchConfigured({ AGENT_WEB_SEARCH_BACKEND: "bedrock" })).toBe(false)
+    expect(isCompassWebSearchConfigured({ AGENT_WEB_SEARCH_BACKEND: "bedrock", AI_GATEWAY_API_KEY: "vck_key", VERCEL: "1" })).toBe(false)
+    expect(isCompassWebSearchConfigured({ AGENT_WEB_SEARCH_BACKEND: " Bedrock ", BEDROCK_API_KEY: "bk_1" })).toBe(true)
+  })
+
+  it("checks AGENT_WEB_SEARCH_GATEWAY_URL when AGENT_WEB_SEARCH_BACKEND=agentcore", () => {
+    expect(isCompassWebSearchConfigured({ AGENT_WEB_SEARCH_BACKEND: "agentcore" })).toBe(false)
+    expect(isCompassWebSearchConfigured({ AGENT_WEB_SEARCH_BACKEND: "agentcore", AI_GATEWAY_API_KEY: "vck_key", VERCEL: "1" })).toBe(false)
+    expect(
+      isCompassWebSearchConfigured({
+        AGENT_WEB_SEARCH_BACKEND: " AgentCore ",
+        AGENT_WEB_SEARCH_GATEWAY_URL: "https://gw.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp",
+      }),
+    ).toBe(true)
   })
 })

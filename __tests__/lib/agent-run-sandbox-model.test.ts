@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildAgentEnv, DEVELOPER_MAX_TURNS } from "@/lib/agent-run-sandbox"
+import { buildAgentEnv, DEVELOPER_MAX_TURNS, resolveAgentWebSearchMode } from "@/lib/agent-run-sandbox"
 import { resolveAgentModel } from "@/lib/agent-model"
 
 const base = { connectors: [], mcpBaseUrl: "https://compass.test", mcpToken: "t", prompt: "hi", workspaceId: "ws-1", systemPromptAppendices: [], pluginPaths: [], skillIds: [] }
@@ -44,11 +44,77 @@ describe("buildAgentEnv web capability text per harness", () => {
 
   it("does not tell the opencode harness it has web_fetch or WebFetch", () => {
     for (const docs of [false, true]) {
-      const prompt = buildAgentEnv({ ...base, harness: "opencode", gatewayApiKey: "g", docs }).AGENT_SYSTEM_PROMPT
+      const prompt = buildAgentEnv({ ...base, harness: "opencode", gatewayApiKey: "g", docs, env: { AI_GATEWAY_API_KEY: "g" } }).AGENT_SYSTEM_PROMPT
       expect(prompt).toContain("web_search")
       expect(prompt).not.toContain("web_fetch")
       expect(prompt).not.toContain("WebFetch")
     }
+  })
+})
+
+describe("resolveAgentWebSearchMode & buildAgentEnv AGENT_WEB_SEARCH_MODE", () => {
+  const anthropic = resolved({ ANTHROPIC_API_KEY: "k" })
+  const bedrock = resolved({ AGENT_MODEL_PROVIDER: "bedrock", BEDROCK_API_KEY: "b" })
+  const claudeSub = resolved({ AGENT_MODEL_PROVIDER: "claude-subscription", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-sub" })
+
+  it("uses compass mode whenever a Compass web-search backend is configured, even for subscription harnesses", () => {
+    for (const hostEnv of [
+      { VERCEL: "1" },
+      { VERCEL_OIDC_TOKEN: "oidc" },
+      { AI_GATEWAY_API_KEY: "vck" },
+      { AGENT_WEB_SEARCH_BACKEND: "bedrock", BEDROCK_API_KEY: "bk" },
+      { AGENT_WEB_SEARCH_BACKEND: "agentcore", AGENT_WEB_SEARCH_GATEWAY_URL: "https://gw.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp" },
+    ]) {
+      expect(resolveAgentWebSearchMode({ harness: "claude", model: claudeSub, env: hostEnv })).toBe("compass")
+      expect(resolveAgentWebSearchMode({ harness: "antigravity", env: hostEnv })).toBe("compass")
+      expect(resolveAgentWebSearchMode({ harness: "claude", model: anthropic, env: hostEnv })).toBe("compass")
+      expect(resolveAgentWebSearchMode({ harness: "opencode", env: hostEnv })).toBe("compass")
+      expect(resolveAgentWebSearchMode({ harness: "opencode-acp", env: hostEnv })).toBe("compass")
+    }
+  })
+
+  it("falls back to native mode only for subscription-backed harnesses when no backend is configured", () => {
+    expect(resolveAgentWebSearchMode({ harness: "claude", model: claudeSub, env: {} })).toBe("native")
+    expect(resolveAgentWebSearchMode({ model: claudeSub, env: {} })).toBe("native")
+    expect(resolveAgentWebSearchMode({ harness: "antigravity", env: {} })).toBe("native")
+  })
+
+  it("uses none mode for non-subscription harnesses when no backend is configured", () => {
+    expect(resolveAgentWebSearchMode({ harness: "claude", model: anthropic, env: {} })).toBe("none")
+    expect(resolveAgentWebSearchMode({ harness: "claude", model: bedrock, env: {} })).toBe("none")
+    expect(resolveAgentWebSearchMode({ harness: "opencode", env: {} })).toBe("none")
+    expect(resolveAgentWebSearchMode({ harness: "opencode-acp", env: {} })).toBe("none")
+  })
+
+  it("forwards AGENT_WEB_SEARCH_MODE and matching capability wording from buildAgentEnv", () => {
+    const claudeNative = buildAgentEnv({ ...base, harness: "claude", model: claudeSub, env: {} })
+    expect(claudeNative.AGENT_WEB_SEARCH_MODE).toBe("native")
+    expect(claudeNative.AGENT_SYSTEM_PROMPT).toContain("WebSearch")
+    expect(claudeNative.AGENT_SYSTEM_PROMPT).toContain("web_fetch")
+
+    const claudeCompass = buildAgentEnv({ ...base, harness: "claude", model: claudeSub, env: { VERCEL: "1" } })
+    expect(claudeCompass.AGENT_WEB_SEARCH_MODE).toBe("compass")
+    expect(claudeCompass.AGENT_SYSTEM_PROMPT).toContain("web_search")
+    expect(claudeCompass.AGENT_SYSTEM_PROMPT).not.toContain("WebSearch")
+
+    const claudeNone = buildAgentEnv({ ...base, harness: "claude", model: anthropic, env: {} })
+    expect(claudeNone.AGENT_WEB_SEARCH_MODE).toBe("none")
+    expect(claudeNone.AGENT_SYSTEM_PROMPT).toContain("Web search is not available")
+    expect(claudeNone.AGENT_SYSTEM_PROMPT).toContain("web_fetch")
+
+    const agyNative = buildAgentEnv({ ...base, harness: "antigravity", env: {} })
+    expect(agyNative.AGENT_WEB_SEARCH_MODE).toBe("native")
+    expect(agyNative.AGENT_SYSTEM_PROMPT).toContain("search_web")
+    expect(agyNative.AGENT_SYSTEM_PROMPT).not.toContain("web_fetch")
+
+    const agyCompass = buildAgentEnv({ ...base, harness: "antigravity", env: { AI_GATEWAY_API_KEY: "vck" } })
+    expect(agyCompass.AGENT_WEB_SEARCH_MODE).toBe("compass")
+    expect(agyCompass.AGENT_SYSTEM_PROMPT).toContain("web_search")
+    expect(agyCompass.AGENT_SYSTEM_PROMPT).not.toContain("search_web")
+
+    const ocAcpNone = buildAgentEnv({ ...base, harness: "opencode-acp", env: {} })
+    expect(ocAcpNone.AGENT_WEB_SEARCH_MODE).toBe("none")
+    expect(ocAcpNone.AGENT_SYSTEM_PROMPT).toContain("Web search and reading arbitrary URLs are not available")
   })
 })
 

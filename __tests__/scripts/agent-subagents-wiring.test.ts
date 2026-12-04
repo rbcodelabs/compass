@@ -26,8 +26,10 @@ describe("turn-entry subagent wiring", () => {
   })
 
   it("leaves the pinned tool policy literals alone (the feature adds no built-in tool)", () => {
-    expect(source).toContain("tools: [...agentTools(Boolean(docsSession), githubShell), ...PLANNING_TOOLS],")
-    expect(source).toContain('"mcp__compass",\n      ...PLANNING_TOOLS,\n      "mcp__web_search",\n      "mcp__web_fetch",')
+    expect(source).toContain('tools: [...agentTools(Boolean(docsSession), githubShell, { nativeWebSearch: webSearchMode === "native" }), ...PLANNING_TOOLS],')
+    expect(source).toContain(
+      '"mcp__compass",\n      ...PLANNING_TOOLS,\n      ...(webSearchMode === "compass" ? ["mcp__web_search"] : webSearchMode === "native" ? ["WebSearch"] : []),\n      "mcp__web_fetch",',
+    )
     const allowedBlock = source.slice(source.indexOf("allowedTools: ["), source.indexOf("disallowedTools: ["))
     expect(allowedBlock).not.toMatch(/subagent/i)
   })

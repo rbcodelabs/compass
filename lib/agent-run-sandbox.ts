@@ -7,7 +7,8 @@
 import { readFileSync } from "node:fs"
 import path from "node:path"
 import { AGENT_RUN_HEARTBEAT_MS } from "@/lib/agent-runs"
-import { webCapabilitySentence } from "@/lib/agent-capabilities"
+import { webCapabilitySentence, type AgentWebSearchMode } from "@/lib/agent-capabilities"
+import { isCompassWebSearchConfigured } from "@/lib/agent-web-search"
 import { SHARED_CONVERSATION_NOTICE } from "@/lib/agent-attribution"
 import { connectorGuidance, type ConnectorDefinition } from "@/lib/mcp-connectors/config"
 import type { AgentHarness } from "@/lib/agent-harness"
@@ -97,6 +98,25 @@ const DOCS_FILESYSTEM_PROMPT =
 /** SDK turn cap for developer-class interactive turns: clone, install, edit, test and push routinely exceed the chat default of 30. */
 export const DEVELOPER_MAX_TURNS = 100
 
+/**
+ * Decides how web search is wired for a sandbox run:
+ * - `"compass"`: a Compass-hosted web-search backend (Vercel AI Gateway, Bedrock, or AgentCore) is configured.
+ * - `"native"`: no Compass search backend is configured, and the run is subscription-backed (`claude-subscription` or `antigravity`),
+ *   so the harness falls back to its native web search tool (`WebSearch` / `search_web`).
+ * - `"none"`: no search backend is configured and no native fallback applies (avoids registering a guaranteed-to-fail MCP server).
+ */
+export function resolveAgentWebSearchMode(opts: {
+  harness?: AgentHarness
+  model?: Extract<ResolvedAgentModel, { ok: true }>
+  env?: Record<string, string | undefined>
+}): AgentWebSearchMode {
+  if (isCompassWebSearchConfigured(opts.env ?? process.env)) return "compass"
+  const harness = opts.harness ?? "claude"
+  if (harness === "claude" && opts.model?.provider === "claude-subscription") return "native"
+  if (harness === "antigravity") return "native"
+  return "none"
+}
+
 export function buildAgentEnv(opts: {
   /** Which harness's credential to forward: Claude gets ANTHROPIC_API_KEY, opencode only the AI Gateway key. */
   harness?: AgentHarness
@@ -151,11 +171,14 @@ export function buildAgentEnv(opts: {
    * is Claude and the user has allowance left; absent (the default) leaves the environment and prompt exactly as they were.
    */
   subagents?: SubagentRunPlan
+  /** Host environment override (tests); defaults to `process.env`. */
+  env?: Record<string, string | undefined>
 }): Record<string, string> {
   const chosenModel = opts.modelOverride ?? opts.agent?.model ?? null
   const shell = githubShellEnabled({ githubEnv: opts.githubEnv, harness: opts.harness, docs: Boolean(opts.docs) })
   // Developer turns with the shell on get a larger SDK turn cap; chat keeps the entry default (30).
-  const webSentence = webCapabilitySentence(opts.harness)
+  const webSearchMode = resolveAgentWebSearchMode({ harness: opts.harness, model: opts.model, env: opts.env })
+  const webSentence = webCapabilitySentence(opts.harness, webSearchMode)
   // The prompt says subagents are unavailable; with the read-only fan-out on that sentence would contradict SUBAGENT_PROMPT_GUIDANCE.
   const subagents = opts.harness === "claude" || !opts.harness ? opts.subagents : undefined
   const unavailableTail = subagents ? "hooks, and commands." : "hooks, commands, and subagents."
@@ -190,6 +213,7 @@ export function buildAgentEnv(opts: {
           }),
     MCP_BASE_URL: opts.mcpBaseUrl,
     MCP_TOKEN: opts.mcpToken,
+    AGENT_WEB_SEARCH_MODE: webSearchMode,
     AGENT_PROMPT: opts.prompt,
     ...(opts.docs ? { DOCS_ROOT } : {}),
     AGENT_SYSTEM_PROMPT:

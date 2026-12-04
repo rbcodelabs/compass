@@ -359,8 +359,10 @@ describe("web_search result collection uses the tool name the CLI really reports
 
   it("the matcher selects the real tool name, and not other Compass or connector tools", () => {
     expect(matches(WEB_SEARCH_MATCHER, REAL_TOOL_NAME)).toBe(true)
+    expect(matches(WEB_SEARCH_MATCHER, "WebSearch")).toBe(true)
     expect(matches(WEB_SEARCH_MATCHER, "mcp__compass__list_docs")).toBe(false)
     expect(matches(WEB_SEARCH_MATCHER, "mcp__web_search_evil__web_search")).toBe(false)
+    expect(matches(WEB_SEARCH_MATCHER, "WebSearchEvil")).toBe(false)
     expect(matches(WEB_SEARCH_MATCHER, "WebFetch")).toBe(false)
   })
 

@@ -682,14 +682,50 @@ describe("agent turn route — guards", () => {
     })
 
     describe("web_search", () => {
-      it("always tells the sandbox to use web_search and advertises it in the prompt", async () => {
-        const env = await turn(setupRun())
-        expect("AGENT_WEB_SEARCH" in env).toBe(false)
-        expect(env.AGENT_SYSTEM_PROMPT).toContain("web_search tool")
-        expect(env.AGENT_SYSTEM_PROMPT).not.toContain("cannot search the web")
-        expect(env.AGENT_SYSTEM_PROMPT).not.toMatch(/Unavailable capabilities include[^.]*\bweb\b/)
-        // The sandbox is told to call the Compass route; it is never handed a search credential.
-        expect(Object.keys(env).filter(key => /GATEWAY|OIDC|PERPLEXITY/i.test(key))).toEqual([])
+      it("uses Compass web_search and advertises it in the prompt when a search backend is configured", async () => {
+        const prevGatewayKey = process.env.AI_GATEWAY_API_KEY
+        const prevBackend = process.env.AGENT_WEB_SEARCH_BACKEND
+        process.env.AI_GATEWAY_API_KEY = "gw-test-key"
+        delete process.env.AGENT_WEB_SEARCH_BACKEND
+        try {
+          const env = await turn(setupRun())
+          expect("AGENT_WEB_SEARCH" in env).toBe(false)
+          expect(env.AGENT_WEB_SEARCH_MODE).toBe("compass")
+          expect(env.AGENT_SYSTEM_PROMPT).toContain("web_search tool")
+          expect(env.AGENT_SYSTEM_PROMPT).not.toContain("cannot search the web")
+          expect(env.AGENT_SYSTEM_PROMPT).not.toMatch(/Unavailable capabilities include[^.]*\bweb\b/)
+          // The sandbox is told to call the Compass route; it is never handed a search credential.
+          expect(Object.keys(env).filter(key => /GATEWAY|OIDC|PERPLEXITY/i.test(key))).toEqual([])
+        } finally {
+          if (prevGatewayKey === undefined) delete process.env.AI_GATEWAY_API_KEY
+          else process.env.AI_GATEWAY_API_KEY = prevGatewayKey
+          if (prevBackend === undefined) delete process.env.AGENT_WEB_SEARCH_BACKEND
+          else process.env.AGENT_WEB_SEARCH_BACKEND = prevBackend
+        }
+      })
+
+      it("sets AGENT_WEB_SEARCH_MODE=none for API-key runs when no Compass search backend is configured", async () => {
+        const saved = {
+          AI_GATEWAY_API_KEY: process.env.AI_GATEWAY_API_KEY,
+          VERCEL_OIDC_TOKEN: process.env.VERCEL_OIDC_TOKEN,
+          VERCEL: process.env.VERCEL,
+          AGENT_WEB_SEARCH_BACKEND: process.env.AGENT_WEB_SEARCH_BACKEND,
+        }
+        delete process.env.AI_GATEWAY_API_KEY
+        delete process.env.VERCEL_OIDC_TOKEN
+        delete process.env.VERCEL
+        delete process.env.AGENT_WEB_SEARCH_BACKEND
+        try {
+          const env = await turn(setupRun())
+          expect(env.AGENT_WEB_SEARCH_MODE).toBe("none")
+          expect(env.AGENT_SYSTEM_PROMPT).toContain("Web search is not available.")
+          expect(env.AGENT_SYSTEM_PROMPT).toContain("web_fetch tool")
+        } finally {
+          for (const [k, v] of Object.entries(saved)) {
+            if (v === undefined) delete process.env[k]
+            else process.env[k] = v
+          }
+        }
       })
     })
 

@@ -12,6 +12,7 @@ import {
   packAcpSession,
   parseConnectors,
   unpackAcpSession,
+  webSearchModeFromEnv,
 } from "../scripts/agent/acp-adapter"
 import { ACP_SDK_PINNED_VERSION } from "@/lib/agent-acp-profiles"
 import { SANDBOX_DEPENDENCIES } from "@/lib/agent-sandbox"
@@ -203,6 +204,62 @@ describe("evaluateAcpPermission", () => {
     ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
   })
 
+  it("allows only explicit native web search tools in STANDARD sandbox when allowNativeWebSearch is true, and still denies local search/fs/shell/fetch", () => {
+    const policy = {
+      sandboxClass: "STANDARD" as const,
+      allowedMcpServers: ["compass"],
+      allowNativeWebSearch: true,
+    }
+    // Positive cases: explicit native web search tools
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "search_web", kind: "search" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { title: "Run search_web", kind: "search" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "SEARCH_WEB", kind: "search" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "web_search", kind: "search" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+
+    // Negative cases: local filesystem search tools (even with kind: "search"), fs read/write, shell, and fetch MUST remain denied
+    for (const toolCall of [
+      { name: "grep", kind: "search" },
+      { name: "glob", kind: "search" },
+      { name: "find_by_name", kind: "search" },
+      { name: "ripgrep", kind: "search" },
+      { title: "Run grep", kind: "search" },
+      { name: "read_file", kind: "read" },
+      { name: "write_file", kind: "edit" },
+      { name: "edit_file", kind: "edit" },
+      { name: "run_command", kind: "execute" },
+      { name: "bash", kind: "execute" },
+      { name: "execute", kind: "execute" },
+      { name: "web_fetch", kind: "fetch" },
+      { name: "fetch_url", kind: "fetch" },
+    ]) {
+      expect(evaluateAcpPermission({ toolCall, options }, policy), JSON.stringify(toolCall)).toEqual({
+        outcome: { outcome: "selected", optionId: "deny" },
+      })
+    }
+  })
+
+  it("denies search_web in STANDARD sandbox when allowNativeWebSearch is false or omitted", () => {
+    for (const policy of [
+      { sandboxClass: "STANDARD" as const, allowedMcpServers: ["compass", "web_search"] },
+      { sandboxClass: "STANDARD" as const, allowedMcpServers: ["compass", "web_search"], allowNativeWebSearch: false },
+    ]) {
+      expect(
+        evaluateAcpPermission({ toolCall: { name: "search_web", kind: "search" }, options }, policy),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+      expect(
+        evaluateAcpPermission({ toolCall: { title: "Run search_web", kind: "search" }, options }, policy),
+      ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+    }
+  })
+
   it("gates compass_bridge call_mcp_tool fail-closed behind allowBridgeTool and exact tool name", () => {
     const basePolicy = { sandboxClass: "STANDARD" as const, allowedMcpServers: ["compass", "web_search"] }
     // Denied by default when allowBridgeTool is omitted/false.
@@ -292,6 +349,22 @@ describe("ACP MCP servers, process env, and session envelope", () => {
       { name: "Authorization", value: "Bearer tok_test" },
       { name: "x-vercel-protection-bypass", value: "byp_1" },
     ])
+  })
+
+  it("omits web_search from MCP servers when webSearchUrl is undefined", () => {
+    const servers = buildAcpMcpServers({
+      baseUrl: "http://host.containers.internal:3180/",
+      token: "tok_test",
+      connectors: [{ slug: "google-drive", displayName: "Google Drive" }],
+    })
+    expect(servers.map((s) => s.name)).toEqual(["compass", "google-drive"])
+  })
+
+  it("parses AGENT_WEB_SEARCH_MODE with compass default", () => {
+    expect(webSearchModeFromEnv({})).toBe("compass")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: "native" })).toBe("native")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: " NONE " })).toBe("none")
+    expect(webSearchModeFromEnv({ AGENT_WEB_SEARCH_MODE: "unknown" })).toBe("compass")
   })
 
   it("scrubs Compass secrets and isolates HOME (antigravity) or XDG (opencode-acp)", () => {

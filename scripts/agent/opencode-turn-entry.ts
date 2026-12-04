@@ -164,11 +164,12 @@ async function main(): Promise<void> {
   const connectors = parseConnectors(process.env.AGENT_MCP_CONNECTORS, note)
   const effectiveSystemPrompt = `${systemPrompt}${connectorSystemPromptSection(connectors)}`
   if (connectors.length > 0) note(`connectors enabled: ${connectors.map((c) => c.slug).join(", ")}`)
+  const webSearchMode = process.env.AGENT_WEB_SEARCH_MODE?.trim().toLowerCase()
   const config = buildOpencodeConfig({
     connectors,
     model,
     mcpUrl: new URL("/api/mcp", baseUrl).toString(),
-    webSearchUrl: new URL("/api/agent/web-search/mcp", baseUrl).toString(),
+    ...(webSearchMode === "none" ? {} : { webSearchUrl: new URL("/api/agent/web-search/mcp", baseUrl).toString() }),
     withBypassHeader: Boolean(process.env.MCP_BYPASS_SECRET),
     openAiCompatibleBaseUrl: process.env.AGENT_OPENCODE_OPENAI_BASE_URL || undefined,
   })
