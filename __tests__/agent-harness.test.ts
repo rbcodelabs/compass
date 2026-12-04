@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest"
 import {
+  agentModelForHarness,
   gatewayApiKeyFromEnv,
+  isAcpHarness,
   resolveGatewayCredential,
   opencodeModel,
   OPENCODE_PINNED_VERSION,
   resolveAgentHarness,
 } from "@/lib/agent-harness"
+import { agentRunCredentialSource } from "@/lib/agent-credential-source"
+import { spendCapApplies } from "@/lib/agent-limits"
 import { SANDBOX_DEPENDENCIES, sandboxPackageJson } from "@/lib/agent-sandbox"
 import { OPENCODE_VERSION } from "../scripts/agent/opencode-adapter"
 
@@ -16,15 +20,35 @@ describe("resolveAgentHarness", () => {
     expect(resolveAgentHarness("")).toBe("claude")
   })
 
-  it("selects opencode only for the exact value (case and whitespace tolerant)", () => {
+  it("selects recognized harnesses only for exact values (case and whitespace tolerant)", () => {
     expect(resolveAgentHarness("opencode")).toBe("opencode")
     expect(resolveAgentHarness(" OpenCode\n")).toBe("opencode")
+    expect(resolveAgentHarness("antigravity")).toBe("antigravity")
+    expect(resolveAgentHarness(" AntiGravity ")).toBe("antigravity")
+    expect(resolveAgentHarness("opencode-acp")).toBe("opencode-acp")
+    expect(isAcpHarness("antigravity")).toBe(true)
+    expect(isAcpHarness("opencode-acp")).toBe(true)
+    expect(isAcpHarness("claude")).toBe(false)
+    expect(isAcpHarness("opencode")).toBe(false)
   })
 
-  it("treats typos and unknown values as claude rather than moving traffic to the experimental harness", () => {
+  it("treats typos and unknown values as claude rather than moving traffic to an experimental harness", () => {
     expect(resolveAgentHarness("opencod")).toBe("claude")
+    expect(resolveAgentHarness("antigrav")).toBe("claude")
     expect(resolveAgentHarness("true")).toBe("claude")
     expect(resolveAgentHarness("claude")).toBe("claude")
+  })
+
+  it("validates models per harness and maps ACP subscription credential sources", () => {
+    expect(agentModelForHarness("gemini-4-neon-high", "antigravity")).toBe("gemini-4-neon-high")
+    expect(agentModelForHarness("anthropic/claude-sonnet-5.5", "antigravity")).toBeNull()
+    expect(agentModelForHarness("anthropic/claude-sonnet-5.5", "opencode-acp")).toBe("anthropic/claude-sonnet-5.5")
+    expect(agentModelForHarness("gemini-4-neon-high", "opencode-acp")).toBeNull()
+    expect(agentRunCredentialSource({ harness: "antigravity", model: undefined })).toBe("acp-subscription")
+    expect(agentRunCredentialSource({ harness: "opencode-acp", model: undefined, acpUsesSubscription: true })).toBe("acp-subscription")
+    expect(agentRunCredentialSource({ harness: "opencode-acp", model: undefined, acpUsesSubscription: false })).toBe("gateway")
+    expect(spendCapApplies("api-key-only", "acp-subscription")).toBe(false)
+    expect(spendCapApplies("api-key-only", "gateway")).toBe(true)
   })
 })
 

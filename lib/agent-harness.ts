@@ -19,9 +19,14 @@
  * settings UI, so it is deliberately not built in this slice.
  */
 
-export type AgentHarness = "claude" | "opencode"
+import { ACP_HARNESS_PROFILES, acpDefaultModel, isAcpHarness, type AcpHarnessId } from "@/lib/agent-acp-profiles"
+
+export type AgentHarness = "claude" | "opencode" | AcpHarnessId
 
 export const DEFAULT_AGENT_HARNESS: AgentHarness = "claude"
+
+export { isAcpHarness, acpDefaultModel }
+export type { AcpHarnessId }
 
 /**
  * Exact version of both `opencode-ai` (CLI) and `@opencode-ai/sdk`. Baked into the golden
@@ -35,23 +40,28 @@ export const OPENCODE_PINNED_VERSION = "1.19.3"
 export const DEFAULT_OPENCODE_MODEL = "anthropic/claude-sonnet-5.5"
 
 /**
- * Anything other than the exact value "opencode" is Claude: a typo in a deployment
- * variable must not silently move production traffic onto the experimental harness.
+ * Anything other than a recognized non-Claude harness id is Claude: a typo in a deployment
+ * variable must not silently move production traffic onto an experimental harness.
  */
 export function resolveAgentHarness(deploymentValue?: string | null): AgentHarness {
-  return deploymentValue?.trim().toLowerCase() === "opencode" ? "opencode" : DEFAULT_AGENT_HARNESS
+  const normalized = deploymentValue?.trim().toLowerCase()
+  if (normalized === "opencode") return "opencode"
+  if (normalized === "antigravity") return "antigravity"
+  if (normalized === "opencode-acp") return "opencode-acp"
+  return DEFAULT_AGENT_HARNESS
 }
 
 /**
  * The model an agent row asks for, or null to use the deployment default. The value is free text written by whoever
  * manages the agent, so it is checked against the shape the harness can actually serve before it reaches the
- * sandbox's environment: a Claude model id for the Claude harness (it only holds an Anthropic key), a gateway
- * reference (`provider/model`) for opencode. Anything else is ignored, never forwarded.
+ * sandbox's environment: a Claude model id for the Claude harness, a gateway reference (`provider/model`) for
+ * opencode / opencode-acp, or an Antigravity model id for antigravity. Anything else is ignored, never forwarded.
  */
 export function agentModelForHarness(model: string | null | undefined, harness: AgentHarness): string | null {
   const value = model?.trim()
   if (!value || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(value)) return null
   if (harness === "opencode") return value.includes("/") ? value : null
+  if (isAcpHarness(harness)) return ACP_HARNESS_PROFILES[harness].modelPattern.test(value) ? value : null
   return /^claude-[A-Za-z0-9._-]+$/.test(value) ? value : null
 }
 

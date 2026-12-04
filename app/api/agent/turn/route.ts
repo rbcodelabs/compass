@@ -536,8 +536,8 @@ export async function POST(request: NextRequest) {
     await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
     return new Response(resolved.message, { status: 500 })
   }
-  // opencode needs only the gateway credential; the Anthropic key is not forwarded to it.
-  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(process.env) : undefined
+  // opencode requires the gateway credential; opencode-acp uses it as a fallback when no subscription auth file is present.
+  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(process.env) : undefined
   if (harness === "opencode" && !gatewayApiKey) {
     await failPendingInterviewProcessing(conversationIdResolved, userId, workspaceId)
     return new Response("No AI Gateway credential available (set AI_GATEWAY_API_KEY, or enable Vercel OIDC) for AGENT_HARNESS=opencode.", { status: 500 })
@@ -831,8 +831,8 @@ export async function POST(request: NextRequest) {
       const githubEnv = { ...(await mintAgentGithubEnv(githubConfig.repos, githubConfig.access)), ...(runAgent ? gitAuthorEnv(await readAgentGitAuthor(prisma, runAgent.id)) : {}) }
       // Bash + GitHub only when the docs tree will be materialized (same condition as docMaterial below). Every sandbox, shell or not, is created with a deny-by-default
       // egress allowlist, so there is never a moment where the agent can run with open egress.
-      const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness !== "opencode" })
-      const networkPolicy = turnEgressPolicy({ mcpBaseUrl, model: resolved?.ok ? resolved : undefined, githubShell, developer: developer.enabled, opencode: harness === "opencode" })
+      const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness === "claude" })
+      const networkPolicy = turnEgressPolicy({ mcpBaseUrl, model: resolved?.ok ? resolved : undefined, githubShell, developer: developer.enabled, opencode: harness === "opencode" || harness === "opencode-acp" })
       // Interactive chat turns of the claude harness share one sandbox per conversation (kill switch AGENT_SANDBOX_REUSE=0).
       // Everything else keeps its own sandbox named for the run. DEVELOPER-class agents reuse too (their clones and
       // node_modules are the point), but under their own name so a persisted disk is never resumed under a different class
@@ -844,8 +844,8 @@ export async function POST(request: NextRequest) {
       // finishes, so the manifest is what lets the sandbox's own post-turn call to
       // /api/internal/agent/runs/:runId/docs be reconciled without any server-side
       // baseline storage. Skipped for claim-scoped runs (see buildAgentEnv).
-      // opencode has no file tools, so it gets no materialized tree (docs stay reachable through the MCP tools).
-      const docMaterial = scope || harness === "opencode" ? undefined : await materializeDocTree(workspaceId)
+      // Non-Claude harnesses use Compass MCP tools for docs (no materialized tree).
+      const docMaterial = scope || harness !== "claude" ? undefined : await materializeDocTree(workspaceId)
       const manifestFiles = docMaterial
         ? [{ path: DOC_MANIFEST_FILE, content: JSON.stringify(signDocManifest(run.id, workspaceId, docMaterial.baseline)) }]
         : []
@@ -883,8 +883,8 @@ export async function POST(request: NextRequest) {
         ...(docMaterial?.files ?? []),
         ...manifestFiles,
         ...sessionFiles,
-        // Pack plugin dirs are Claude SDK plugins; opencode gets pack skills via the system prompt only.
-        ...(harness === "opencode" ? [] : preparedPacks.files),
+        // Pack plugin dirs are Claude SDK plugins; non-Claude harnesses get pack skills via the system prompt only.
+        ...(harness === "claude" ? preparedPacks.files : []),
       ])
       // Never awaited, by design. `timeoutMs` is enforced sandbox-side, so the
       // command is bounded whether or not anyone is listening.
@@ -995,18 +995,18 @@ export async function POST(request: NextRequest) {
         const preparedPacks = await step(() => prepareCapabilityPacksForTurn(activePacks, { get: (pathname) => getCapabilityPackArtifactStorage().get(pathname) }))
         packProvenance = preparedPacks.provenanceJson
         sse("status", { phase: "booting", conversationId: conversationIdResolved })
-        const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness !== "opencode" })
-        sandbox = await analysisStep(() => bootSandboxFromSnapshot(snapshotId, { networkPolicy: turnEgressPolicy({ mcpBaseUrl, model: resolved?.ok ? resolved : undefined, githubShell, developer: developer.enabled, opencode: harness === "opencode" }) }), deadline, abort, async late => { await analysisStep(() => late.stop(), Date.now() + 5_000, new AbortController()) })
+        const githubShell = githubShellEnabled({ githubEnv, harness, docs: !scope && harness === "claude" })
+        sandbox = await analysisStep(() => bootSandboxFromSnapshot(snapshotId, { networkPolicy: turnEgressPolicy({ mcpBaseUrl, model: resolved?.ok ? resolved : undefined, githubShell, developer: developer.enabled, opencode: harness === "opencode" || harness === "opencode-acp" }) }), deadline, abort, async late => { await analysisStep(() => late.stop(), Date.now() + 5_000, new AbortController()) })
 
         // ADR 0019 §2.4: read the doc tree's current state BEFORE writing
         // anything into the sandbox, so the baseline this turn reconciles
         // against reflects exactly what the agent was shown, not a state a
         // concurrent human edit could have already moved past. Not for
         // claim-scoped runs (see buildAgentEnv).
-        const docMaterial = scope || harness === "opencode" ? undefined : await step(() => materializeDocTree(workspaceId))
+        const docMaterial = scope || harness !== "claude" ? undefined : await step(() => materializeDocTree(workspaceId))
         baseline = docMaterial?.baseline ?? []
 
-        await step(() => sandbox!.writeFiles([{ path: "entry.ts", content: entryScript }, ...entryModules, ...(docMaterial?.files ?? []), ...sessionFiles, ...(harness === "opencode" ? [] : preparedPacks.files)]))
+        await step(() => sandbox!.writeFiles([{ path: "entry.ts", content: entryScript }, ...entryModules, ...(docMaterial?.files ?? []), ...sessionFiles, ...(harness === "claude" ? preparedPacks.files : [])]))
         sse("status", { phase: "running" })
 
         const run = await step(() => sandbox!.runCommand({

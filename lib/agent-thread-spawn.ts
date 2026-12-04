@@ -163,7 +163,7 @@ export async function startAgentThread(
   }
   const harness = resolveAgentHarness(deps.env.AGENT_HARNESS)
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId, deps.env) : null
-  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : undefined
+  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(deps.env) : undefined
   const snapshotId = await deps.getSnapshotId()
   if (!snapshotId || (resolvedModel !== null && !resolvedModel.ok) || (harness === "opencode" && !gatewayApiKey)) {
     return fail("No thread was started: the agent runtime is not set up on this deployment.")

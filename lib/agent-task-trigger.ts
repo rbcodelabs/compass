@@ -226,7 +226,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
   const harness = resolveAgentHarness(deps.env.AGENT_HARNESS)
   // The same provider/credential resolution the turn route uses (AGENT_MODEL_PROVIDER: anthropic or bedrock), plus the workspace's own Anthropic key (BYOK) when it has one. Only the Claude harness has one.
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, task.workspaceId, deps.env) : null
-  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : undefined
+  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(deps.env) : undefined
   const snapshotId = await deps.getSnapshotId()
   if (!snapshotId || (resolvedModel !== null && !resolvedModel.ok) || (harness === "opencode" && !gatewayApiKey)) {
     return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}. The agent runtime is not set up on this deployment, so no run started.`, runAgent.name)

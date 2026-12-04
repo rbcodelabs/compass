@@ -4,7 +4,7 @@
  * A closed set of non-secret labels, never a key, token, length, prefix, last-four or any fragment of one. The label is written to the
  * server log once per run (see {@link logAgentRunCredentialSource}); it is not stored in the database or shown in the UI.
  */
-export const AGENT_CREDENTIAL_SOURCES = ["platform-api-key", "workspace-api-key", "claude-subscription", "bedrock", "gateway"] as const
+export const AGENT_CREDENTIAL_SOURCES = ["platform-api-key", "workspace-api-key", "claude-subscription", "acp-subscription", "bedrock", "gateway"] as const
 export type AgentCredentialSource = (typeof AGENT_CREDENTIAL_SOURCES)[number]
 
 /** Narrows an untrusted stored value. Anything outside the closed set (including a stray secret) reads as unknown, never echoed. */
@@ -25,10 +25,13 @@ export function credentialSourceForProvider(provider: "anthropic" | "bedrock" | 
  * the Claude harness uses whatever the resolved model carries.
  */
 export function agentRunCredentialSource(input: {
-  harness: "claude" | "opencode"
+  harness: "claude" | "opencode" | "antigravity" | "opencode-acp"
   model: { provider: "anthropic" | "bedrock" | "claude-subscription"; credentialSource?: AgentCredentialSource } | undefined
+  acpUsesSubscription?: boolean
 }): AgentCredentialSource | null {
   if (input.harness === "opencode") return "gateway"
+  if (input.harness === "antigravity") return "acp-subscription"
+  if (input.harness === "opencode-acp") return input.acpUsesSubscription ? "acp-subscription" : "gateway"
   if (!input.model) return null
   return input.model.credentialSource ?? credentialSourceForProvider(input.model.provider, false)
 }
