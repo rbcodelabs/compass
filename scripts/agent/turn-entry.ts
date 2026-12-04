@@ -141,6 +141,15 @@ function requireEnv(name: string, value: string | undefined): string {
 }
 
 
+/**
+ * Shown to the user (and stored as the paused turn's content) when the SDK's own
+ * per-run turn cap is hit (result.subtype is error_max_turns). The run is paused,
+ * not failed -- its session is still published (see the max_turns AttemptOutcome
+ * below), so replying continues it instead of starting over.
+ */
+const MAX_TURNS_MESSAGE =
+  "I ran out of turns on this message before I could finish. Nothing was lost -- reply (even just 'continue') and I'll pick up where I left off."
+
 let reporter: RunReporter | undefined
 // Usage from the last SDK result message of ANY subtype. A failed turn still cost money; reporting it
 // on the error path is what lets the host record spend for runs that did not succeed (ADR-0032).
@@ -886,7 +895,14 @@ async function main(): Promise<void> {
   type AttemptOutcome =
     | { kind: "ok"; finalText: string; usage: unknown }
     | { kind: "parked"; message: string; usage: unknown }
+    // The SDK's own per-run turn cap was hit (result.subtype is error_max_turns).
+    // Not a failure: the session is still published below, so replying continues it.
+    | { kind: "max_turns"; usage: unknown }
     | { kind: "canceled" }
+    // Anything else runAttempt threw. Carried as data (never re-thrown immediately) so
+    // the one guaranteed publishSession call below always runs first -- a mid-run error
+    // must never be allowed to skip the only chance to save the transcript.
+    | { kind: "failed"; error: unknown }
 
   /** One pass of the SDK loop. `state.sawAssistant` lets the caller tell a failed resume from a failed turn. */
   async function runAttempt(
@@ -935,6 +951,10 @@ async function main(): Promise<void> {
             finalText = message.result
           } else if (parkedReason) {
             return { kind: "parked", message: parkedReason, usage }
+          } else if (message.subtype === "error_max_turns") {
+            // Ran out of turns, not out of road: the caller publishes the session and
+            // reports a resumable pause instead of a dead-end failure.
+            return { kind: "max_turns", usage }
           } else {
             failureUsage = usage
             throw new Error(`query() ended with subtype: ${message.subtype}`)
@@ -959,7 +979,11 @@ async function main(): Promise<void> {
   let activeSessionId = requestedSessionId
 
   if (!requestedSessionId) {
-    outcome = await runAttempt(prompt, {}, { sawAssistant: false })
+    try {
+      outcome = await runAttempt(prompt, {}, { sawAssistant: false })
+    } catch (error) {
+      outcome = { kind: "failed", error }
+    }
   } else {
     const resuming = AGENT_SESSION_MODE === "resume"
     if (resuming) {
@@ -967,6 +991,11 @@ async function main(): Promise<void> {
       if (!resumeStore) {
         note("session transcript is missing or malformed; starting a new session from the text replay")
       } else {
+        // Assigned BEFORE the attempt, not after: "eager" flush mutates this store as
+        // messages stream in, so it already holds the real transcript the instant
+        // anything below can throw -- picking it up must not depend on runAttempt
+        // having returned cleanly.
+        activeStore = resumeStore
         const state = { sawAssistant: false }
         try {
           outcome = await runAttempt(
@@ -974,11 +1003,11 @@ async function main(): Promise<void> {
             { sessionStore: resumeStore, sessionStoreFlush: "eager", resume: requestedSessionId },
             state,
           )
-          activeStore = resumeStore
         } catch (error) {
-          // After the model has answered, this is a genuine turn failure, not a resume failure.
-          if (state.sawAssistant) throw error
-          note(`resume failed (${error instanceof Error ? error.message : String(error)}); starting a new session`)
+          // After the model has answered, this is a genuine turn failure, not a resume
+          // failure -- carried forward (not thrown) so the session still gets published.
+          if (state.sawAssistant) outcome = { kind: "failed", error }
+          else note(`resume failed (${error instanceof Error ? error.message : String(error)}); starting a new session`)
         }
       }
     }
@@ -991,12 +1020,16 @@ async function main(): Promise<void> {
         else note("fallback prompt missing; continuing with the new message alone")
       }
       const freshStore = new MemorySessionStore()
-      outcome = await runAttempt(
-        freshPrompt,
-        { sessionStore: freshStore, sessionStoreFlush: "eager", sessionId: activeSessionId },
-        { sawAssistant: false },
-      )
-      activeStore = freshStore
+      activeStore = freshStore // set before the attempt, same reasoning as above
+      try {
+        outcome = await runAttempt(
+          freshPrompt,
+          { sessionStore: freshStore, sessionStoreFlush: "eager", sessionId: activeSessionId },
+          { sawAssistant: false },
+        )
+      } catch (error) {
+        outcome = { kind: "failed", error }
+      }
     }
   }
 
@@ -1007,15 +1040,28 @@ async function main(): Promise<void> {
   // ADR 0019 §2.4: reconcile the doc tree the agent edited as files. Before the
   // terminal report and the session upload for the same reason as the session:
   // a detached run's worker token stops working the moment the run is terminal.
-  let finalText = outcome.kind === "ok" ? outcome.finalText : outcome.message
-  if (docsSession) finalText = await reportDocState(docsSession, baseUrl, finalText, deletedByAgent)
+  // Skipped for a thrown-through failure: a run that never finished has no doc
+  // state worth trusting.
+  let finalText = outcome.kind === "ok" ? outcome.finalText : outcome.kind === "max_turns" ? MAX_TURNS_MESSAGE : outcome.kind === "parked" ? outcome.message : ""
+  if (outcome.kind !== "failed" && docsSession) finalText = await reportDocState(docsSession, baseUrl, finalText, deletedByAgent)
 
   // Before the terminal report: a detached run's worker token stops working the
-  // moment the run is terminal, so the upload has to land first.
+  // moment the run is terminal, so the upload has to land first. This is the ONE
+  // place every outcome passes through -- ok, parked, max_turns, AND a thrown-through
+  // failure below -- so a mid-run error can never skip saving the transcript.
   if (activeStore && activeSessionId) await publishSession(activeStore, activeSessionId, baseUrl)
+
+  if (outcome.kind === "failed") throw outcome.error
 
   if (outcome.kind === "parked") {
     const payload = { message: finalText, code: "AWAITING_USER", usage: outcome.usage }
+    emit("AGENT_ERROR", payload)
+    await reporter?.finish("error", payload)
+    return
+  }
+
+  if (outcome.kind === "max_turns") {
+    const payload = { message: finalText, code: "MAX_TURNS", usage: outcome.usage }
     emit("AGENT_ERROR", payload)
     await reporter?.finish("error", payload)
     return

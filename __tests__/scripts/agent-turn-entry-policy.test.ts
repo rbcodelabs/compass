@@ -201,6 +201,50 @@ describe("agent entry capability-pack policy", () => {
   })
 })
 
+describe("agent entry turn-cap handling", () => {
+  it("treats error_max_turns as a resumable pause, not a thrown failure", () => {
+    expect(source).toContain('} else if (message.subtype === "error_max_turns") {')
+    expect(source).toContain('return { kind: "max_turns", usage }')
+    // The generic throw is still reserved for every OTHER non-success subtype.
+    expect(source).toContain("throw new Error(`query() ended with subtype: ${message.subtype}`)")
+  })
+
+  it("carries a thrown attempt failure as data instead of letting it skip the session publish", () => {
+    // Every dispatch branch converts a throw into { kind: "failed", error }
+    // rather than rethrowing immediately.
+    expect(source.match(/outcome = \{ kind: "failed", error \}/g)?.length).toBeGreaterThanOrEqual(3)
+    // publishSession is the ONE place every outcome passes through -- it must run
+    // BEFORE the carried failure is finally rethrown.
+    const session = source.indexOf('await publishSession(activeStore, activeSessionId, baseUrl)')
+    const rethrow = source.indexOf('if (outcome.kind === "failed") throw outcome.error')
+    expect(session).toBeGreaterThan(-1)
+    expect(rethrow).toBeGreaterThan(-1)
+    expect(session).toBeLessThan(rethrow)
+  })
+
+  it("assigns activeStore before the attempt that can throw, not after it returns", () => {
+    // A store assigned only on a successful return is exactly how the session was
+    // silently lost on a mid-run failure before this fix -- the assignment must
+    // precede the runAttempt call it guards, for both the resume and fresh paths.
+    const resumeAssign = source.indexOf("activeStore = resumeStore")
+    const resumeAttempt = source.indexOf("resume: requestedSessionId },")
+    expect(resumeAssign).toBeGreaterThan(-1)
+    expect(resumeAttempt).toBeGreaterThan(-1)
+    expect(resumeAssign).toBeLessThan(resumeAttempt)
+    const freshAssign = source.indexOf("activeStore = freshStore")
+    const freshAttempt = source.indexOf("sessionId: activeSessionId },")
+    expect(freshAssign).toBeGreaterThan(-1)
+    expect(freshAttempt).toBeGreaterThan(-1)
+    expect(freshAssign).toBeLessThan(freshAttempt)
+  })
+
+  it("reports a paused turn-cap run with its own code, never the generic AWAITING_USER pause", () => {
+    expect(source).toContain('code: "MAX_TURNS"')
+    const maxTurnsBranch = source.slice(source.indexOf('if (outcome.kind === "max_turns") {'), source.indexOf('emit("AGENT_RESULT"'))
+    expect(maxTurnsBranch).not.toContain("AWAITING_USER")
+  })
+})
+
 /**
  * Per-connector guidance reaches the model through the system prompt, which makes
  * it the one host-supplied string in this script that the model reads as

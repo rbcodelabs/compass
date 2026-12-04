@@ -295,10 +295,12 @@ export async function enqueueOrchestratorWakeupOnRunFinalize(params: {
       return { enqueued: false, reason: "orchestrator_self_run" }
     }
 
-    // 2. Ignore CANCELED runs and runs parked on AskUserQuestion (AWAITING_USER).
+    // 2. Ignore CANCELED runs and runs merely paused -- on AskUserQuestion
+    // (AWAITING_USER) or on the turn cap (MAX_TURNS). Neither is the run settling:
+    // both are waiting on the human to reply, so nothing downstream should wake yet.
     if (
       params.status === "CANCELED" ||
-      (params.status === "INTERRUPTED" && params.errorCode === "AWAITING_USER")
+      (params.status === "INTERRUPTED" && (params.errorCode === "AWAITING_USER" || params.errorCode === "MAX_TURNS"))
     ) {
       return { enqueued: false, reason: "ignored_status" }
     }

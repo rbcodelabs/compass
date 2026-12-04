@@ -543,6 +543,10 @@ describe("agentRunFailureMessage", () => {
     expect(agentRunFailureMessage("CHAT", "CANCELED")).toBe("Agent run was canceled.")
     expect(agentRunFailureMessage("CHAT", "FAILED", null)).toBe("Agent turn failed: no further detail was reported")
   })
+  it("reads a MAX_TURNS pause as a resumable message, never the generic failure wording", () => {
+    expect(agentRunFailureMessage("CHAT", "INTERRUPTED", "ran out of turns", "MAX_TURNS")).toBe("ran out of turns")
+    expect(agentRunFailureMessage("CHAT", "INTERRUPTED", null, "MAX_TURNS")).not.toContain("Agent turn failed")
+  })
 })
 
 describe("sweepAgentRuns", () => {
