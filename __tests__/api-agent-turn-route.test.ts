@@ -1075,7 +1075,7 @@ describe("agent turn route — detached runs", () => {
       process.env.AGENT_HARNESS = "antigravity"
       process.env.AGENT_ENABLED_HARNESSES = "claude,antigravity,opencode-acp"
       try {
-        mockPrisma.agent.findUnique.mockResolvedValue({ harness: null })
+        mockPrisma.agent.findUnique.mockResolvedValueOnce({ harness: null })
         identityMocks.resolve.mockResolvedValue({ ...agent, model: "claude-sonnet-5" })
         const { runCommand } = sandbox()
         const response = await POST(req({ workspaceId: "ws-1", message: "hi", agentId: AGENT_ID }))
@@ -1083,6 +1083,7 @@ describe("agent turn route — detached runs", () => {
         expect(env(runCommand).AGENT_MODEL).toBe("claude-sonnet-5")
         expect(env(runCommand).AGENT_ACP_PROFILE).toBeUndefined()
       } finally {
+        mockPrisma.agent.findUnique.mockResolvedValue(null)
         delete process.env.AGENT_ENABLED_HARNESSES
       }
     })
@@ -1115,6 +1116,7 @@ describe("agent turn route — detached runs", () => {
         expect(invalid.status).toBe(400)
         expect(await invalid.json()).toMatchObject({ code: "INVALID_HARNESS" })
       } finally {
+        mockPrisma.agent.findUnique.mockResolvedValue(null)
         delete process.env.AGENT_ENABLED_HARNESSES
       }
     })
