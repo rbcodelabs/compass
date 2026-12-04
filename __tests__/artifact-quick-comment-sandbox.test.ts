@@ -27,7 +27,7 @@ function fakeGetSelection() {
 
 function boot() {
   const html = injectArtifactPreviewHandshake("<html><body></body></html>", TOKEN)
-  const body = /<script>([\s\S]*)<\/script>/.exec(html)![1]
+  const body = new DOMParser().parseFromString(html, "text/html").querySelector("script")!.textContent!
   const listeners: Record<string, Array<(event: unknown) => void>> = {}
   const parent = { postMessage: vi.fn() }
   const fakeWindow = {
