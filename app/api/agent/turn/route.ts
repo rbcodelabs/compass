@@ -37,6 +37,7 @@ import { randomUUID } from "node:crypto"
 import { NextRequest } from "next/server"
 import { auth } from "@/auth"
 import getPrisma from "@/lib/db"
+import { ARTIFACT_REVISION_TITLE_PREFIX, artifactRevisionConversationId } from "@/lib/artifact-revision-conversation"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
 import { agentRunCredentialSource, logAgentRunCredentialSource } from "@/lib/agent-credential-source"
 import { resolveAgentHandoffContext } from "@/lib/agent-context"
@@ -191,6 +192,27 @@ function archivedConversationResponse() {
   return new Response("Conversation archived.", { status: 404, headers: { "x-conversation-state": "archived" } })
 }
 
+/**
+ * Joins (creating if absent) the artifact's single shared revision conversation, after checking the artifact is in this
+ * workspace and the caller may use the conversation. Returns its id, or the Response to send back.
+ */
+async function joinArtifactRevisionConversation(
+  prisma: ReturnType<typeof getPrisma>,
+  { workspaceId, userId, artifactId }: { workspaceId: string; userId: string; artifactId: string },
+): Promise<string | Response> {
+  const artifact = await prisma.artifact.findFirst({ where: { id: artifactId, workspaceId }, select: { id: true } })
+  if (!artifact) return new Response("Artifact not found.", { status: 404 })
+  const revisionId = artifactRevisionConversationId(workspaceId, artifact.id)
+  await prisma.agentConversation.upsert({
+    where: { id: revisionId },
+    update: {},
+    create: { id: revisionId, workspaceId, userId, title: ARTIFACT_REVISION_TITLE_PREFIX, targetType: "ARTIFACT", targetId: artifact.id, visibility: "WORKSPACE", status: "OPEN", agentMode: "MENTION_ONLY", source: "BROWSER", updatedAt: new Date() },
+  })
+  const access = await resolveConversationAccess(prisma, { conversationId: revisionId, workspaceId, userId })
+  if (!access) return new Response("Conversation not found or access denied.", { status: 404 })
+  return revisionId
+}
+
 export async function POST(request: NextRequest) {
   const session = await auth()
   if (!session?.user?.id) {
@@ -317,6 +339,12 @@ export async function POST(request: NextRequest) {
       }
       passiveConvo = { id: conversationId }
     }
+    // A plain (mention-less) post on an artifact is still artifact feedback, so it joins the one revision conversation.
+    if (!passiveConvo && requestedTargetType === "ARTIFACT" && requestedTargetId) {
+      const joined = await joinArtifactRevisionConversation(prisma, { workspaceId, userId, artifactId: requestedTargetId })
+      if (joined instanceof Response) return joined
+      passiveConvo = { id: joined }
+    }
     const nowPassive = new Date()
     const cleanPassiveTitle = plainTextOf(turnMessage).slice(0, 80)
     const passiveSummary = deriveConversationSummary(plainTextOf(turnMessage))
@@ -430,6 +458,13 @@ export async function POST(request: NextRequest) {
         })
         .catch(() => {})
     }
+  }
+  // A new conversation targeted at an artifact joins the artifact's single revision conversation instead of starting a
+  // parallel one (lib/artifact-revision-conversation.ts), so two agents never edit the same artifact at once.
+  if (!convo && requestedTargetType === "ARTIFACT" && requestedTargetId) {
+    const joined = await joinArtifactRevisionConversation(prisma, { workspaceId, userId, artifactId: requestedTargetId })
+    if (joined instanceof Response) return joined
+    convo = { id: joined }
   }
   if (!convo) {
     const cleanTitle = plainTextOf(message.trim()).slice(0, 80)
