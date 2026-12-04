@@ -14,7 +14,7 @@
  *
  * Scope: agent setup only. The chat's per-message Model menu (lib/agent-turn-model.ts) stays on the curated allowlist.
  */
-import { resolveAgentHarness } from "@/lib/agent-harness"
+import { enabledAgentHarnesses, resolveAgentHarness } from "@/lib/agent-harness"
 import { allowedAgentModels, MODEL_SHAPE, parseAgentModel, type AgentModelOption } from "@/lib/agent-models"
 
 export const GATEWAY_MODELS_URL = "https://ai-gateway.vercel.sh/v1/models"
@@ -43,9 +43,10 @@ export type AgentModelPicker = {
   note: string | null
 }
 
-/** The catalog is only usable on the opencode harness. */
+/** The catalog is usable whenever opencode or opencode-acp is enabled on this deployment. */
 export function catalogHarnessEnabled(env: Env): boolean {
-  return resolveAgentHarness(env.AGENT_HARNESS) === "opencode"
+  const enabled = enabledAgentHarnesses(env)
+  return enabled.includes("opencode") || enabled.includes("opencode-acp") || resolveAgentHarness(env.AGENT_HARNESS) === "opencode"
 }
 
 /** Keeps tool-use language models with a well-formed `provider/model` id, sorted by provider then name. */

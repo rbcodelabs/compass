@@ -302,6 +302,8 @@ const REVIEWED_SQL_SHA256: Readonly<Record<string, string>> = {
   "130_agent_sandbox_operations": "a19322f4022bfe3e0595788943adb4bb04320b3ea568a6dea5b09180d33c97d4",
   "131_workspace_import_recovery": "d440137382b5ac3de292aa7af321f9e1627aecd4082959ded66afeda4271ce25",
   "132_agent_run_channels": "663b9769f13ab0efef1b95f991281e5099892b5d42f7c1eb2f790af6d44880ea",
+  // Per-agent execution harness: one nullable VARCHAR(30) ADD COLUMN on agents. Additive, DSQL-safe, no backfill, no index.
+  "133_agent_harness": "da0ff3131be94400ce592c1a62a2077f1670990b2b794e29b526537713ff66c9",
 };
 
 /**

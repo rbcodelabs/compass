@@ -24,6 +24,10 @@ export type AgentModelOption = { value: string; label: string; /** Gateway catal
 export const BUILT_IN_AGENT_MODELS: readonly AgentModelOption[] = [
   { value: "claude-sonnet-5", label: "Claude Sonnet 5" },
   { value: "anthropic/claude-sonnet-5.5", label: "Claude Sonnet 5.5 (AI Gateway)" },
+  { value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" },
+  { value: "gemini-4-neon-xhigh", label: "Gemini 4 Neon (XHigh)" },
+  { value: "gemini-4-neon-medium", label: "Gemini 4 Neon (Medium)" },
+  { value: "gemini-4-carbon-medium", label: "Gemini 4 Carbon (Medium)" },
 ]
 
 /** Same shape rule as agentModelForHarness, minus the harness-specific half. */

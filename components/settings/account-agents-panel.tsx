@@ -5,7 +5,8 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { createAgent, updateAgent, updateCloudAgent, setMyDefaultAgentAction, createAgentKey, revokeAgentKey } from "@/app/settings/agents/actions";
 import { Badge } from "@/components/ui/badge";
-import { changedRunLimits, CloudAgentFields, runLimitText, type CloudAgentFormValues, type CloudAgentModelOption, type CloudAgentModelUi } from "@/components/settings/cloud-agent-form";
+import { changedRunLimits, CloudAgentFields, runLimitText, type CloudAgentFormValues, type CloudAgentHarnessOption, type CloudAgentModelOption, type CloudAgentModelUi } from "@/components/settings/cloud-agent-form";
+import type { AgentHarness } from "@/lib/agent-harness";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,7 +14,7 @@ import { SettingsSection } from "@/components/patterns/settings-section";
 
 /** A workspace the member belongs to, with whether this cloud agent is enabled there and is the member's default. */
 export type AccountAgentWorkspace = { orgSlug: string; workspaceSlug: string; name: string; enabled: boolean; isMyDefault: boolean };
-type AgentRow = { kind?: "EXTERNAL" | "CLOUD"; instructions?: string | null; model?: string | null; maxConcurrentRuns?: number | null; maxRunsPerDay?: number | null; workspaces?: AccountAgentWorkspace[]; id: string; name: string; description: string | null; status: string; keys: { id: string; name: string; keyPrefix: string; revokedAt: Date | null; expiresAt: Date | null }[]; grants: { id: string; name: string; href: string; access: string; revoked: boolean }[] };
+type AgentRow = { kind?: "EXTERNAL" | "CLOUD"; instructions?: string | null; model?: string | null; harness?: AgentHarness | null; maxConcurrentRuns?: number | null; maxRunsPerDay?: number | null; workspaces?: AccountAgentWorkspace[]; id: string; name: string; description: string | null; status: string; keys: { id: string; name: string; keyPrefix: string; revokedAt: Date | null; expiresAt: Date | null }[]; grants: { id: string; name: string; href: string; access: string; revoked: boolean }[] };
 
 function AgentCard({ agent }: { agent: AgentRow }) {
   const router = useRouter();
@@ -38,17 +39,17 @@ function AgentCard({ agent }: { agent: AgentRow }) {
   </SettingsSection>;
 }
 
-function CloudAgentCard({ agent, models, modelUi }: { agent: AgentRow; models: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi }) {
+function CloudAgentCard({ agent, models, modelUi, harnessOptions, defaultHarness }: { agent: AgentRow; models: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi; harnessOptions?: CloudAgentHarnessOption[]; defaultHarness?: AgentHarness }) {
   const router = useRouter();
-  const [values, setValues] = useState<CloudAgentFormValues>({ name: agent.name, description: agent.description ?? "", instructions: agent.instructions ?? "", model: agent.model ?? "", invokePolicy: "OWNER", maxConcurrentRuns: runLimitText(agent.maxConcurrentRuns), maxRunsPerDay: runLimitText(agent.maxRunsPerDay) });
+  const [values, setValues] = useState<CloudAgentFormValues>({ name: agent.name, description: agent.description ?? "", instructions: agent.instructions ?? "", model: agent.model ?? "", harness: agent.harness ?? "", invokePolicy: "OWNER", maxConcurrentRuns: runLimitText(agent.maxConcurrentRuns), maxRunsPerDay: runLimitText(agent.maxRunsPerDay) });
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   function run(action: () => Promise<unknown>) { setError(null); start(async () => { try { await action(); router.refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Operation failed"); } }); }
   return <SettingsSection title={agent.name} description={`Cloud agent · ${agent.status === "ACTIVE" ? "Active" : "Suspended"} · Personal`}>
     <div className="min-w-0 space-y-4">
       {error && <p role="alert" className="text-sm text-status-danger">{error}</p>}
-      <form className="space-y-2" aria-label={`Edit ${agent.name}`} onSubmit={(e) => { e.preventDefault(); run(() => updateCloudAgent(agent.id, { name: values.name, description: values.description, instructions: values.instructions, model: values.model || null, ...changedRunLimits(values, agent) })); }}>
-        <CloudAgentFields values={values} onChange={setValues} models={models} modelUi={modelUi} disabled={pending} showInvokePolicy={false} showRunLimits />
+      <form className="space-y-2" aria-label={`Edit ${agent.name}`} onSubmit={(e) => { e.preventDefault(); run(() => updateCloudAgent(agent.id, { name: values.name, description: values.description, instructions: values.instructions, model: values.model || null, ...((values.harness || null) !== (agent.harness ?? null) ? { harness: (values.harness || null) as AgentHarness | null } : {}), ...changedRunLimits(values, agent) })); }}>
+        <CloudAgentFields values={values} onChange={setValues} models={models} modelUi={modelUi} harnessOptions={harnessOptions} defaultHarness={defaultHarness} disabled={pending} showInvokePolicy={false} showRunLimits />
         <div className="flex flex-wrap gap-2">
           <Button type="submit" variant="outline" disabled={pending || !values.name.trim()}>Save agent</Button>
           <Button type="button" variant="outline" disabled={pending} onClick={() => run(() => updateAgent(agent.id, { name: agent.name, description: agent.description ?? "", status: agent.status === "ACTIVE" ? "SUSPENDED" : "ACTIVE" }))}>{agent.status === "ACTIVE" ? "Suspend" : "Reactivate"}</Button>
@@ -67,10 +68,10 @@ function CloudAgentCard({ agent, models, modelUi }: { agent: AgentRow; models: C
   </SettingsSection>;
 }
 
-export function AccountAgentsPanel({ agents, models = [], modelUi }: { agents: AgentRow[]; models?: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi }) {
+export function AccountAgentsPanel({ agents, models = [], modelUi, harnessOptions = [], defaultHarness }: { agents: AgentRow[]; models?: CloudAgentModelOption[]; modelUi?: CloudAgentModelUi; harnessOptions?: CloudAgentHarnessOption[]; defaultHarness?: AgentHarness }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  return <div className="space-y-6"><SettingsSection title="Register an agent" description="Your agent can be enabled in any workspace you belong to, including other organizations."><form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); setError(null); start(async () => { try { await createAgent({ name }); setName(""); router.refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Could not create agent"); } }); }}><Input aria-label="New agent name" placeholder="Agent name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} disabled={pending} required /><Button type="submit" disabled={pending || !name.trim()}>Create agent</Button></form>{error && <p role="alert" className="text-sm text-status-danger">{error}</p>}</SettingsSection>{!agents.length && <p className="text-sm text-text-muted">No registered agents yet.</p>}{agents.map((a) => a.kind === "CLOUD" ? <CloudAgentCard key={`${a.id}-${a.name}-${a.status}-${a.instructions}-${a.model}`} agent={a} models={models} modelUi={modelUi} /> : <AgentCard key={`${a.id}-${a.name}-${a.status}`} agent={a} />)}</div>;
+  return <div className="space-y-6"><SettingsSection title="Register an agent" description="Your agent can be enabled in any workspace you belong to, including other organizations."><form className="flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); setError(null); start(async () => { try { await createAgent({ name }); setName(""); router.refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Could not create agent"); } }); }}><Input aria-label="New agent name" placeholder="Agent name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} disabled={pending} required /><Button type="submit" disabled={pending || !name.trim()}>Create agent</Button></form>{error && <p role="alert" className="text-sm text-status-danger">{error}</p>}</SettingsSection>{!agents.length && <p className="text-sm text-text-muted">No registered agents yet.</p>}{agents.map((a) => a.kind === "CLOUD" ? <CloudAgentCard key={`${a.id}-${a.name}-${a.status}-${a.instructions}-${a.model}-${a.harness ?? ""}`} agent={a} models={models} modelUi={modelUi} harnessOptions={harnessOptions} defaultHarness={defaultHarness} /> : <AgentCard key={`${a.id}-${a.name}-${a.status}`} agent={a} />)}</div>;
 }

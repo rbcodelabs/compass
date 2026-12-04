@@ -25,6 +25,8 @@ import { AgentOrchestratorsPanel } from "@/components/settings/agent-orchestrato
 import { loadPersonalOrchestratorSettings } from "@/lib/orchestrator/wakeups";
 import { loadAgentGitAuthors } from "@/lib/agent-git-author";
 import { loadAgentSandboxClasses, readWorkspaceDeveloperSandboxEnabled } from "@/lib/agent-sandbox-class";
+import { loadAgentHarnesses } from "@/lib/agent-harness-store";
+import { AGENT_HARNESS_LABELS, enabledAgentHarnesses, resolveAgentHarness } from "@/lib/agent-harness";
 import { WorkspaceBrandingPanel } from "@/components/settings/workspace-branding-panel";
 import { ThinkingModelPanel } from "@/components/settings/thinking-model-panel";
 import { inspectStoredLabels, resolveThinkingModel } from "@/lib/thinking-model/resolve";
@@ -241,7 +243,11 @@ export default async function SettingsPage({ params }: Props) {
   const runCaps = await loadConfiguredAgentRunCaps(prisma, workspaceAgents.filter((a) => agentKind(a) === "CLOUD").map((a) => a.id));
   // Both read tolerantly: the settings page must keep rendering on a deployment where migration 110 is not applied yet.
   const developerSandboxEnabled = await readWorkspaceDeveloperSandboxEnabled(prisma, workspace.id);
-  const sandboxClasses = await loadAgentSandboxClasses(prisma, workspaceAgents.filter((a) => agentKind(a) === "CLOUD").map((a) => a.id));
+  const cloudWorkspaceAgentIds = workspaceAgents.filter((a) => agentKind(a) === "CLOUD").map((a) => a.id);
+  const sandboxClasses = await loadAgentSandboxClasses(prisma, cloudWorkspaceAgentIds);
+  const agentHarnesses = await loadAgentHarnesses(prisma, cloudWorkspaceAgentIds);
+  const defaultHarness = resolveAgentHarness(process.env.AGENT_HARNESS);
+  const harnessOptions = enabledAgentHarnesses(process.env).map((h) => ({ value: h, label: AGENT_HARNESS_LABELS[h] }));
   const gitAuthors = await loadAgentGitAuthors(prisma, workspaceAgents.filter((a) => agentKind(a) === "CLOUD").map((a) => a.id));
   const storedDefaults = await getStoredDefaultAgentIds(prisma, { userId: session.user.id, workspaceId: workspace.id });
   const usableAgentIds = new Set((await Promise.all(workspaceAgents.map(async (a) => (agentKind(a) === "CLOUD" && a.status === "ACTIVE" && grants.some((g) => g.agentId === a.id) && (await canInvokeAgent(prisma, { userId: session.user!.id }, a)) ? a.id : null)))).filter((id): id is string => !!id));
@@ -431,7 +437,7 @@ export default async function SettingsPage({ params }: Props) {
       </SettingsSection>
 
       <SettingsSection title="Workspace agents" description="Agents explicitly authorized in this workspace, including cloud agents that run inside Compass. Assignment does not grant access; assigning a task to a cloud agent from the app starts a run, within the limits set on that agent.">
-        <WorkspaceAgentsPanel orgSlug={orgSlug} workspaceSlug={workspaceSlug} canManage={canManageCapabilityPacks} developerSandboxEnabled={developerSandboxEnabled} models={modelPicker.models} modelUi={{ searchable: modelPicker.searchable, note: modelPicker.note }} agents={workspaceAgents.map((a) => {
+        <WorkspaceAgentsPanel orgSlug={orgSlug} workspaceSlug={workspaceSlug} canManage={canManageCapabilityPacks} developerSandboxEnabled={developerSandboxEnabled} models={modelPicker.models} modelUi={{ searchable: modelPicker.searchable, note: modelPicker.note }} harnessOptions={harnessOptions} defaultHarness={defaultHarness} agents={workspaceAgents.map((a) => {
           const owner = agentOwner(a);
           const ownerMember = owner?.type === "USER" ? rawMembers.find((m) => m.userId === owner.userId) : undefined;
           // Editing follows canManageAgent: the owner of a personal agent, an administrator for a shared one. Only editors receive the instructions.
@@ -442,7 +448,7 @@ export default async function SettingsPage({ params }: Props) {
             eligible: owner?.type === "WORKSPACE" || !!ownerMember,
             access: grants.find((g) => g.agentId === a.id)?.access ?? null,
             kind: agentKind(a), shared: owner?.type === "WORKSPACE", description: a.description ?? null,
-            ...(canEdit && agentKind(a) === "CLOUD" ? { instructions: a.instructions ?? null, model: a.model ?? null, invokePolicy: (a.invokePolicy as AgentInvokePolicy | null) ?? null, ...(runCaps.get(a.id) ?? {}), sandboxClass: sandboxClasses.get(a.id) ?? "STANDARD", gitAuthorName: gitAuthors.get(a.id)?.name ?? null, gitAuthorEmail: gitAuthors.get(a.id)?.email ?? null } : {}),
+            ...(canEdit && agentKind(a) === "CLOUD" ? { instructions: a.instructions ?? null, model: a.model ?? null, harness: agentHarnesses.get(a.id) ?? null, invokePolicy: (a.invokePolicy as AgentInvokePolicy | null) ?? null, ...(runCaps.get(a.id) ?? {}), sandboxClass: sandboxClasses.get(a.id) ?? "STANDARD", gitAuthorName: gitAuthors.get(a.id)?.name ?? null, gitAuthorEmail: gitAuthors.get(a.id)?.email ?? null } : {}),
             canEdit: canEdit && agentKind(a) === "CLOUD",
             canUse: usableAgentIds.has(a.id),
             isWorkspaceDefault: storedDefaults.workspaceDefaultAgentId === a.id,
