@@ -58,6 +58,7 @@ export function readEntryModules(harness: AgentHarness): { path: string; content
   if (isAcpHarness(harness)) {
     return [
       { path: "acp-adapter.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/acp-adapter.ts"), "utf8") },
+      { path: "acp-mcp-bridge.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/acp-mcp-bridge.ts"), "utf8") },
       { path: "run-reporter.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/run-reporter.ts"), "utf8") },
     ]
   }

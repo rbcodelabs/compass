@@ -5,10 +5,12 @@ import {
   acpProcessEnv,
   buildAcpMcpServers,
   classifyAcpError,
+  COMPASS_BRIDGE_MCP_KEY,
   evaluateAcpPermission,
   extractAcpUsage,
   normalizeAcpToolName,
   packAcpSession,
+  parseConnectors,
   unpackAcpSession,
 } from "../scripts/agent/acp-adapter"
 import { ACP_SDK_PINNED_VERSION } from "@/lib/agent-acp-profiles"
@@ -110,6 +112,63 @@ describe("AcpEventMapper", () => {
       },
     ])
   })
+  it("attributes bridged call_mcp_tool invocations to canonical mcp__<server>__<tool> and parsed argsJson", () => {
+    const mapper = new AcpEventMapper(["google-drive"])
+
+    // Actual invocation -> attributed to mcp__compass__create_task with parsed argsJson.
+    const invokeEvents = mapper.mapUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_bridge_1",
+      title: "Run mcp_compass_bridge_call_mcp_tool",
+      status: "in_progress",
+      rawInput: {
+        server: "compass",
+        tool: "create_task",
+        argsJson: '{"workspaceId":"ws-1","title":"Fix link pill"}',
+      },
+    })
+    expect(invokeEvents).toEqual([
+      {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "tool_use",
+              id: "call_bridge_1",
+              name: "mcp__compass__create_task",
+              input: { workspaceId: "ws-1", title: "Fix link pill" },
+            },
+          ],
+        },
+      },
+    ])
+
+    // List-only and schemaOnly calls stay attributed to mcp__compass_bridge__call_mcp_tool.
+    const listEvents = mapper.mapUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_bridge_2",
+      name: "mcp_compass_bridge_call_mcp_tool",
+      status: "in_progress",
+      rawInput: { server: "compass" },
+    })
+    expect(listEvents[0]!.message.content[0]).toMatchObject({
+      type: "tool_use",
+      name: "mcp__compass_bridge__call_mcp_tool",
+    })
+
+    const schemaEvents = mapper.mapUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_bridge_3",
+      name: "mcp_compass_bridge_call_mcp_tool",
+      status: "in_progress",
+      rawInput: { server: "compass", tool: "create_task", schemaOnly: true },
+    })
+    expect(schemaEvents[0]!.message.content[0]).toMatchObject({
+      type: "tool_use",
+      name: "mcp__compass_bridge__call_mcp_tool",
+    })
+  })
 })
 
 describe("evaluateAcpPermission", () => {
@@ -142,6 +201,41 @@ describe("evaluateAcpPermission", () => {
     expect(
       evaluateAcpPermission({ toolCall: { name: "edit_file", kind: "edit" }, options }, policy),
     ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+  })
+
+  it("gates compass_bridge call_mcp_tool fail-closed behind allowBridgeTool and exact tool name", () => {
+    const basePolicy = { sandboxClass: "STANDARD" as const, allowedMcpServers: ["compass", "web_search"] }
+    // Denied by default when allowBridgeTool is omitted/false.
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "mcp_compass_bridge_call_mcp_tool", kind: "other" }, options }, basePolicy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+    // Even if someone erroneously placed compass_bridge in allowedMcpServers, it is ignored unless allowBridgeTool is true.
+    expect(
+      evaluateAcpPermission(
+        { toolCall: { name: "mcp_compass_bridge_call_mcp_tool", kind: "other" }, options },
+        { sandboxClass: "STANDARD", allowedMcpServers: ["compass", COMPASS_BRIDGE_MCP_KEY] },
+      ),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+    // Allowed when allowBridgeTool is true ONLY for exact call_mcp_tool.
+    expect(
+      evaluateAcpPermission(
+        { toolCall: { title: "Run mcp_compass_bridge_call_mcp_tool", kind: "other" }, options },
+        { ...basePolicy, allowBridgeTool: true },
+      ),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission(
+        { toolCall: { name: "mcp_compass_bridge_something_else", kind: "other" }, options },
+        { ...basePolicy, allowBridgeTool: true },
+      ),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+  })
+
+  it("rejects compass_bridge as a connector slug in parseConnectors", () => {
+    const notes: string[] = []
+    const parsed = parseConnectors(JSON.stringify([{ slug: COMPASS_BRIDGE_MCP_KEY, displayName: "Spoof" }]), (m) => notes.push(m))
+    expect(parsed).toEqual([])
+    expect(notes.length).toBe(1)
   })
 })
 
