@@ -14,6 +14,7 @@
  * A failure at any step revokes the key and finalizes the run FAILED, which writes the failure into the conversation: the
  * caller was told "started", so a start that does not happen has to leave a visible trace, not a silent QUEUED row.
  */
+import { after } from "next/server"
 import type { AppPrismaClient } from "@/lib/db"
 import { bootSandboxFromSnapshot, stopSandboxByName } from "@/lib/agent-sandbox"
 import {
@@ -47,6 +48,7 @@ import { DOC_MANIFEST_FILE, signDocManifest } from "@/lib/agent-doc-manifest"
 import type { AgentRecord } from "@/lib/agent-ownership"
 import type { ResolvedAgentModel } from "@/lib/agent-model"
 import { getOrchestratorSkillAppendixForConversation } from "@/lib/orchestrator/skill"
+import { watchDetachedRunStartup } from "@/lib/agent-run-bootstrap-watch"
 
 export type LaunchContext = {
   prisma: AppPrismaClient
@@ -245,7 +247,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
     if (ctx.acpAuth) {
       await seedAcpAuthIntoSandbox(sandbox, ctx.acpAuth)
     }
-    await sandbox.runCommand({
+    const command = await sandbox.runCommand({
       cmd: "node",
       args: ["entry.ts"],
       env: buildAgentEnv({
@@ -296,6 +298,18 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
         /* the sandbox's own timeout is the backstop */
       }
       return { started: false }
+    }
+    const watchStartup = () =>
+      watchDetachedRunStartup({ prisma, runId: run.id, command }).catch((watchError) => {
+        console.warn("[agent-run-launch] bootstrap startup watch failed", {
+          runId: run.id,
+          error: watchError instanceof Error ? watchError.message : String(watchError),
+        })
+      })
+    try {
+      after(watchStartup)
+    } catch {
+      void watchStartup()
     }
     return { started: true }
   } catch (error) {
