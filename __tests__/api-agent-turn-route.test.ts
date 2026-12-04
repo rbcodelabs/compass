@@ -1551,4 +1551,38 @@ describe("agent turn route — detached runs", () => {
     expect(claimed.deadline - before).toBeGreaterThanOrEqual(DEFAULT_AGENT_RUN_BUDGET_MS)
     expect(claimed.deadline - Date.now()).toBeGreaterThan(DEFAULT_INTERVIEW_CLAIM_LEASE_MS)
   })
+
+  it("returns 202 and finalizes FAILED with captured stderr when the detached command exits immediately", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const writeFiles = vi.fn().mockResolvedValue(undefined)
+      const runCommand = vi.fn().mockResolvedValue({
+        cmdId: "cmd-1",
+        exitCode: 1,
+        wait: vi.fn().mockResolvedValue({ exitCode: 1 }),
+        async *logs() {
+          yield { stream: "stderr", data: "Error: Cannot find module 'missing-bootstrap-dep'\n" }
+        },
+      })
+      mockBootSandbox.mockResolvedValue({ writeFiles, runCommand, stop: vi.fn() })
+      runMocks.finalize.mockResolvedValue({ finalized: true, status: "FAILED" })
+
+      const response = await POST(req({ workspaceId: "ws-1", message: "hi" }))
+      expect(response.status).toBe(202)
+      expect(runMocks.started).toHaveBeenCalledWith(expect.objectContaining({ runId: RUN.id, apiKeyId: "key-1" }))
+
+      await vi.waitFor(() => {
+        expect(runMocks.finalize).toHaveBeenCalledWith(
+          expect.objectContaining({
+            runId: RUN.id,
+            status: "FAILED",
+            errorCode: "RUN_START_FAILED",
+            error: expect.stringContaining("Cannot find module 'missing-bootstrap-dep'"),
+          }),
+        )
+      })
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

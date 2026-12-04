@@ -40,7 +40,6 @@ import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
 import { resolveRunSnapshot } from "@/lib/agent-sandbox-class"
-import { getRuntimeSnapshot } from "@/lib/agent-runtime-snapshots"
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity"
 import { AgentRunError, DEFAULT_AGENT_RUN_BUDGET_MS, agentRunAttributionAvailable, agentRunsAvailable, createAgentRun, finalizeAgentRun, findActiveAgentRun } from "@/lib/agent-runs"
 import { launchQueuedAgentRun, type LaunchContext } from "@/lib/agent-run-launch"
@@ -238,7 +237,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}. The agent runtime is not set up on this deployment, so no run started.`, runAgent.name)
   }
   // The named agent may be a DEVELOPER-class agent: that boots the developer snapshot, or the run is refused (lib/agent-sandbox-class.ts).
-  const picked = await resolveRunSnapshot(prisma, { workspaceId: task.workspaceId, agentId: runAgent.id }, { getStandardSnapshotId: async () => snapshotId, getDeveloperSnapshotId: async () => (await getRuntimeSnapshot("DEVELOPER"))?.snapshotId ?? null })
+  const picked = await resolveRunSnapshot(prisma, { workspaceId: task.workspaceId, agentId: runAgent.id }, { getStandardSnapshotId: async () => snapshotId })
   if (!picked.ok) return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}, but no run started: ${picked.message}`, runAgent.name)
   const snapshotIdToUse = picked.snapshotId
 
