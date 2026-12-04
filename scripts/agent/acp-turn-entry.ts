@@ -1,0 +1,427 @@
+// Universal ACP agent turn entry (strip-only TypeScript).
+//
+// Runs inside the sandbox as `node entry.ts` for any ACP-speaking harness profile
+// (`antigravity`, `opencode-acp`, and future profiles). Speaks Compass's exact
+// stdout + RunReporter callback contract (`AGENT_EVENT`, `AGENT_RESULT`, `AGENT_ERROR`,
+// `AGENT_SESSION`), so the run stream, UI, and audit trail remain harness-agnostic.
+//
+// Env (passed at runCommand time, never baked into a snapshot):
+//   AGENT_ACP_PROFILE        "antigravity" | "opencode-acp" (required)
+//   AGENT_ACP_STATE_DIR      isolated state root inside sandbox (e.g. /vercel/sandbox/.acp-home)
+//   AGENT_SANDBOX_CLASS      "STANDARD" | "DEVELOPER" (default STANDARD)
+//   AGENT_MODEL              optional model id to select via session/set_model or configOptions
+//   AI_GATEWAY_API_KEY       optional (opencode-acp fallback when no subscription auth.json)
+//   AGY_BIN / OPENCODE_BIN   optional binary path override
+//   MCP_BASE_URL, MCP_TOKEN, AGENT_PROMPT, AGENT_SYSTEM_PROMPT, MCP_BYPASS_SECRET,
+//   AGENT_MCP_CONNECTORS, AGENT_SESSION_ID, AGENT_SESSION_MODE,
+//   AGENT_RUN_ID, AGENT_RUN_TOKEN, AGENT_RUN_HEARTBEAT_MS
+
+import { spawn, type ChildProcess } from "node:child_process"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import path from "node:path"
+import { Readable, Writable } from "node:stream"
+import * as acp from "@agentclientprotocol/sdk"
+import {
+  AcpEventMapper,
+  acpProcessEnv,
+  buildAcpMcpServers,
+  classifyAcpError,
+  COMPASS_MCP_KEY,
+  connectorSystemPromptSection,
+  evaluateAcpPermission,
+  extractAcpUsage,
+  packAcpSession,
+  parseConnectors,
+  unpackAcpSession,
+  WEB_SEARCH_MCP_KEY,
+  type AcpPermissionRequestLike,
+  type AcpProfileId,
+  type AcpSessionUpdateLike,
+  type AcpUsageLike,
+} from "./acp-adapter.ts"
+import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
+
+const MAX_AGENT_SESSION_BYTES = 4_000_000
+const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SESSION_IN_FILE = "session-in.jsonl.gz"
+const SESSION_OUT_FILE = "session-out.jsonl.gz"
+const FALLBACK_PROMPT_FILE = "fallback-prompt.txt"
+const DEFAULT_TURN_TIMEOUT_MS = 4 * 60_000
+
+let reporter: RunReporter | undefined
+
+function emit(kind: "AGENT_EVENT" | "AGENT_RESULT" | "AGENT_ERROR" | "AGENT_SESSION", payload: unknown): void {
+  process.stdout.write(`${kind} ${JSON.stringify(payload)}\n`)
+}
+
+function note(message: string): void {
+  process.stderr.write(`[acp-turn-entry] ${message}\n`)
+}
+
+function requireEnv(name: string): string {
+  const value = process.env[name]?.trim()
+  if (!value) throw new Error(`Missing required env var: ${name}`)
+  return value
+}
+
+function resolveProfile(raw: string): AcpProfileId {
+  if (raw === "antigravity" || raw === "opencode-acp") return raw
+  throw new Error(`Unsupported AGENT_ACP_PROFILE: ${raw}`)
+}
+
+function resolveBinary(profile: AcpProfileId): { cmd: string; args: string[] } {
+  if (profile === "antigravity") {
+    const cmd = process.env.AGY_BIN?.trim() || "agy"
+    return { cmd, args: ["acp", "--stdio", "--disable-telemetry"] }
+  }
+  const local = path.join(process.cwd(), "node_modules", ".bin", "opencode")
+  const cmd = process.env.OPENCODE_BIN?.trim() || (existsSync(local) ? local : "opencode")
+  return { cmd, args: ["acp", "--cwd", process.cwd()] }
+}
+
+function ensureStateDirs(profile: AcpProfileId, stateDir: string): void {
+  if (profile === "antigravity") {
+    mkdirSync(path.join(stateDir, ".gemini", "antigravity-cli"), { recursive: true })
+  } else {
+    mkdirSync(path.join(stateDir, "config"), { recursive: true })
+    mkdirSync(path.join(stateDir, "data", "opencode"), { recursive: true })
+    mkdirSync(path.join(stateDir, "cache"), { recursive: true })
+    mkdirSync(path.join(stateDir, "state"), { recursive: true })
+  }
+}
+
+async function applyRequestedModel(
+  agent: acp.ClientContext,
+  sessionId: string,
+  requestedModel: string | undefined,
+  sessionResponse: {
+    models?: { currentModelId?: string; availableModels?: Array<{ modelId?: string }> } | null
+    configOptions?: Array<{ id?: string; category?: string; currentValue?: string }> | null
+  },
+): Promise<void> {
+  if (!requestedModel) return
+  if (sessionResponse.models?.availableModels && sessionResponse.models.availableModels.length > 0) {
+    if (sessionResponse.models.currentModelId === requestedModel) return
+    try {
+      await agent.request("session/set_model", { sessionId, modelId: requestedModel })
+      return
+    } catch (error) {
+      note(`session/set_model(${requestedModel}) failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const modelOpt = sessionResponse.configOptions?.find((opt) => opt.category === "model" || opt.id === "model")
+  if (modelOpt?.id && modelOpt.currentValue !== requestedModel) {
+    try {
+      await agent.request(acp.AGENT_METHODS.session_set_config_option, {
+        sessionId,
+        configId: modelOpt.id,
+        value: requestedModel,
+      })
+    } catch (error) {
+      note(`session/set_config_option(model=${requestedModel}) failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+async function uploadSessionBlob(
+  baseUrl: string,
+  headers: Record<string, string>,
+  sessionId: string,
+  harness: AcpProfileId,
+  blob: Buffer,
+): Promise<void> {
+  if (blob.byteLength > MAX_AGENT_SESSION_BYTES) {
+    note(`ACP session blob (${blob.byteLength} bytes) exceeds cap; skipping upload`)
+    return
+  }
+  writeFileSync(SESSION_OUT_FILE, blob)
+  emit("AGENT_SESSION", { sessionId, harness, bytes: blob.byteLength })
+
+  const runId = process.env.AGENT_RUN_ID
+  if (!runId || !SESSION_UUID_RE.test(sessionId)) return
+  try {
+    const response = await fetch(`${baseUrl.replace(/\/+$/, "")}/api/internal/agent/runs/${runId}/session`, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "content-type": "application/gzip",
+        "x-agent-session-id": sessionId,
+        "x-agent-session-harness": harness,
+      },
+      body: new Uint8Array(blob),
+    })
+    if (!response.ok) {
+      note(`session upload returned HTTP ${response.status}`)
+    }
+  } catch (error) {
+    note(`session upload failed: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+async function shutdownChild(proc: ChildProcess, conn?: acp.ClientConnection): Promise<void> {
+  try {
+    conn?.close()
+  } catch {
+    // ignore close errors
+  }
+  if (proc.exitCode !== null || proc.killed) return
+  try {
+    proc.kill("SIGTERM")
+  } catch {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL")
+      } catch {
+        // ignore
+      }
+      resolve()
+    }, 3_000)
+    timer.unref?.()
+    proc.once("exit", () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
+async function main(): Promise<void> {
+  const profile = resolveProfile(requireEnv("AGENT_ACP_PROFILE"))
+  const baseUrl = requireEnv("MCP_BASE_URL")
+  const mcpToken = requireEnv("MCP_TOKEN")
+  const prompt = requireEnv("AGENT_PROMPT")
+  const systemPrompt = process.env.AGENT_SYSTEM_PROMPT ?? ""
+  const bypassSecret = process.env.MCP_BYPASS_SECRET?.trim() || undefined
+  const requestedModel = process.env.AGENT_MODEL?.trim() || undefined
+  const sandboxClass: "STANDARD" | "DEVELOPER" = process.env.AGENT_SANDBOX_CLASS === "DEVELOPER" ? "DEVELOPER" : "STANDARD"
+  const stateDir = process.env.AGENT_ACP_STATE_DIR?.trim() || (profile === "antigravity" ? "/vercel/sandbox/.acp-home" : "/vercel/sandbox/.acp-state")
+  const gatewayApiKey = profile === "opencode-acp" ? process.env.AI_GATEWAY_API_KEY?.trim() || undefined : undefined
+
+  const connectors = parseConnectors(process.env.AGENT_MCP_CONNECTORS, note)
+  const connectorSlugs = connectors.map((c) => c.slug)
+  const allowedMcpServers = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, ...connectorSlugs]
+  const webSearchUrl = process.env.AGENT_WEB_SEARCH_URL?.trim() || `${baseUrl.replace(/\/+$/, "")}/api/agent/web-search/mcp`
+
+  const runId = process.env.AGENT_RUN_ID
+  const runToken = process.env.AGENT_RUN_TOKEN
+  const callbackHeaders: Record<string, string> = {
+    ...(runToken ? { authorization: `Bearer ${runToken}` } : {}),
+    ...(bypassSecret ? { "x-vercel-protection-bypass": bypassSecret } : {}),
+  }
+
+  if (runId && runToken) {
+    const trimmedBase = baseUrl.replace(/\/+$/, "")
+    const parsedHb = Number(process.env.AGENT_RUN_HEARTBEAT_MS)
+    const heartbeatMs = Number.isFinite(parsedHb) && parsedHb >= 1_000 ? parsedHb : DEFAULT_HEARTBEAT_MS
+    reporter = new RunReporter(
+      `${trimmedBase}/api/internal/agent/runs/${runId}/events`,
+      `${trimmedBase}/api/internal/agent/runs/${runId}/heartbeat`,
+      callbackHeaders,
+      heartbeatMs,
+      note,
+    )
+    reporter.start()
+    reporter.enqueue("status", { phase: "running" })
+  }
+
+  ensureStateDirs(profile, stateDir)
+  const { cmd, args } = resolveBinary(profile)
+  const childEnv = acpProcessEnv({
+    profile,
+    baseEnv: process.env,
+    stateDir,
+    gatewayApiKey,
+  })
+
+  const mapper = new AcpEventMapper(connectorSlugs)
+  const emitEvents = (events: ReturnType<AcpEventMapper["mapUpdate"]>) => {
+    for (const ev of events) {
+      const wrapped = { type: ev.type, message: ev }
+      emit("AGENT_EVENT", wrapped)
+      reporter?.enqueue("agent", wrapped)
+    }
+  }
+
+  const proc: ChildProcess = spawn(cmd, args, {
+    cwd: process.cwd(),
+    env: childEnv as NodeJS.ProcessEnv,
+    stdio: ["pipe", "pipe", "pipe"],
+  })
+  const stderrLines: string[] = []
+  proc.stderr?.on("data", (chunk: Buffer) => {
+    const text = chunk.toString("utf8").trim()
+    if (text) {
+      stderrLines.push(text)
+      if (stderrLines.length > 40) stderrLines.shift()
+    }
+  })
+
+  let replayingHistory = false
+  let activeAcpSessionId: string | undefined
+
+  const stream = acp.ndJsonStream(
+    Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>,
+    Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>,
+  )
+
+  const app = acp
+    .client({ name: "compass" })
+    .onRequest(acp.CLIENT_METHODS.session_request_permission, ({ params }) =>
+      evaluateAcpPermission(params as AcpPermissionRequestLike, { sandboxClass, allowedMcpServers }),
+    )
+    .onNotification(acp.CLIENT_METHODS.session_update, ({ params }) => {
+      if (replayingHistory) return
+      const update = (params as { update?: AcpSessionUpdateLike } | undefined)?.update
+      if (!update) return
+      emitEvents(mapper.mapUpdate(update))
+    })
+
+  const conn = app.connect(stream)
+
+  // Periodically check whether Compass canceled this run and forward session/cancel.
+  let cancelSent = false
+  const cancelPoll = setInterval(() => {
+    if (!cancelSent && reporter?.canceledStatus && activeAcpSessionId) {
+      cancelSent = true
+      note(`run canceled (${reporter.canceledStatus}); sending ACP session/cancel`)
+      void conn.agent.notify(acp.AGENT_METHODS.session_cancel, { sessionId: activeAcpSessionId }).catch(() => {})
+    }
+  }, 1_000)
+  cancelPoll.unref?.()
+
+  try {
+    const initRes = (await conn.agent.request(acp.AGENT_METHODS.initialize, {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      clientCapabilities: {},
+      clientInfo: { name: "compass", version: "1.0.0" },
+    })) as {
+      agentCapabilities?: {
+        loadSession?: boolean
+        _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } }
+      }
+    }
+
+    const mcpServers = buildAcpMcpServers({
+      baseUrl,
+      token: mcpToken,
+      bypassSecret,
+      webSearchUrl,
+      connectors,
+    })
+
+    const fullSystemPrompt = systemPrompt + connectorSystemPromptSection(connectors)
+    const supportsSystemPromptMeta = Boolean(initRes.agentCapabilities?._meta?.antigravity?.systemPrompt?.append)
+
+    // Attempt session/load when resuming a conversation in a persistent sandbox.
+    let sessionRes: {
+      sessionId?: string
+      models?: { currentModelId?: string; availableModels?: Array<{ modelId?: string }> } | null
+      configOptions?: Array<{ id?: string; category?: string; currentValue?: string }> | null
+    } | null = null
+    let resumed = false
+
+    const compassSessionId = process.env.AGENT_SESSION_ID?.trim()
+    const sessionMode = process.env.AGENT_SESSION_MODE?.trim()
+    if (sessionMode === "resume" && initRes.agentCapabilities?.loadSession && existsSync(SESSION_IN_FILE)) {
+      const priorAcpId = unpackAcpSession(readFileSync(SESSION_IN_FILE), profile)
+      if (priorAcpId) {
+        try {
+          replayingHistory = true
+          const loadRes = (await conn.agent.request(acp.AGENT_METHODS.session_load, {
+            sessionId: priorAcpId,
+            cwd: process.cwd(),
+            mcpServers,
+          })) as typeof sessionRes
+          sessionRes = { ...(loadRes ?? {}), sessionId: priorAcpId }
+          resumed = true
+          note(`resumed ACP session ${priorAcpId}`)
+        } catch (error) {
+          note(`session/load failed, falling back to session/new: ${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+          replayingHistory = false
+        }
+      }
+    }
+
+    if (!resumed) {
+      const newParams: Record<string, unknown> = {
+        cwd: process.cwd(),
+        mcpServers,
+        ...(supportsSystemPromptMeta && fullSystemPrompt
+          ? { _meta: { antigravity: { systemPrompt: { append: fullSystemPrompt } } } }
+          : {}),
+      }
+      sessionRes = (await conn.agent.request(acp.AGENT_METHODS.session_new, newParams as acp.NewSessionRequest)) as typeof sessionRes
+    }
+
+    const acpSessionId = sessionRes?.sessionId
+    if (!acpSessionId) throw new Error("ACP server returned no sessionId")
+    activeAcpSessionId = acpSessionId
+
+    await applyRequestedModel(conn.agent, acpSessionId, requestedModel, sessionRes ?? {})
+
+    // Build effective prompt: if resume failed and host provided a fallback prompt, use it;
+    // if systemPrompt could not be passed via _meta on Turn 1, prepend it cleanly.
+    let effectivePrompt = prompt
+    if (!resumed && sessionMode === "resume" && existsSync(FALLBACK_PROMPT_FILE)) {
+      effectivePrompt = readFileSync(FALLBACK_PROMPT_FILE, "utf8")
+    }
+    if (!resumed && !supportsSystemPromptMeta && fullSystemPrompt) {
+      effectivePrompt = `<system-instructions>\n${fullSystemPrompt}\n</system-instructions>\n\n${effectivePrompt}`
+    }
+
+    const turnTimeoutMs = Number(process.env.AGENT_TURN_TIMEOUT_MS) || DEFAULT_TURN_TIMEOUT_MS
+    const promptTimer = setTimeout(() => {
+      note(`turn exceeded ${turnTimeoutMs}ms; sending session/cancel`)
+      void conn.agent.notify(acp.AGENT_METHODS.session_cancel, { sessionId: acpSessionId }).catch(() => {})
+    }, turnTimeoutMs)
+    promptTimer.unref?.()
+
+    let promptRes: { stopReason?: string; usage?: AcpUsageLike } | undefined
+    try {
+      promptRes = (await conn.agent.request(acp.AGENT_METHODS.session_prompt, {
+        sessionId: acpSessionId,
+        prompt: [{ type: "text", text: effectivePrompt }],
+      })) as { stopReason?: string; usage?: AcpUsageLike }
+    } finally {
+      clearTimeout(promptTimer)
+    }
+
+    // Flush any trailing buffered assistant text.
+    emitEvents(mapper.flushText())
+
+    if (compassSessionId) {
+      const packed = packAcpSession(profile, acpSessionId)
+      await uploadSessionBlob(baseUrl, callbackHeaders, compassSessionId, profile, packed)
+    }
+
+    const resultPayload = {
+      text: mapper.finalText(),
+      usage: extractAcpUsage(promptRes?.usage),
+      stopReason: promptRes?.stopReason ?? "end_turn",
+    }
+    emit("AGENT_RESULT", resultPayload)
+    if (reporter) await reporter.finish("result", resultPayload)
+  } catch (error) {
+    const classified = classifyAcpError(error, profile)
+    if (stderrLines.length > 0 && classified.code !== "AUTH_REQUIRED") {
+      note(`ACP stderr tail: ${stderrLines.slice(-5).join(" | ")}`)
+    }
+    const errPayload = { message: classified.message, code: classified.code }
+    emit("AGENT_ERROR", errPayload)
+    if (reporter) await reporter.finish("error", errPayload)
+    process.exitCode = 1
+  } finally {
+    clearInterval(cancelPoll)
+    await shutdownChild(proc, conn)
+  }
+}
+
+main().catch(async (error) => {
+  const message = error instanceof Error ? error.message : String(error)
+  emit("AGENT_ERROR", { message })
+  if (reporter) await reporter.finish("error", { message })
+  process.exit(1)
+})

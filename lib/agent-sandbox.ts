@@ -58,6 +58,7 @@ const provider = {
   isSnapshotGone: (error: unknown) => getSandboxProvider().isSnapshotGone(error),
 }
 import { OPENCODE_PINNED_VERSION } from "@/lib/agent-harness"
+import { ACP_SDK_PINNED_VERSION } from "@/lib/agent-acp-profiles"
 import {
   AGENT_SANDBOX_RETENTION_MS,
   decideSandboxReuse,
@@ -186,6 +187,8 @@ export const SANDBOX_DEPENDENCIES: Record<string, string> = {
   // one golden snapshot serves both harnesses; the Claude path never loads them.
   "opencode-ai": OPENCODE_PINNED_VERSION,
   "@opencode-ai/sdk": OPENCODE_PINNED_VERSION,
+  // Universal ACP harness client SDK (scripts/agent/acp-turn-entry.ts).
+  "@agentclientprotocol/sdk": ACP_SDK_PINNED_VERSION,
   "@playwright/browser-chromium": PLAYWRIGHT_VERSION,
   "playwright-core": PLAYWRIGHT_VERSION,
   zod: "^4.0.0",

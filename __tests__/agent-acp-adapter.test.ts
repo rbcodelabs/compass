@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest"
+import {
+  ACP_SDK_VERSION,
+  AcpEventMapper,
+  acpProcessEnv,
+  buildAcpMcpServers,
+  classifyAcpError,
+  evaluateAcpPermission,
+  extractAcpUsage,
+  normalizeAcpToolName,
+  packAcpSession,
+  unpackAcpSession,
+} from "../scripts/agent/acp-adapter"
+import { ACP_SDK_PINNED_VERSION } from "@/lib/agent-acp-profiles"
+import { SANDBOX_DEPENDENCIES } from "@/lib/agent-sandbox"
+
+describe("ACP SDK version pin", () => {
+  it("keeps adapter, profile registry, and sandbox dependencies in lockstep", () => {
+    expect(ACP_SDK_VERSION).toBe(ACP_SDK_PINNED_VERSION)
+    expect(SANDBOX_DEPENDENCIES["@agentclientprotocol/sdk"]).toBe(ACP_SDK_PINNED_VERSION)
+  })
+})
+
+describe("normalizeAcpToolName", () => {
+  it("normalizes agy single-underscore and opencode prefixes to canonical mcp__<server>__<tool>", () => {
+    expect(normalizeAcpToolName("mcp_compass_ping_compass")).toBe("mcp__compass__ping_compass")
+    expect(normalizeAcpToolName("compass_list_opportunities")).toBe("mcp__compass__list_opportunities")
+    expect(normalizeAcpToolName("mcp_web_search_search")).toBe("mcp__web_search__search")
+    expect(normalizeAcpToolName("mcp_google-drive_search_files", ["google-drive"])).toBe("mcp__google-drive__search_files")
+    expect(normalizeAcpToolName("google-drive_search_files", ["google-drive"])).toBe("mcp__google-drive__search_files")
+    expect(normalizeAcpToolName("mcp__compass__create_task")).toBe("mcp__compass__create_task")
+    expect(normalizeAcpToolName("run_command")).toBe("run_command")
+  })
+})
+
+describe("AcpEventMapper", () => {
+  it("streams text deltas, deduplicates tool lifecycle updates, and normalizes tool names", () => {
+    const mapper = new AcpEventMapper(["google-drive"])
+
+    expect(mapper.mapUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking " } })).toEqual([])
+    expect(mapper.mapUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "now." } })).toEqual([])
+
+    const startEvents = mapper.mapUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_1",
+      title: "Run mcp_compass_ping_compass",
+      kind: "other",
+      status: "in_progress",
+      rawInput: { tag: "phase1" },
+    })
+    expect(startEvents).toEqual([
+      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "Checking now." }] } },
+      {
+        type: "assistant",
+        message: {
+          role: "assistant",
+          content: [{ type: "tool_use", id: "call_1", name: "mcp__compass__ping_compass", input: { tag: "phase1" } }],
+        },
+      },
+    ])
+
+    // Repeated in_progress / pending updates emit nothing.
+    expect(
+      mapper.mapUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call_1", title: "Run mcp_compass_ping_compass", status: "pending" }),
+    ).toEqual([])
+
+    // Completed without rawOutput (agy behavior) still emits a tool_result fallback.
+    const doneEvents = mapper.mapUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_1",
+      title: "Run mcp_compass_ping_compass",
+      status: "completed",
+    })
+    expect(doneEvents).toEqual([
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "call_1", content: "Tool call completed.", is_error: false }],
+        },
+      },
+    ])
+
+    // Duplicate completed update is ignored.
+    expect(mapper.mapUpdate({ sessionUpdate: "tool_call_update", toolCallId: "call_1", status: "completed" })).toEqual([])
+
+    mapper.mapUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: " Done!" } })
+    expect(mapper.flushText()).toEqual([
+      { type: "assistant", message: { role: "assistant", content: [{ type: "text", text: " Done!" }] } },
+    ])
+    expect(mapper.finalText()).toBe("Checking now. Done!")
+  })
+
+  it("captures rawOutput and marks failed tool calls as is_error", () => {
+    const mapper = new AcpEventMapper()
+    mapper.mapUpdate({ sessionUpdate: "tool_call", toolCallId: "call_2", name: "compass_create_task", status: "in_progress" })
+    const failed = mapper.mapUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_2",
+      status: "failed",
+      rawOutput: { error: "permission denied" },
+    })
+    expect(failed).toEqual([
+      {
+        type: "user",
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "call_2", content: '{"error":"permission denied"}', is_error: true }],
+        },
+      },
+    ])
+  })
+})
+
+describe("evaluateAcpPermission", () => {
+  const options = [
+    { optionId: "allow", kind: "allow_once", name: "Allow" },
+    { optionId: "deny", kind: "reject_once", name: "Deny" },
+  ]
+
+  it("allows Compass and connector MCP tools in STANDARD sandbox, and denies shell/edit tools", () => {
+    const policy = { sandboxClass: "STANDARD" as const, allowedMcpServers: ["compass", "web_search", "github"] }
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "mcp_compass_list_tasks", kind: "other" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { title: "Run mcp_github_list_prs", kind: "other" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "run_command", kind: "execute" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "write_file", kind: "edit" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "deny" } })
+  })
+
+  it("allows workspace and terminal tools in DEVELOPER sandbox", () => {
+    const policy = { sandboxClass: "DEVELOPER" as const, allowedMcpServers: ["compass"] }
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "run_command", kind: "execute" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+    expect(
+      evaluateAcpPermission({ toolCall: { name: "edit_file", kind: "edit" }, options }, policy),
+    ).toEqual({ outcome: { outcome: "selected", optionId: "allow" } })
+  })
+})
+
+describe("extractAcpUsage & classifyAcpError", () => {
+  it("maps ACP usage to Compass usage with zero API cost", () => {
+    expect(
+      extractAcpUsage({ inputTokens: 1200, outputTokens: 250, cachedReadTokens: 800, cachedWriteTokens: 50 }),
+    ).toEqual({
+      input_tokens: 1200,
+      output_tokens: 250,
+      cache_read_input_tokens: 800,
+      cache_creation_input_tokens: 50,
+      total_cost_usd: 0,
+    })
+    expect(extractAcpUsage(undefined)).toEqual({
+      input_tokens: 0,
+      output_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      total_cost_usd: 0,
+    })
+  })
+
+  it("classifies JSON-RPC -32000 and auth errors as AUTH_REQUIRED with reauth hint", () => {
+    const res1 = classifyAcpError({ code: -32000, message: "Authentication required" }, "antigravity")
+    expect(res1.code).toBe("AUTH_REQUIRED")
+    expect(res1.message).toContain("./bin/auth-harness.sh antigravity")
+
+    const res2 = classifyAcpError(new Error("OAuth token expired"), "opencode-acp")
+    expect(res2.code).toBe("AUTH_REQUIRED")
+    expect(res2.message).toContain("./bin/auth-harness.sh opencode-acp")
+
+    const res3 = classifyAcpError(new Error("Upstream 503"), "antigravity")
+    expect(res3.code).toBe("ACP_ERROR")
+    expect(res3.message).toBe("Upstream 503")
+  })
+})
+
+describe("ACP MCP servers, process env, and session envelope", () => {
+  it("builds HTTP MCP server entries with Bearer and optional bypass headers", () => {
+    const servers = buildAcpMcpServers({
+      baseUrl: "http://host.containers.internal:3180/",
+      token: "tok_test",
+      bypassSecret: "byp_1",
+      webSearchUrl: "http://host.containers.internal:3180/api/agent/web-search/mcp",
+      connectors: [{ slug: "google-drive", displayName: "Google Drive" }],
+    })
+    expect(servers.map((s) => ({ name: s.name, url: s.url }))).toEqual([
+      { name: "compass", url: "http://host.containers.internal:3180/api/mcp" },
+      { name: "web_search", url: "http://host.containers.internal:3180/api/agent/web-search/mcp" },
+      { name: "google-drive", url: "http://host.containers.internal:3180/api/integrations/mcp/google-drive" },
+    ])
+    expect(servers[0]!.headers).toEqual([
+      { name: "Authorization", value: "Bearer tok_test" },
+      { name: "x-vercel-protection-bypass", value: "byp_1" },
+    ])
+  })
+
+  it("scrubs Compass secrets and isolates HOME (antigravity) or XDG (opencode-acp)", () => {
+    const baseEnv = { PATH: "/usr/bin", MCP_TOKEN: "secret_mcp", AGENT_RUN_TOKEN: "secret_run", ANTHROPIC_API_KEY: "sk-ant" }
+    const agyEnv = acpProcessEnv({ profile: "antigravity", baseEnv, stateDir: "/vercel/sandbox/.acp-home" })
+    expect(agyEnv.HOME).toBe("/vercel/sandbox/.acp-home")
+    expect(agyEnv.MCP_TOKEN).toBeUndefined()
+    expect(agyEnv.AGENT_RUN_TOKEN).toBeUndefined()
+    expect(agyEnv.ANTHROPIC_API_KEY).toBeUndefined()
+
+    const ocSubEnv = acpProcessEnv({ profile: "opencode-acp", baseEnv, stateDir: "/vercel/sandbox/.acp-state" })
+    expect(ocSubEnv.XDG_DATA_HOME).toBe("/vercel/sandbox/.acp-state/data")
+    expect(ocSubEnv.AI_GATEWAY_API_KEY).toBeUndefined()
+    expect(ocSubEnv.OPENCODE_CONFIG_CONTENT).toBeUndefined()
+
+    const ocGwEnv = acpProcessEnv({ profile: "opencode-acp", baseEnv, stateDir: "/vercel/sandbox/.acp-state", gatewayApiKey: "vck_test" })
+    expect(ocGwEnv.AI_GATEWAY_API_KEY).toBe("vck_test")
+    expect(ocGwEnv.OPENCODE_CONFIG_CONTENT).toContain("AI_GATEWAY_API_KEY")
+  })
+
+  it("packs and unpacks ACP session envelopes with harness matching", () => {
+    const blob = packAcpSession("antigravity", "sess-123")
+    expect(unpackAcpSession(blob, "antigravity")).toBe("sess-123")
+    expect(unpackAcpSession(blob, "opencode-acp")).toBeUndefined()
+    expect(unpackAcpSession(Buffer.from("not-gzip"), "antigravity")).toBeUndefined()
+  })
+})

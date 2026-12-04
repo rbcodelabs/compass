@@ -216,6 +216,8 @@ default `claude` harness.
 | `claude` (default) | `anthropic` (default) | `ANTHROPIC_API_KEY` only | `AGENT_MODEL_ID` or `claude-sonnet-5` |
 | `claude` | `bedrock` | Bedrock token (`AWS_BEARER_TOKEN_BEDROCK`), `CLAUDE_CODE_USE_BEDROCK=1`, `AWS_REGION` only | `AGENT_MODEL_ID` or `global.anthropic.claude-sonnet-5-5` |
 | `opencode` (experimental) | ignored | AI Gateway credential only (`AI_GATEWAY_API_KEY` or Vercel OIDC) | `AGENT_OPENCODE_MODEL` |
+| `antigravity` (ACP) | ignored | Subscription OAuth token (homelab Docker provider; never baked into images) | `AGENT_ANTIGRAVITY_MODEL` or `gemini-4-neon-high` |
+| `opencode-acp` (ACP) | ignored | Subscription/provider `auth.json` when present (Docker), else `AI_GATEWAY_API_KEY` / OIDC | `AGENT_OPENCODE_MODEL` or `anthropic/claude-sonnet-5.5` |
 
 ### Choosing a model per message
 

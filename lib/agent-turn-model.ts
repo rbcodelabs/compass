@@ -11,14 +11,14 @@
  * buildAgentEnv already does). The opencode harness has no provider switch, so it offers the gateway ids.
  */
 import { allowedAgentModels, type AgentModelOption } from "@/lib/agent-models"
-import { agentModelForHarness, opencodeModel, type AgentHarness } from "@/lib/agent-harness"
+import { acpDefaultModel, agentModelForHarness, isAcpHarness, opencodeModel, type AgentHarness } from "@/lib/agent-harness"
 import { resolveModelId, resolveProviderName } from "@/lib/agent-model"
 
 type Env = Record<string, string | undefined>
 
 /** Whether this deployment can honour any model choice: not on the Claude harness over Bedrock (or an unusable provider). */
 export function modelChoiceSupported(harness: AgentHarness, env: Env = process.env): boolean {
-  return harness === "opencode" || resolveProviderName(env) === "anthropic"
+  return harness !== "claude" || resolveProviderName(env) === "anthropic"
 }
 
 /** The models the chat picker offers on this deployment (empty = no picker). */
@@ -30,6 +30,7 @@ export function selectableTurnModels(harness: AgentHarness, env: Env = process.e
 /** What a turn runs on when neither the user nor the agent chooses: the deployment's own default. */
 export function deploymentDefaultModel(harness: AgentHarness, env: Env = process.env): string {
   if (harness === "opencode") return opencodeModel(env.AGENT_OPENCODE_MODEL)
+  if (isAcpHarness(harness)) return acpDefaultModel(harness, env)
   return resolveModelId(resolveProviderName(env) ?? "anthropic", env)
 }
 

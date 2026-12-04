@@ -11,7 +11,8 @@ import { webCapabilitySentence } from "@/lib/agent-capabilities"
 import { SHARED_CONVERSATION_NOTICE } from "@/lib/agent-attribution"
 import { connectorGuidance, type ConnectorDefinition } from "@/lib/mcp-connectors/config"
 import type { AgentHarness } from "@/lib/agent-harness"
-import { opencodeModel } from "@/lib/agent-harness"
+import { acpDefaultModel, isAcpHarness, opencodeModel } from "@/lib/agent-harness"
+import { ACP_HARNESS_PROFILES } from "@/lib/agent-acp-profiles"
 import { providerSandboxEnv, type ResolvedAgentModel } from "@/lib/agent-model"
 import { SUBAGENTS_FLAG_ENV, SUBAGENT_PROMPT_GUIDANCE, SUBAGENT_RUN_BUDGET_MS_ENV, SUBAGENT_USD_CAP_ENV, type SubagentRunPlan } from "@/lib/agent-subagents"
 import { developerSandboxEnv, githubAccessFromEnvValue, githubRepoList, githubSandboxEnv, githubShellEnabled, githubShellPrompt, shellCapabilitySentence } from "@/lib/agent-github-access"
@@ -34,9 +35,9 @@ export const DOCS_ROOT = "/vercel/sandbox/docs"
 export const RUN_INFRA_GRACE_MS = 60_000
 
 export function readEntryScript(harness: AgentHarness): string {
-  // EXPERIMENTAL opencode harness (AGENT_HARNESS=opencode; default claude). Literal paths
-  // in both branches so the file tracer sees them.
+  // Literal paths in every branch so Next.js file tracing includes all sandbox entry scripts.
   if (harness === "opencode") return readFileSync(path.join(process.cwd(), "scripts/agent/opencode-turn-entry.ts"), "utf8")
+  if (isAcpHarness(harness)) return readFileSync(path.join(process.cwd(), "scripts/agent/acp-turn-entry.ts"), "utf8")
   return readFileSync(path.join(process.cwd(), "scripts/agent/turn-entry.ts"), "utf8")
 }
 
@@ -51,6 +52,12 @@ export function readEntryModules(harness: AgentHarness): { path: string; content
   if (harness === "opencode") {
     return [
       { path: "opencode-adapter.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/opencode-adapter.ts"), "utf8") },
+      { path: "run-reporter.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/run-reporter.ts"), "utf8") },
+    ]
+  }
+  if (isAcpHarness(harness)) {
+    return [
+      { path: "acp-adapter.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/acp-adapter.ts"), "utf8") },
       { path: "run-reporter.ts", content: readFileSync(path.join(process.cwd(), "scripts/agent/run-reporter.ts"), "utf8") },
     ]
   }
@@ -149,24 +156,37 @@ export function buildAgentEnv(opts: {
   // Developer turns with the shell on get a larger SDK turn cap; chat keeps the entry default (30).
   const webSentence = webCapabilitySentence(opts.harness)
   // The prompt says subagents are unavailable; with the read-only fan-out on that sentence would contradict SUBAGENT_PROMPT_GUIDANCE.
-  const subagents = opts.harness !== "opencode" ? opts.subagents : undefined
+  const subagents = opts.harness === "claude" || !opts.harness ? opts.subagents : undefined
   const unavailableTail = subagents ? "hooks, and commands." : "hooks, commands, and subagents."
   const effectiveMaxTurns = shell && opts.developer?.enabled ? DEVELOPER_MAX_TURNS : undefined
+  const acpHarness = isAcpHarness(opts.harness) ? opts.harness : null
+  const acpEnv: Record<string, string> = acpHarness
+    ? {
+        AGENT_ACP_PROFILE: acpHarness,
+        AGENT_ACP_STATE_DIR: ACP_HARNESS_PROFILES[acpHarness].sandboxStateDir,
+        AGENT_SANDBOX_CLASS: opts.developer?.enabled ? "DEVELOPER" : "STANDARD",
+        AGENT_MODEL: chosenModel ?? acpDefaultModel(acpHarness),
+        // Only forward AI_GATEWAY_API_KEY for opencode-acp when the caller supplied a gateway fallback.
+        ...(acpHarness === "opencode-acp" && opts.gatewayApiKey ? { AI_GATEWAY_API_KEY: opts.gatewayApiKey } : {}),
+      }
+    : {}
   return {
     ...githubSandboxEnv(shell, opts.githubEnv),
     ...developerSandboxEnv(shell && Boolean(opts.developer?.enabled), opts.developer?.npmToken),
     ...(opts.harness === "opencode"
       ? { AI_GATEWAY_API_KEY: opts.gatewayApiKey ?? "", AGENT_MODEL: chosenModel ?? opencodeModel(process.env.AGENT_OPENCODE_MODEL) }
-      : {
-          ...claudeProviderEnv(opts.model),
-          // The CLI's telemetry, update checks and similar background calls go to hosts outside the egress allowlist; there is nothing to gain from
-          // letting them try. The name starts with CLAUDE_, so scrubbedAgentEnv forwards it to the model-facing process.
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-          // A named agent's own model wins, but only on the Anthropic API (or the operator-only subscription path), where its id (validated as claude-*) is a real model name.
-          // On Bedrock the ids are inference-profile ids, so the deployment's AGENT_MODEL_ID stays in force rather than sending an
-          // Anthropic-API id to a provider that cannot serve it.
-          ...(chosenModel && opts.model && opts.model.provider !== "bedrock" ? { AGENT_MODEL: chosenModel } : {}),
-        }),
+      : acpHarness
+        ? acpEnv
+        : {
+            ...claudeProviderEnv(opts.model),
+            // The CLI's telemetry, update checks and similar background calls go to hosts outside the egress allowlist; there is nothing to gain from
+            // letting them try. The name starts with CLAUDE_, so scrubbedAgentEnv forwards it to the model-facing process.
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            // A named agent's own model wins, but only on the Anthropic API (or the operator-only subscription path), where its id (validated as claude-*) is a real model name.
+            // On Bedrock the ids are inference-profile ids, so the deployment's AGENT_MODEL_ID stays in force rather than sending an
+            // Anthropic-API id to a provider that cannot serve it.
+            ...(chosenModel && opts.model && opts.model.provider !== "bedrock" ? { AGENT_MODEL: chosenModel } : {}),
+          }),
     MCP_BASE_URL: opts.mcpBaseUrl,
     MCP_TOKEN: opts.mcpToken,
     AGENT_PROMPT: opts.prompt,

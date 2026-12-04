@@ -1,0 +1,488 @@
+// Universal ACP harness adapter (pure functions, strip-only TypeScript).
+//
+// Translates Agent Client Protocol (ACP) wire shapes — verified in Phase 0 against
+// `agy acp --stdio` (v1.5.14) and `opencode acp` (v1.19.3) on `@agentclientprotocol/sdk@2.12.1` —
+// into Compass's harness-agnostic AGENT_EVENT / AGENT_RESULT / AGENT_ERROR contract.
+//
+// Written into the sandbox next to `acp-turn-entry.ts`, so it MUST stay strip-only
+// TypeScript: no enums, namespaces, or parameter properties (guarded by
+// `__tests__/agent-entry-scripts.test.ts`).
+
+import { gunzipSync, gzipSync } from "node:zlib"
+
+/** Pinned: must match ACP_SDK_PINNED_VERSION in lib/agent-acp-profiles.ts (tested). */
+export const ACP_SDK_VERSION = "2.12.1"
+
+export const COMPASS_MCP_KEY = "compass"
+export const WEB_SEARCH_MCP_KEY = "web_search"
+const RESERVED_MCP_KEYS = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY]
+const CONNECTOR_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+const MAX_CONNECTOR_GUIDANCE_CHARS = 2000
+const SESSION_FORMAT = "compass-acp-session-v1"
+
+export type AcpProfileId = "antigravity" | "opencode-acp"
+
+export type ConnectorRef = { slug: string; displayName: string; guidance?: string }
+
+export type AcpMcpServerHttp = {
+  type: "http"
+  name: string
+  url: string
+  headers: Array<{ name: string; value: string }>
+}
+
+export type AgentEventPayload = {
+  type: "assistant" | "user"
+  message: { role: "assistant" | "user"; content: Record<string, unknown>[] }
+}
+
+export type AcpSessionUpdateLike = {
+  sessionUpdate?: string
+  content?: { type?: string; text?: string } | Array<Record<string, unknown>>
+  toolCallId?: string
+  title?: string
+  name?: string
+  kind?: string
+  status?: string
+  rawInput?: Record<string, unknown>
+  rawOutput?: unknown
+}
+
+export type AcpPermissionOptionLike = {
+  optionId: string
+  kind?: string
+  name?: string
+}
+
+export type AcpPermissionRequestLike = {
+  toolCall?: {
+    toolCallId?: string
+    title?: string
+    name?: string
+    kind?: string
+    rawInput?: Record<string, unknown>
+  }
+  options?: AcpPermissionOptionLike[]
+}
+
+export type AcpPermissionOutcome =
+  | { outcome: { outcome: "selected"; optionId: string } }
+  | { outcome: { outcome: "cancelled" } }
+
+export type AcpUsageLike = {
+  inputTokens?: number
+  outputTokens?: number
+  cachedReadTokens?: number
+  cachedWriteTokens?: number
+  thoughtTokens?: number
+  totalTokens?: number
+}
+
+export type CompassUsageResult = {
+  input_tokens: number
+  output_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+  total_cost_usd: number
+}
+
+export type ClassifiedAcpError = {
+  code: "AUTH_REQUIRED" | "ACP_ERROR"
+  message: string
+}
+
+// ── connectors & MCP servers ────────────────────────────────────────────────
+
+export function parseConnectors(raw: string | undefined, note: (message: string) => void = () => {}): ConnectorRef[] {
+  if (!raw) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    note("AGENT_MCP_CONNECTORS is not valid JSON; continuing with Compass only")
+    return []
+  }
+  if (!Array.isArray(parsed)) {
+    note("AGENT_MCP_CONNECTORS is not an array; continuing with Compass only")
+    return []
+  }
+  const refs: ConnectorRef[] = []
+  for (const entry of parsed) {
+    const slug = (entry as { slug?: unknown } | null)?.slug
+    if (typeof slug !== "string" || !CONNECTOR_SLUG_RE.test(slug) || RESERVED_MCP_KEYS.includes(slug) || refs.some((ref) => ref.slug === slug)) {
+      note(`ignoring connector with unusable or reserved slug: ${JSON.stringify(slug)}`)
+      continue
+    }
+    const displayName = (entry as { displayName?: unknown }).displayName
+    const guidance = (entry as { guidance?: unknown }).guidance
+    refs.push({
+      slug,
+      displayName: typeof displayName === "string" && displayName ? displayName : slug,
+      ...(typeof guidance === "string" && guidance.trim() ? { guidance: guidance.trim().slice(0, MAX_CONNECTOR_GUIDANCE_CHARS) } : {}),
+    })
+  }
+  return refs
+}
+
+export function buildAcpMcpServers(opts: {
+  baseUrl: string
+  token: string
+  bypassSecret?: string
+  webSearchUrl?: string
+  connectors?: ConnectorRef[]
+}): AcpMcpServerHttp[] {
+  const base = opts.baseUrl.replace(/\/+$/, "")
+  const headers: Array<{ name: string; value: string }> = [
+    { name: "Authorization", value: `Bearer ${opts.token}` },
+    ...(opts.bypassSecret ? [{ name: "x-vercel-protection-bypass", value: opts.bypassSecret }] : []),
+  ]
+  const servers: AcpMcpServerHttp[] = [
+    { type: "http", name: COMPASS_MCP_KEY, url: `${base}/api/mcp`, headers },
+  ]
+  if (opts.webSearchUrl) {
+    servers.push({ type: "http", name: WEB_SEARCH_MCP_KEY, url: opts.webSearchUrl, headers })
+  }
+  for (const connector of opts.connectors ?? []) {
+    servers.push({
+      type: "http",
+      name: connector.slug,
+      url: `${base}/api/integrations/mcp/${connector.slug}`,
+      headers,
+    })
+  }
+  return servers
+}
+
+export function connectorSystemPromptSection(connectors: ConnectorRef[]): string {
+  if (connectors.length === 0) return ""
+  const lines = connectors.map((c) => `- ${c.displayName} (MCP server "${c.slug}")${c.guidance ? `: ${c.guidance}` : ""}`)
+  return `\n\nConnected external tools:\n${lines.join("\n")}`
+}
+
+// ── tool-name normalization ─────────────────────────────────────────────────
+
+function extractRawToolName(name?: string, title?: string): string {
+  const trimmedName = name?.trim()
+  if (trimmedName) return trimmedName
+  const trimmedTitle = title?.trim()
+  if (!trimmedTitle) return "unknown_tool"
+  // `agy` formats MCP titles as `Run mcp_compass_ping_compass` when `name` is absent.
+  const runMatch = trimmedTitle.match(/^Run\s+([A-Za-z0-9_.:-]+)$/)
+  return runMatch ? runMatch[1]! : trimmedTitle
+}
+
+/**
+ * Normalizes MCP tool names emitted by ACP harnesses to Compass's canonical
+ * `mcp__<server>__<tool>` spelling (used by audit rows, mutation checks, and UI cards):
+ *   - `mcp_compass_ping_compass` (agy single-underscore) -> `mcp__compass__ping_compass`
+ *   - `compass_ping_compass`     (opencode prefix)       -> `mcp__compass__ping_compass`
+ *   - `mcp__compass__ping_compass`                       -> unchanged
+ *   - Built-in / non-MCP tools                           -> unchanged
+ */
+export function normalizeAcpToolName(rawName: string, connectorSlugs: readonly string[] = []): string {
+  const servers = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, ...connectorSlugs]
+  for (const server of servers) {
+    if (rawName.startsWith(`mcp__${server}__`)) return rawName
+    const agyPrefix = `mcp_${server}_`
+    if (rawName.startsWith(agyPrefix) && rawName.length > agyPrefix.length) {
+      return `mcp__${server}__${rawName.slice(agyPrefix.length)}`
+    }
+    const ocPrefix = `${server}_`
+    if (rawName.startsWith(ocPrefix) && rawName.length > ocPrefix.length) {
+      return `mcp__${server}__${rawName.slice(ocPrefix.length)}`
+    }
+  }
+  return rawName
+}
+
+function isAllowedMcpTool(normalizedName: string, allowedMcpServers: readonly string[]): boolean {
+  return allowedMcpServers.some((server) => normalizedName.startsWith(`mcp__${server}__`))
+}
+
+// ── permission evaluation ───────────────────────────────────────────────────
+
+function selectPermissionOption(options: readonly AcpPermissionOptionLike[] | undefined, allow: boolean): AcpPermissionOutcome {
+  if (!options || options.length === 0) return { outcome: { outcome: "cancelled" } }
+  const preferredKinds = allow ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
+  for (const kind of preferredKinds) {
+    const match = options.find((opt) => opt.kind === kind)
+    if (match) return { outcome: { outcome: "selected", optionId: match.optionId } }
+  }
+  return { outcome: { outcome: "cancelled" } }
+}
+
+const DEVELOPER_ALLOWED_KINDS = new Set(["read", "edit", "delete", "move", "search", "execute", "fetch", "think", "other"])
+
+/**
+ * Enforces Compass's STANDARD vs DEVELOPER sandbox boundaries directly in the ACP
+ * `session/request_permission` handler (so `--dangerously-skip-permissions` is never needed).
+ *
+ * - STANDARD: allows only tools belonging to `allowedMcpServers` (Compass MCP, `web_search`,
+ *   connected third-party MCP gateways). Denies local shell, filesystem, and unknown tools.
+ * - DEVELOPER: allows all `allowedMcpServers` tools plus workspace/terminal tool kinds.
+ */
+export function evaluateAcpPermission(
+  request: AcpPermissionRequestLike,
+  policy: { sandboxClass: "STANDARD" | "DEVELOPER"; allowedMcpServers: readonly string[] },
+): AcpPermissionOutcome {
+  const rawName = extractRawToolName(request.toolCall?.name, request.toolCall?.title)
+  const normalized = normalizeAcpToolName(rawName, policy.allowedMcpServers)
+  if (isAllowedMcpTool(normalized, policy.allowedMcpServers)) {
+    return selectPermissionOption(request.options, true)
+  }
+  if (policy.sandboxClass === "DEVELOPER") {
+    const kind = request.toolCall?.kind?.toLowerCase() ?? "other"
+    if (DEVELOPER_ALLOWED_KINDS.has(kind)) {
+      return selectPermissionOption(request.options, true)
+    }
+  }
+  return selectPermissionOption(request.options, false)
+}
+
+// ── event mapping ───────────────────────────────────────────────────────────
+
+function assistantEvent(content: Record<string, unknown>[]): AgentEventPayload {
+  return { type: "assistant", message: { role: "assistant", content } }
+}
+
+function userEvent(content: Record<string, unknown>[]): AgentEventPayload {
+  return { type: "user", message: { role: "user", content } }
+}
+
+function formatToolResultContent(update: AcpSessionUpdateLike): string {
+  if (update.rawOutput !== undefined && update.rawOutput !== null) {
+    return typeof update.rawOutput === "string" ? update.rawOutput : JSON.stringify(update.rawOutput)
+  }
+  if (Array.isArray(update.content) && update.content.length > 0) {
+    const texts: string[] = []
+    for (const block of update.content) {
+      const inner = (block as { content?: { text?: unknown }; text?: unknown }).content
+      if (inner && typeof inner.text === "string") texts.push(inner.text)
+      else if (typeof (block as { text?: unknown }).text === "string") texts.push((block as { text: string }).text)
+    }
+    if (texts.length > 0) return texts.join("\n")
+  }
+  // `agy` omits rawOutput/content on `tool_call_update` completed notifications.
+  return update.status === "failed" ? "Tool call failed." : "Tool call completed."
+}
+
+/**
+ * Folds streaming ACP `session/update` notifications into Compass's Agent SDK-shaped
+ * `AGENT_EVENT` stream. Deduplicates repeated `tool_call` / `tool_call_update` events
+ * by `toolCallId`, normalizes MCP tool names, and buffers assistant text deltas between
+ * tool boundaries so each turn's transcript stays clean.
+ */
+export class AcpEventMapper {
+  private readonly connectorSlugs: string[]
+  private readonly toolUseEmitted = new Set<string>()
+  private readonly toolResultEmitted = new Set<string>()
+  private readonly toolNames = new Map<string, string>()
+  private pendingText = ""
+  private fullText = ""
+
+  // Explicit field assignment (no parameter properties): strip-only TypeScript.
+  constructor(connectorSlugs: string[] = []) {
+    this.connectorSlugs = connectorSlugs
+  }
+
+  /** Flushes any buffered assistant text chunk as an assistant event. */
+  flushText(): AgentEventPayload[] {
+    if (!this.pendingText) return []
+    const text = this.pendingText
+    this.pendingText = ""
+    return [assistantEvent([{ type: "text", text }])]
+  }
+
+  /** Complete assistant text accumulated across the turn. */
+  finalText(): string {
+    return this.fullText.trim()
+  }
+
+  mapUpdate(update: AcpSessionUpdateLike): AgentEventPayload[] {
+    const kind = update.sessionUpdate
+    if (kind === "agent_message_chunk") {
+      const block = update.content as { type?: string; text?: string } | undefined
+      if (block?.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+        this.pendingText += block.text
+        this.fullText += block.text
+      }
+      return []
+    }
+
+    if (kind === "tool_call" || kind === "tool_call_update") {
+      const id = update.toolCallId
+      if (!id) return []
+      const events: AgentEventPayload[] = []
+      const rawName = extractRawToolName(update.name, update.title)
+      const normalized = normalizeAcpToolName(rawName, this.connectorSlugs)
+      if (!this.toolNames.has(id) || (update.name && update.name.trim())) {
+        this.toolNames.set(id, normalized)
+      }
+      const toolName = this.toolNames.get(id) ?? normalized
+
+      if (!this.toolUseEmitted.has(id)) {
+        events.push(...this.flushText())
+        this.toolUseEmitted.add(id)
+        events.push(
+          assistantEvent([
+            {
+              type: "tool_use",
+              id,
+              name: toolName,
+              input: update.rawInput && typeof update.rawInput === "object" ? update.rawInput : {},
+            },
+          ]),
+        )
+      }
+
+      if ((update.status === "completed" || update.status === "failed") && !this.toolResultEmitted.has(id)) {
+        this.toolResultEmitted.add(id)
+        events.push(
+          userEvent([
+            {
+              type: "tool_result",
+              tool_use_id: id,
+              content: formatToolResultContent(update),
+              is_error: update.status === "failed",
+            },
+          ]),
+        )
+      }
+      return events
+    }
+
+    return []
+  }
+}
+
+// ── usage & error classification ────────────────────────────────────────────
+
+export function extractAcpUsage(usage: AcpUsageLike | null | undefined): CompassUsageResult {
+  const input = typeof usage?.inputTokens === "number" && Number.isFinite(usage.inputTokens) ? usage.inputTokens : 0
+  const output = typeof usage?.outputTokens === "number" && Number.isFinite(usage.outputTokens) ? usage.outputTokens : 0
+  const cacheRead = typeof usage?.cachedReadTokens === "number" && Number.isFinite(usage.cachedReadTokens) ? usage.cachedReadTokens : 0
+  const cacheWrite = typeof usage?.cachedWriteTokens === "number" && Number.isFinite(usage.cachedWriteTokens) ? usage.cachedWriteTokens : 0
+  return {
+    input_tokens: input,
+    output_tokens: output,
+    cache_read_input_tokens: cacheRead,
+    cache_creation_input_tokens: cacheWrite,
+    total_cost_usd: 0,
+  }
+}
+
+const AUTH_ERROR_RE = /authentication required|unauthenticated|not authenticated|token expired|invalid[_ ]grant|unauthorized|please log ?in|auth(?:entication)? failed/i
+
+export function classifyAcpError(error: unknown, profile: AcpProfileId): ClassifiedAcpError {
+  const code = typeof error === "object" && error !== null && "code" in error ? (error as { code?: unknown }).code : undefined
+  const rawMessage = error instanceof Error ? error.message : typeof error === "string" ? error : JSON.stringify(error)
+  const reauthHint = profile === "antigravity" ? "./bin/auth-harness.sh antigravity" : "./bin/auth-harness.sh opencode-acp"
+
+  if (code === -32000 || AUTH_ERROR_RE.test(rawMessage)) {
+    return {
+      code: "AUTH_REQUIRED",
+      message: `AUTH_REQUIRED: ${profile} subscription authentication is missing or expired. Re-authenticate on the homelab host (${reauthHint}).`,
+    }
+  }
+  return {
+    code: "ACP_ERROR",
+    message: rawMessage || `${profile} ACP turn failed`,
+  }
+}
+
+// ── scrubbed child environment ──────────────────────────────────────────────
+
+const FORWARDED_BASE_VARS = ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"] as const
+
+/**
+ * Builds the scrubbed environment for the spawned ACP child process.
+ * Never forwards Compass internal tokens (`MCP_TOKEN`, `AGENT_RUN_TOKEN`, `ANTHROPIC_API_KEY`, etc.).
+ *
+ * - `antigravity`: isolates via `HOME = stateDir` (`agy` rejects absolute `--app-data-dir`).
+ * - `opencode-acp`: isolates via `XDG_*_HOME` under `stateDir`, optionally forwarding
+ *   `AI_GATEWAY_API_KEY` only when falling back from subscription `auth.json`.
+ */
+export function acpProcessEnv(opts: {
+  profile: AcpProfileId
+  baseEnv: Record<string, string | undefined>
+  stateDir: string
+  gatewayApiKey?: string
+}): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const key of FORWARDED_BASE_VARS) {
+    const value = opts.baseEnv[key]
+    if (value) env[key] = value
+  }
+  if (opts.profile === "antigravity") {
+    return {
+      ...env,
+      HOME: opts.stateDir,
+    }
+  }
+  // opencode-acp
+  const opencodeConfig = opts.gatewayApiKey
+    ? JSON.stringify({
+        $schema: "https://opencode.ai/config.json",
+        provider: {
+          vercel: {
+            options: { apiKey: "{env:AI_GATEWAY_API_KEY}" },
+          },
+        },
+        autoupdate: false,
+      })
+    : undefined
+
+  return {
+    ...env,
+    HOME: opts.stateDir,
+    XDG_CONFIG_HOME: `${opts.stateDir}/config`,
+    XDG_DATA_HOME: `${opts.stateDir}/data`,
+    XDG_CACHE_HOME: `${opts.stateDir}/cache`,
+    XDG_STATE_HOME: `${opts.stateDir}/state`,
+    ...(opts.gatewayApiKey ? { AI_GATEWAY_API_KEY: opts.gatewayApiKey } : {}),
+    ...(opencodeConfig ? { OPENCODE_CONFIG_CONTENT: opencodeConfig } : {}),
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    OPENCODE_DISABLE_EXTERNAL_SKILLS: "1",
+    OPENCODE_DISABLE_DEFAULT_PLUGINS: "1",
+    OPENCODE_DISABLE_AUTOUPDATE: "1",
+    OPENCODE_DISABLE_LSP_DOWNLOAD: "1",
+  }
+}
+
+// ── session envelope (persists ACP sessionId across turns) ──────────────────
+
+export function packAcpSession(harness: AcpProfileId, acpSessionId: string): Buffer {
+  return gzipSync(
+    Buffer.from(
+      JSON.stringify({
+        format: SESSION_FORMAT,
+        harness,
+        sdkVersion: ACP_SDK_VERSION,
+        acpSessionId,
+      }),
+      "utf8",
+    ),
+  )
+}
+
+export function unpackAcpSession(bytes: Uint8Array, expectedHarness: AcpProfileId): string | undefined {
+  try {
+    const parsed = JSON.parse(gunzipSync(bytes).toString("utf8")) as {
+      format?: unknown
+      harness?: unknown
+      acpSessionId?: unknown
+    }
+    if (
+      parsed?.format !== SESSION_FORMAT ||
+      parsed.harness !== expectedHarness ||
+      typeof parsed.acpSessionId !== "string" ||
+      !parsed.acpSessionId.trim()
+    ) {
+      return undefined
+    }
+    return parsed.acpSessionId.trim()
+  } catch {
+    return undefined
+  }
+}
