@@ -1,0 +1,8 @@
+[Unit]
+Description=Poll GHCR for new Compass main image and auto-upgrade
+After=network-online.target compass-lan-test-app.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/compass-lan-test/bin/auto-upgrade.sh
