@@ -298,11 +298,11 @@ describe("per-chat model-driven harness switching and message badges", () => {
   })
 
   it("restores the conversation's last-used model on reload and renders per-message harness badges", async () => {
-    const turns = stubFetch(wire(MULTI_HARNESS_CHOICES), (url) =>
-      url.startsWith("/api/agent/choices") || url.startsWith("/api/agent/turn")
-        ? undefined
-        : new Response(JSON.stringify({}), { status: 200 }),
-    )
+    const turns = stubFetch(wire(MULTI_HARNESS_CHOICES), (url) => {
+      if (url.startsWith("/api/agent/choices") || url.startsWith("/api/agent/turn")) return undefined
+      if (url.includes("/processing")) return new Response("", { status: 404 })
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
     render(
       <AgentChat
         {...chatProps({
