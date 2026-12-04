@@ -642,7 +642,7 @@ export async function POST(request: NextRequest) {
   // the deployment cap limited by what this user may still spend today; if that cannot be read, the run simply has no subagents.
   const subagentPlan =
     detached && subagentsEnabled(process.env, harness)
-      ? planSubagentRun({ env: process.env, harness, remainingUserUsd: await remainingAgentSpendUsd(userId, { workspaceId }).catch(() => undefined), runBudgetMs: budgetMs })
+      ? planSubagentRun({ env: process.env, harness, remainingUserUsd: await remainingAgentSpendUsd(userId, { workspaceId, harness }).catch(() => undefined), runBudgetMs: budgetMs })
       : undefined
 
   let interviewClaim: Awaited<ReturnType<typeof claimInterviewProcessing>> = null

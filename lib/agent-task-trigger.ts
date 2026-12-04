@@ -68,6 +68,8 @@ export type AgentRunRefusalCode =
   | "USER_LIMIT_REACHED"
   | "AGENT_CAP_REACHED"
   | "AGENT_RUNTIME_UNAVAILABLE"
+  | "HARNESS_DISABLED"
+  | "MODEL_HARNESS_MISMATCH"
   | "AGENT_RUN_FAILED"
   /** A concurrent change got in the way and no run exists yet: assigning again will work. */
   | "AGENT_RUN_RETRY"
@@ -230,7 +232,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     model: runAgent.model ?? null,
     env: deps.env,
   })
-  if (!harnessPicked.ok) return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}, but no run started: ${harnessPicked.message}`, runAgent.name)
+  if (!harnessPicked.ok) return refused(harnessPicked.code, `The task was assigned to ${runAgent.name}, but no run started: ${harnessPicked.message}`, runAgent.name)
   const harness = harnessPicked.harness
   // The same provider/credential resolution the turn route uses (AGENT_MODEL_PROVIDER: anthropic or bedrock), plus the workspace's own Anthropic key (BYOK) when it has one. Only the Claude harness has one.
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, task.workspaceId, deps.env) : null
@@ -256,7 +258,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     return { status: "already_running", agentName: runAgent.name, conversationId: existing.id, conversationUrl: conversationUrl(existing.id) }
   }
   // After the in-flight check on purpose: "already running" is the more useful answer when both apply.
-  const usage = await checkAgentUsageLimit(input.actingUserId, { workspaceId: task.workspaceId })
+  const usage = await checkAgentUsageLimit(input.actingUserId, { workspaceId: task.workspaceId, harness, env: deps.env })
   if (!usage.allowed) return refused("USER_LIMIT_REACHED", `The task was assigned to ${runAgent.name}, but no run started: ${usage.reason}`, runAgent.name)
   const capped = await checkAgentRunCaps(prisma, runAgent.id)
   if (!capped.allowed) return refused("AGENT_CAP_REACHED", `The task was assigned to ${runAgent.name}, but no run started: ${capped.reason}`, runAgent.name)

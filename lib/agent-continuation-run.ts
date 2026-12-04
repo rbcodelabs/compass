@@ -18,7 +18,7 @@ import { authorColumn, loadConversationAttribution, type ConversationAttribution
 import { labelUserTurn } from "@/lib/agent-author-label"
 import { checkAgentRunCaps, checkAgentUsageLimit } from "@/lib/agent-limits"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
-import { resolveGatewayCredential } from "@/lib/agent-harness"
+import { resolveGatewayCredential, type AgentHarness } from "@/lib/agent-harness"
 import { resolveRunHarness } from "@/lib/agent-harness-store"
 import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
@@ -110,6 +110,10 @@ export async function startConversationContinuationRun(
     message: string
     /** Explicit agent id from the originating run/wakeup, or omitted to inherit from the latest run. */
     preferredAgentId?: string | null
+    /** Explicit model id from the originating run (preserves per-chat model overrides across continuations). */
+    preferredModel?: string | null
+    /** Explicit conversation-level harness override, if any. */
+    conversationHarness?: AgentHarness | null
     /** When true, returns immediately once the QUEUED run row is created and boots the sandbox in `defer`. */
     deferLaunch?: boolean
     /** Skip inserting a new `AgentMessage` when the caller already wrote one inside its own transaction. */
@@ -149,11 +153,6 @@ export async function startConversationContinuationRun(
   const active = await findActiveAgentRun({ prisma, conversationId: input.conversationId })
   if (active) {
     return { status: "already_running", runId: active.id, conversationId: input.conversationId }
-  }
-
-  const limit = await checkAgentUsageLimit(input.userId, { workspaceId: input.workspaceId })
-  if (!limit.allowed) {
-    return { status: "refused", code: "USER_LIMIT_REACHED", message: limit.reason }
   }
 
   // Inherit the conversation's most recent run agent when not explicitly specified.
@@ -223,16 +222,28 @@ export async function startConversationContinuationRun(
     sandboxClass = picked.sandboxClass
   }
 
+  const explicitModel = input.preferredModel?.trim() || null
   const harnessPicked = await resolveRunHarness(prisma, {
     agentId: runAgent?.id ?? null,
-    model: runAgent?.model ?? null,
+    conversationHarness: input.conversationHarness ?? null,
+    model: explicitModel ?? runAgent?.model ?? null,
     env: deps.env,
   })
   if (!harnessPicked.ok) {
     return { status: "refused", code: harnessPicked.code, message: harnessPicked.message }
   }
   const harness = harnessPicked.harness
-  const resolved = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId) : null
+
+  const limit = await checkAgentUsageLimit(input.userId, {
+    workspaceId: input.workspaceId,
+    harness,
+    env: deps.env,
+  })
+  if (!limit.allowed) {
+    return { status: "refused", code: "USER_LIMIT_REACHED", message: limit.reason }
+  }
+
+  const resolved = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId, deps.env) : null
   if (resolved && !resolved.ok) {
     return { status: "refused", code: "MODEL_UNAVAILABLE", message: resolved.message }
   }
@@ -315,7 +326,7 @@ export async function startConversationContinuationRun(
     }
   }
 
-  const turnModel = effectiveTurnModel({ explicit: null, agentModel: runAgent?.model, harness })
+  const turnModel = effectiveTurnModel({ explicit: explicitModel, agentModel: runAgent?.model, harness })
   const budgetMs = DEFAULT_AGENT_RUN_BUDGET_MS
 
   let created: Awaited<ReturnType<typeof createAgentRun>>
@@ -355,6 +366,7 @@ export async function startConversationContinuationRun(
     prompt: turnPrompt,
     snapshotId,
     harness,
+    modelOverride: explicitModel,
     model: resolved?.ok ? resolved : undefined,
     gatewayApiKey,
     acpAuth: acpAuth?.ok ? acpAuth : null,

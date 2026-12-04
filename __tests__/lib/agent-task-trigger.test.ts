@@ -38,6 +38,11 @@ const table = (name: string) => ({
     if (orderBy?.updatedAt === "desc") rows = [...rows].sort((a, b) => b.updatedAt - a.updatedAt)
     return rows[0] ? pick(rows[0], select) : null
   }),
+  findUnique: vi.fn(async ({ where, select }: Row = {}) => {
+    await Promise.resolve()
+    const row = (db.state[name] ?? []).find((candidate) => matches(candidate, where))
+    return row ? pick(row, select) : null
+  }),
   findMany: vi.fn(async ({ where, select }: Row = {}) => (db.state[name] ?? []).filter((candidate) => matches(candidate, where)).map((row) => pick(row, select))),
   count: vi.fn(async ({ where }: Row = {}) => (db.state[name] ?? []).filter((candidate) => matches(candidate, where)).length),
   create: vi.fn(async ({ data, select }: Row) => {
@@ -538,5 +543,43 @@ describe("buildTaskContext", () => {
     expect(text.length).toBeLessThan(1600)
     expect(text).not.toContain("\u0000")
     expect(text).toMatch(/^Task title: T{199}…/)
+  })
+})
+
+describe("multi-harness resolution on task assignment", () => {
+  it("runs a Claude-model agent on claude even when AGENT_HARNESS=antigravity", async () => {
+    db.state.agent[0].model = "claude-sonnet-5"
+    db.state.agent[0].harness = null
+    const outcome = await startRunForAssignedTask(
+      { taskId: "task-1", actingUserId: "member" },
+      { ...deps, env: { ...deps.env, AGENT_HARNESS: "antigravity", AGENT_ENABLED_HARNESSES: "claude,antigravity" } },
+    )
+    expect(outcome.status).toBe("started")
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(launch.mock.calls[0]![0]).toMatchObject({ harness: "claude" })
+  })
+
+  it("fails closed with HARNESS_DISABLED when the model's harness is not enabled, creating no run", async () => {
+    db.state.agent[0].model = "claude-sonnet-5"
+    db.state.agent[0].harness = null
+    const outcome = await startRunForAssignedTask(
+      { taskId: "task-1", actingUserId: "member" },
+      { ...deps, env: { ...deps.env, AGENT_HARNESS: "antigravity" } },
+    )
+    expect(outcome).toMatchObject({ status: "refused", code: "HARNESS_DISABLED", agentName: "Triage" })
+    expect(runs()).toHaveLength(0)
+    expect(launch).not.toHaveBeenCalled()
+  })
+
+  it("fails closed with MODEL_HARNESS_MISMATCH when agent.harness and agent.model disagree, creating no run", async () => {
+    db.state.agent[0].model = "claude-sonnet-5"
+    db.state.agent[0].harness = "antigravity"
+    const outcome = await startRunForAssignedTask(
+      { taskId: "task-1", actingUserId: "member" },
+      { ...deps, env: { ...deps.env, AGENT_HARNESS: "antigravity", AGENT_ENABLED_HARNESSES: "claude,antigravity" } },
+    )
+    expect(outcome).toMatchObject({ status: "refused", code: "MODEL_HARNESS_MISMATCH", agentName: "Triage" })
+    expect(runs()).toHaveLength(0)
+    expect(launch).not.toHaveBeenCalled()
   })
 })

@@ -12,13 +12,14 @@ import { artifactRevisionConversationId } from "@/lib/artifact-revision-conversa
 import { messageMentionsAgent, normalizeAgentParticipationMode } from "@/lib/agent-participation-mode"
 import { plainTextOf } from "@/lib/comment-mentions"
 
-type FinishedRun = { id: string; conversationId: string; workspaceId: string; userId: string; agentId: string | null }
+type FinishedRun = { id: string; conversationId: string; workspaceId: string; userId: string; agentId: string | null; model?: string | null }
 type StartContinuation = (input: {
   conversationId: string
   workspaceId: string
   userId: string
   message: string
   preferredAgentId?: string | null
+  preferredModel?: string | null
   deferLaunch?: boolean
 }) => Promise<{ status: string }>
 
@@ -63,6 +64,7 @@ export async function drainArtifactRevisionQueue(
     userId: run.userId,
     message: buildRevisionQueuePrompt(pending.map((m) => ({ author: m.authorName ?? "Someone", text: plainTextOf(m.content) }))),
     preferredAgentId: run.agentId,
+    ...(run.model ? { preferredModel: run.model } : {}),
     deferLaunch: true,
   })
   return { started: outcome.status === "started", pending: pending.length }
