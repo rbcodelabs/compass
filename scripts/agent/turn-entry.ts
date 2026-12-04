@@ -85,6 +85,8 @@ import {
   createSearchResultCollector,
   createWebFetchPreToolUseHook,
   DOCS_GUARDED_TOOLS_MATCHER,
+  prepareTaskOutputRoot,
+  resolveTaskOutputRoot,
   scrubbedAgentEnv,
   WEB_FETCH_TOOL_MATCHER,
   WEB_SEARCH_MATCHER,
@@ -677,11 +679,14 @@ async function main(): Promise<void> {
   // jail user is provably usable. Any failure here degrades to the no-shell configuration
   // and says so in the prompt, rather than failing the turn or running Bash unconfined.
   let githubShell = false
+  let taskOutputRoot: string | undefined
   const githubAccess = githubAccessFromEnv(process.env, docsRoot)
   if (githubAccess.enabled && docsSession && docsRoot) {
     try {
       prepareBashJail({ docsRoot, note, author: gitAuthorFromEnv(process.env), npmToken: process.env.AGENT_SANDBOX_CLASS === "DEVELOPER" && Boolean(process.env.NPM_TOKEN?.trim()) })
       githubShell = true
+      taskOutputRoot = prepareTaskOutputRoot(resolveTaskOutputRoot(process.env))
+      if (!taskOutputRoot) note("task output root unavailable: background Bash task output Read will remain blocked")
       note(`shell enabled for ${githubAccess.repos.length} repository(ies)`)
     } catch (error) {
       note(`shell disabled: could not set up the jail user: ${error instanceof Error ? error.message : String(error)}`)
@@ -820,7 +825,16 @@ async function main(): Promise<void> {
         ...(docsSession && docsRoot
           ? [
               // The cloned-repo workdir is readable (never writable) by the native file tools.
-              { matcher: DOCS_GUARDED_TOOLS_MATCHER, hooks: [createDocsPreToolUseHook(docsRoot, { readOnlyRoots: [...(githubShell ? [REPOS_DIR] : []), resolvePath(docsRoot, "..", "uploads")] })] },
+              {
+                matcher: DOCS_GUARDED_TOOLS_MATCHER,
+                hooks: [
+                  createDocsPreToolUseHook(docsRoot, {
+                    readOnlyRoots: [...(githubShell ? [REPOS_DIR] : []), resolvePath(docsRoot, "..", "uploads")],
+                    // A backgrounded Bash command's output file, which the CLI tells the model to Read (see isBackgroundTaskOutputFile).
+                    taskOutputRoot: githubShell ? taskOutputRoot : undefined,
+                  }),
+                ],
+              },
               ...(githubShell ? [{ matcher: BASH_MATCHER, hooks: [createBashPreToolUseHook(process.env)] }] : []),
             ]
           : []),

@@ -32,6 +32,7 @@ describe("githubShellPrompt", () => {
     expect(prompt).not.toContain("Do not start background servers")
     expect(prompt).toContain("registry.npmjs.org")
     expect(prompt).toContain("nohup")
+    expect(prompt).toContain("read its output file with Read")
     expect(prompt).toContain("initdb")
     expect(prompt).toContain("never print")
   })

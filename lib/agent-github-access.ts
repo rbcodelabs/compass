@@ -122,6 +122,7 @@ export function developerSandboxPrompt(livePreview: boolean = livePreviewConfig(
     `run builds and tests, and start dev servers and databases. They listen only inside this sandbox, so use \`localhost\` to reach them.\n` +
     `- A shell call must return, so start any long-running process in the background with its output redirected, then check it: ` +
     `\`nohup pnpm dev > /tmp/dev.log 2>&1 &\`, then \`sleep 5; curl -s localhost:3000 | head\` and \`tail /tmp/dev.log\`. Stop what you started before you finish (\`pkill -f <name>\` stops only your own processes).\n` +
+    `- A shell call that runs past its timeout (2 minutes unless you pass a longer one) is moved to the background and you are notified when it finishes; read its output file with Read. A background command ends when you give your final answer, so keep working (for example with short \`sleep\` calls) until you are notified. Anything meant to outlive the turn still needs \`nohup … &\`.\n` +
     (livePreview
       ? `- The chat may offer the user a **Preview** button that opens an app listening on a port above 1023 in this sandbox, live and interactive. When you start a web app for the user, ` +
         `start it detached (\`setsid nohup <command> > /tmp/app.log 2>&1 < /dev/null &\`), check it with \`curl -s localhost:<port> | head\`, leave it running (this one app is the exception to stopping what you started), ` +
