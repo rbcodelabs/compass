@@ -102,6 +102,7 @@ vi.mock("@/lib/agent-run-channel-runtime", async (original) => ({ ...await origi
 import { POST } from "@/app/api/agent/turn/route"
 import { AgentRunError, DEFAULT_AGENT_RUN_BUDGET_MS } from "@/lib/agent-runs"
 import { AgentSelectionError } from "@/lib/agent-run-identity"
+import { DockerSandboxImageMissingError, SANDBOX_IMAGE_MISSING_CODE } from "@/lib/sandbox-provider-docker"
 import { DEFAULT_INTERVIEW_CLAIM_LEASE_MS } from "@/lib/pm-agent-service"
 
 function req(body: unknown): NextRequest {
@@ -1466,6 +1467,30 @@ describe("agent turn route — detached runs", () => {
     // cannot see it — the route has to revoke explicitly or the key outlives the run.
     expect(mockRevokeKey).toHaveBeenCalledWith("key-1")
     expect(runMocks.finalize).toHaveBeenCalledWith(expect.objectContaining({ runId: RUN.id, status: "FAILED", errorCode: "RUN_START_FAILED" }))
+    expect(runMocks.started).not.toHaveBeenCalled()
+  })
+
+  it("returns 503 SANDBOX_IMAGE_MISSING and marks the run failed with the rebuild fix when the golden image tag is missing", async () => {
+    const missingErr = new DockerSandboxImageMissingError("compass-agent-golden:1733200000")
+    mockBootSandbox.mockRejectedValue(missingErr)
+    const response = await POST(req({ workspaceId: "ws-1", message: "hi" }))
+    expect(response.status).toBe(503)
+    const body = await response.json()
+    expect(body).toEqual({
+      error: missingErr.message,
+      code: SANDBOX_IMAGE_MISSING_CODE,
+    })
+    expect(body.error).toContain("compass-agent-golden:1733200000")
+    expect(body.error).toContain("run bin/rebuild-golden.sh rebuild on the homelab host")
+    expect(mockRevokeKey).toHaveBeenCalledWith("key-1")
+    expect(runMocks.finalize).toHaveBeenCalledWith(
+      expect.objectContaining({
+        runId: RUN.id,
+        status: "FAILED",
+        error: missingErr.message,
+        errorCode: SANDBOX_IMAGE_MISSING_CODE,
+      }),
+    )
     expect(runMocks.started).not.toHaveBeenCalled()
   })
 

@@ -57,6 +57,20 @@ export class DockerSandboxNotFoundError extends Error {
   }
 }
 
+export const SANDBOX_IMAGE_MISSING_CODE = "SANDBOX_IMAGE_MISSING"
+
+export class DockerSandboxImageMissingError extends Error {
+  readonly code = SANDBOX_IMAGE_MISSING_CODE
+  readonly status = 503
+
+  constructor(readonly imageTag: string) {
+    super(
+      `Sandbox image "${imageTag}" was not found on the container host; run bin/rebuild-golden.sh rebuild on the homelab host.`,
+    )
+    this.name = "DockerSandboxImageMissingError"
+  }
+}
+
 export class DockerEgressUnenforceableError extends Error {
   constructor() {
     super(
@@ -129,6 +143,11 @@ function failure(action: string, result: CliResult): Error {
 
 function isMissingContainer(result: CliResult): boolean {
   return /no such (container|object)|no container with name or id/i.test(result.stderr.toString("utf8"))
+}
+
+function isMissingImage(result: CliResult): boolean {
+  if (result.code !== 125) return false
+  return /image not known|no such image|image not found|short-name .* did not resolve/i.test(result.stderr.toString("utf8"))
 }
 
 /** The PID 1 loop: the container lives until its deadline. It is a file so `extendTimeout` can move it and a resumed container re-arms itself. */
@@ -447,7 +466,10 @@ export function createDockerSandboxProvider(opts?: { cli?: ContainerCli; env?: N
         pidOneScript(),
       ]
       const started = await cli(args, { signal: options.signal })
-      if (started.code !== 0) throw failure(`boot sandbox from image ${options.snapshotId}`, started)
+      if (started.code !== 0) {
+        if (isMissingImage(started)) throw new DockerSandboxImageMissingError(options.snapshotId)
+        throw failure(`boot sandbox from image ${options.snapshotId}`, started)
+      }
       // `run -d` returns before PID 1 has written the deadline; the handle reads it lazily where it needs it.
       const info = await inspect(cli, container, name)
       return new DockerSandboxHandle(cli, cfg, container, { ...info, expiresAt: new Date(Date.now() + options.timeoutMs) })

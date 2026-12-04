@@ -74,6 +74,7 @@ import { resolveRunHarness } from "@/lib/agent-harness-store"
 import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth, seedAcpAuthIntoSandbox, syncRefreshedAcpAuthFromSandbox, type ResolvedAcpAuth } from "@/lib/agent-acp-auth"
 import { sandboxProviderId } from "@/lib/sandbox-provider-select"
+import { DockerSandboxImageMissingError } from "@/lib/sandbox-provider-docker"
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity"
 import { effectiveTurnModel, parseRequestedTurnModel } from "@/lib/agent-turn-model"
 import { BUILT_IN_AGENT_SELECTION } from "@/lib/agent-defaults"
@@ -956,7 +957,8 @@ export async function POST(request: NextRequest) {
       // sandbox. Needs the flag AND a provider handle that can host a run server; the Vercel handle has none, so nothing starts there.
       if (shouldStartRunChannel(sandbox)) startRunChannel(run.id)
     } catch (error) {
-      if (launchReservation && (!launchMayBeInFlight || (error instanceof Error && error.name === PERSISTENT_SANDBOX_LOOKUP_FAILED))) {
+      const imageMissing = error instanceof DockerSandboxImageMissingError
+      if (launchReservation && (!launchMayBeInFlight || imageMissing || (error instanceof Error && error.name === PERSISTENT_SANDBOX_LOOKUP_FAILED))) {
         await releasePersistentSandboxLaunch(prisma, conversationIdResolved, launchReservation).catch((releaseError) => {
           console.error("[agent-turn] launch reservation release failed", { runId: run.id, releaseError })
         })
@@ -970,9 +972,12 @@ export async function POST(request: NextRequest) {
         prisma,
         runId: run.id,
         status: "FAILED",
-        error: "The agent run could not start.",
-        errorCode: "RUN_START_FAILED",
+        error: imageMissing ? error.message : "The agent run could not start.",
+        errorCode: imageMissing ? error.code : "RUN_START_FAILED",
       }).catch(() => {})
+      if (imageMissing) {
+        return Response.json({ error: error.message, code: error.code }, { status: error.status })
+      }
       return new Response("Agent request could not start; retry from the conversation", { status: 500 })
     }
 

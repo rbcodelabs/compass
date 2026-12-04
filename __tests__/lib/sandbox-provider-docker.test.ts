@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
 import {
   DockerEgressUnenforceableError,
+  DockerSandboxImageMissingError,
   DockerSandboxNotFoundError,
+  SANDBOX_IMAGE_MISSING_CODE,
   containerNameFor,
   createDockerPersistentStopHooks,
   createDockerSandboxProvider,
@@ -130,6 +132,36 @@ describe("docker sandbox provider: boot", () => {
   it("surfaces a failed start with the CLI's last stderr lines", async () => {
     const { cli } = fakeCli([(args) => (is("run")(args) ? fail(125, "Unable to find image 'x' locally\nboom") : undefined)])
     await expect(createDockerSandboxProvider({ cli, env: E() }).boot(bootOptions)).rejects.toThrow(/boot sandbox from image compass-agent-golden:1 failed \(exit 125\).*boom/)
+  })
+
+  it.each([
+    "Error: compass-agent-golden:1: image not known",
+    "Error: No such image: compass-agent-golden:1",
+    "Error: image not found",
+    'Error: short-name "compass-agent-golden:1" did not resolve to an alias and no unqualified-search registries are defined',
+  ])("maps podman exit 125 missing-image stderr (%s) to DockerSandboxImageMissingError", async (stderr) => {
+    const { cli } = fakeCli([(args) => (is("run")(args) ? fail(125, stderr) : undefined)])
+    const err = await createDockerSandboxProvider({ cli, env: E() }).boot(bootOptions).catch((e) => e)
+    expect(err).toBeInstanceOf(DockerSandboxImageMissingError)
+    expect(err).toMatchObject({
+      code: SANDBOX_IMAGE_MISSING_CODE,
+      status: 503,
+      imageTag: "compass-agent-golden:1",
+    })
+    expect(err.message).toContain("compass-agent-golden:1")
+    expect(err.message).toContain("run bin/rebuild-golden.sh rebuild on the homelab host")
+  })
+
+  it("does not map non-125 exit codes or unrelated exit 125 errors to DockerSandboxImageMissingError", async () => {
+    const non125 = fakeCli([(args) => (is("run")(args) ? fail(1, "Error: image not known") : undefined)])
+    const err1 = await createDockerSandboxProvider({ cli: non125.cli, env: E() }).boot(bootOptions).catch((e) => e)
+    expect(err1).not.toBeInstanceOf(DockerSandboxImageMissingError)
+    expect(err1.message).toMatch(/boot sandbox from image compass-agent-golden:1 failed \(exit 1\)/)
+
+    const other125 = fakeCli([(args) => (is("run")(args) ? fail(125, "Error: container name already in use") : undefined)])
+    const err2 = await createDockerSandboxProvider({ cli: other125.cli, env: E() }).boot(bootOptions).catch((e) => e)
+    expect(err2).not.toBeInstanceOf(DockerSandboxImageMissingError)
+    expect(err2.message).toMatch(/boot sandbox from image compass-agent-golden:1 failed \(exit 125\).*already in use/)
   })
 })
 

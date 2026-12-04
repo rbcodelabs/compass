@@ -35,6 +35,8 @@ Logs: `journalctl --user -u compass-lan-test-app -f` (container stdout/stderr; a
 
 `bin/enable-agents.sh` prompts for `claude setup-token`'s token with a hidden prompt, writes `secrets.env` (mode 600, no duplicates, previous copy kept as `secrets.env.last-backup`), restarts the app and health-checks it. `--disable` turns agents off and removes the token; `--rollback` restores the previous file. The golden image must exist (`bin/rebuild-golden.sh status`).
 
+> **Split-runner note (VM 206 app + VM 207 runner):** If the base image is rebuilt via `bin/enable-agents.sh`, `CONTAINER_HOST` must point at the tunnel socket so runner VM 207 gets the image (otherwise the image lands on VM 206 and sandboxes on VM 207 fail with HTTP `503` `SANDBOX_IMAGE_MISSING`). When that `503` appears, run `bin/rebuild-golden.sh rebuild` on the homelab host.
+
 
 ### Shell and GitHub for developer agents
 
@@ -149,6 +151,7 @@ GitHub Actions (`.github/workflows/publish-selfhost-image.yml`) builds and pushe
 
 ## Troubleshooting
 
+- Agent turn fails with HTTP `503` (`SANDBOX_IMAGE_MISSING`, naming the missing image tag): the golden/base image tag is missing on the sandbox container host (for example on runner VM 207 if the base image was rebuilt via `bin/enable-agents.sh` without `CONTAINER_HOST` pointing at the tunnel socket). Run `bin/rebuild-golden.sh rebuild` on the homelab host.
 - Agent turn fails with `Agent request could not start` and the app log says `Capability pack artifact not found`: the artifacts directory is missing or empty (see Layout). Check the `/tmp/compass-artifacts` mount in the app unit, then reinstall the pack from the capability-pack settings.
 - Chat turn fails immediately with `401 OAuth access token is invalid`: the token is rejected; run `claude setup-token` again and `bin/enable-agents.sh`.
 - Chat spins with no events: the sandbox cannot reach the app. Check `AGENT_SANDBOX_DOCKER_APP_URL` (rootless Podman cannot reach the host's own LAN IP; `http://host.containers.internal:3180` works).
