@@ -338,13 +338,13 @@ describe("docker persistent-stop hooks (the sweeper's pause confirmation)", () =
     await expect(prepared!.stop()).rejects.toThrow(/not been confirmed/)
   })
 
-  it("quiescent only for the same stopped run: a resume (new start time), a running or a missing container is not", async () => {
+  it("quiescent for the same stopped run or a missing container, but not a running or resumed one", async () => {
     const answer = (state: string, startedAt: string) => fakeCli([(args) => (is("inspect")(args) ? ok(inspectJson(state, {}, "/conv-1", startedAt)) : undefined)]).cli
     const hooks = (state: string, startedAt: string) => createDockerPersistentStopHooks({ cli: answer(state, startedAt), env: E() })
     expect(await hooks("exited", T1).isQuiescent("conv-1", T1)).toBe(true)
     expect(await hooks("exited", T2).isQuiescent("conv-1", T1)).toBe(false)
     expect(await hooks("running", T1).isQuiescent("conv-1", T1)).toBe(false)
     const gone = fakeCli([(args) => (is("inspect")(args) ? fail(125, "no such container") : undefined)])
-    expect(await createDockerPersistentStopHooks({ cli: gone.cli, env: E() }).isQuiescent("conv-1", T1)).toBe(false)
+    expect(await createDockerPersistentStopHooks({ cli: gone.cli, env: E() }).isQuiescent("conv-1", T1)).toBe(true)
   })
 })

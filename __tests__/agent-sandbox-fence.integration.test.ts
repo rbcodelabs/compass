@@ -6,7 +6,13 @@ import { Pool } from "pg"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { integrationDatabaseUrl } from "@/__tests__/helpers/integration-database"
 import { createAgentRun, agentConversationSandboxName, reapIdleConversationSandboxes } from "@/lib/agent-runs"
-import { dispatchPersistentSandboxLaunch, releasePersistentSandboxLaunch, reservePersistentSandboxLaunch } from "@/lib/agent-sandbox-fence"
+import {
+  dispatchPersistentSandboxLaunch,
+  LAUNCH_FENCE_TTL_MS,
+  MAX_STOP_RETRY_ATTEMPTS,
+  releasePersistentSandboxLaunch,
+  reservePersistentSandboxLaunch,
+} from "@/lib/agent-sandbox-fence"
 import type { AppPrismaClient } from "@/lib/db"
 import { applyMigrations } from "@/lib/migrations/runner"
 import { AGENT_SANDBOX_OPERATIONS_MIGRATION } from "@/lib/migrations/agent-sandbox-operations"
@@ -337,6 +343,150 @@ describe.skipIf(!databaseUrl)("durable sandbox fence on PostgreSQL", () => {
     expect(await dispatchPersistentSandboxLaunch(prisma, conversationId, replacement.run.id, sandboxName, replacementToken!)).toBe(true)
     expect(await prisma.agentSandboxGeneration.findUnique({ where: { sandboxName } })).toMatchObject({ runId: replacement.run.id })
     expect(stopSandbox).not.toHaveBeenCalled()
+  })
+
+  it("recovers a LAUNCHING fence (including legacy retryAt=null) after its owning run fails and logs expiration", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const conversationId = await makeConversation()
+      const sandboxName = agentConversationSandboxName(conversationId)
+      const { run } = await launch(conversationId)
+      const token = await reservePersistentSandboxLaunch(prisma, conversationId, run.id, sandboxName, now)
+      expect(await dispatchPersistentSandboxLaunch(prisma, conversationId, run.id, sandboxName, token!, now)).toBe(true)
+      // Simulate a legacy row (retryAt = null) whose launch threw and finalized the run as FAILED.
+      await prisma.agentSandboxOperation.update({ where: { conversationId }, data: { retryAt: null } })
+      await prisma.agentRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: now } })
+
+      // Inside the 60s settle grace window it remains fenced (and gets a bounded retryAt stamped).
+      const tooSoon = new Date(now.getTime() + 30_000)
+      await reapIdleConversationSandboxes({ prisma, now: tooSoon, cleanup: { stopSandbox: vi.fn() } })
+      await expect(launch(conversationId, tooSoon)).rejects.toMatchObject({ code: "SANDBOX_OPERATION_IN_FLIGHT" })
+      const stamped = await prisma.agentSandboxOperation.findUnique({ where: { conversationId } })
+      expect(stamped?.retryAt).not.toBeNull()
+
+      // Past the 60s grace window, recovery clears the stale LAUNCHING row and logs an admin warning.
+      const settled = new Date(now.getTime() + 60_001)
+      await reapIdleConversationSandboxes({ prisma, now: settled, cleanup: { stopSandbox: vi.fn() } })
+      expect(await prisma.agentSandboxOperation.findUnique({ where: { conversationId } })).toBeNull()
+      expect(warn).toHaveBeenCalledWith(
+        "[agent-sandbox-fence] expired stale sandbox fence",
+        expect.objectContaining({
+          conversationId,
+          runId: run.id,
+          sandboxName,
+          phase: "LAUNCHING",
+          reason: "owning-run-terminal",
+          runStatus: "FAILED",
+        }),
+      )
+      await expect(launch(conversationId, settled)).resolves.toMatchObject({ run: { status: "QUEUED" } })
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("expires an orphaned LAUNCHING fence after LAUNCH_FENCE_TTL_MS and logs expiration", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const conversationId = await makeConversation()
+      const sandboxName = agentConversationSandboxName(conversationId)
+      const { run } = await launch(conversationId)
+      const token = await reservePersistentSandboxLaunch(prisma, conversationId, run.id, sandboxName, now)
+      expect(await dispatchPersistentSandboxLaunch(prisma, conversationId, run.id, sandboxName, token!, now)).toBe(true)
+      await prisma.agentRun.delete({ where: { id: run.id } })
+
+      const expiredAt = new Date(now.getTime() + LAUNCH_FENCE_TTL_MS + 1)
+      await reapIdleConversationSandboxes({ prisma, now: expiredAt, cleanup: { stopSandbox: vi.fn() } })
+      expect(await prisma.agentSandboxOperation.findUnique({ where: { conversationId } })).toBeNull()
+      expect(warn).toHaveBeenCalledWith(
+        "[agent-sandbox-fence] expired stale sandbox fence",
+        expect.objectContaining({
+          conversationId,
+          runId: run.id,
+          sandboxName,
+          phase: "LAUNCHING",
+          reason: "launch-ttl-expired",
+        }),
+      )
+      await expect(launch(conversationId, expiredAt)).resolves.toMatchObject({ run: { status: "QUEUED" } })
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("expires a DISPATCHED stop fence after MAX_STOP_RETRY_ATTEMPTS when quiescence never confirms", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const conversationId = await makeConversation()
+      const sandboxName = agentConversationSandboxName(conversationId)
+      const runId = await seedRun(conversationId, sandboxName)
+      const stopSandbox = vi.fn(async () => { throw new Error("stop response lost") })
+      const isPersistentSandboxQuiescent = vi.fn().mockResolvedValue(false)
+      const cleanup = { stopSandbox, isPersistentSandboxQuiescent }
+
+      expect((await reapIdleConversationSandboxes({ prisma, now, cleanup })).failed).toHaveLength(1)
+      let tick = now
+      for (let attempt = 1; attempt < MAX_STOP_RETRY_ATTEMPTS; attempt++) {
+        tick = new Date(tick.getTime() + 60_001)
+        await reapIdleConversationSandboxes({ prisma, now: tick, cleanup })
+        await expect(launch(conversationId, tick)).rejects.toMatchObject({ code: "SANDBOX_OPERATION_IN_FLIGHT" })
+      }
+
+      tick = new Date(tick.getTime() + 60_001)
+      await reapIdleConversationSandboxes({ prisma, now: tick, cleanup })
+      expect(await prisma.agentSandboxOperation.findUnique({ where: { conversationId } })).toBeNull()
+      expect(await marker(runId)).toEqual({ sandboxStoppedAt: tick })
+      expect(warn).toHaveBeenCalledWith(
+        "[agent-sandbox-fence] expired stale sandbox fence",
+        expect.objectContaining({
+          conversationId,
+          runId,
+          sandboxName,
+          reason: "stop-quiescence-exhausted",
+          attempts: MAX_STOP_RETRY_ATTEMPTS,
+        }),
+      )
+      await expect(launch(conversationId, tick)).resolves.toMatchObject({ run: { status: "QUEUED" } })
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it("expires a RETRY stop fence after MAX_STOP_RETRY_ATTEMPTS when prepare keeps failing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const conversationId = await makeConversation()
+      const sandboxName = agentConversationSandboxName(conversationId)
+      const runId = await seedRun(conversationId, sandboxName)
+      const preparePersistentStop = vi.fn(async () => { throw new Error("podman socket unavailable") })
+      const cleanup = { preparePersistentStop }
+
+      let tick = now
+      for (let attempt = 1; attempt < MAX_STOP_RETRY_ATTEMPTS; attempt++) {
+        expect((await reapIdleConversationSandboxes({ prisma, now: tick, cleanup })).failed).toHaveLength(1)
+        await expect(launch(conversationId, tick)).rejects.toMatchObject({ code: "SANDBOX_OPERATION_IN_FLIGHT" })
+        tick = new Date(tick.getTime() + 60_001)
+      }
+
+      expect((await reapIdleConversationSandboxes({ prisma, now: tick, cleanup })).failed).toHaveLength(1)
+      expect(await prisma.agentSandboxOperation.findUnique({ where: { conversationId } })).toBeNull()
+      expect(await marker(runId)).toEqual({ sandboxStoppedAt: tick })
+      expect(warn).toHaveBeenCalledWith(
+        "[agent-sandbox-fence] expired stale sandbox fence",
+        expect.objectContaining({
+          conversationId,
+          runId,
+          sandboxName,
+          phase: "RESERVED",
+          reason: "stop-prepare-exhausted",
+          attempts: MAX_STOP_RETRY_ATTEMPTS,
+          error: "podman socket unavailable",
+        }),
+      )
+      await expect(launch(conversationId, tick)).resolves.toMatchObject({ run: { status: "QUEUED" } })
+    } finally {
+      warn.mockRestore()
+    }
   })
 
 })
