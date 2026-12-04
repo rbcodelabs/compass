@@ -659,32 +659,47 @@ export async function acquireConversationSandbox(opts: {
   })
 
   let resumed: SandboxHandle | null = null
+  let bootReason: SandboxReuseReason = decision.reason
   if (existing && decision.action !== "boot") {
-    let sandbox = existing
-    let snapshotGone = false
-    if (decision.action === "resume") {
-      // Pause a running-but-untrusted sandbox first: that ends its processes and snapshots its disk.
-      if (existing.status === "running") await existing.stop()
-      try {
-        sandbox = await provider.getByName(opts.name) // resume
-        await sandbox.updateNetworkPolicy(opts.boot.networkPolicy)
-      } catch (error) {
-        if (!isSnapshotGone(error)) throw error
-        snapshotGone = true
-      }
-    }
-    if (decision.action === "warm") {
-      // The profile tag is written once, at creation, while a resume re-applies the policy without touching the tag. So a tag match does
-      // not prove the policy now in force is this turn's (shell-on, shell-off, shell-on within the idle window would match the creation tag
-      // on the third turn while the second turn's narrower policy is still applied). Re-apply on every reuse; a failure fails the turn.
-      await sandbox.updateNetworkPolicy(opts.boot.networkPolicy)
-    }
-    if (snapshotGone) {
-      // Unrecoverable: free the name and fall through to a fresh boot rather than failing every future turn of this chat.
-      console.warn("[agent-sandbox] conversation sandbox has no snapshot to resume; booting a fresh one", { name: opts.name })
+    // On the docker/Podman provider a stopped container's rootfs (installed harness/SDK packages) is frozen to the
+    // snapshot image it was created from. When the resolved snapshot has moved on, restarting that stopped container
+    // boots an incompatible rootfs (e.g. ERR_MODULE_NOT_FOUND before heartbeating), so recreate it cleanly.
+    const existingSnapshotId = existing.tags?.snapshotId
+    if (usesDockerProvider() && existing.status === "stopped" && existingSnapshotId && existingSnapshotId !== opts.snapshotId) {
+      console.warn("[agent-sandbox] stopped docker conversation container uses stale snapshot; recreating", {
+        name: opts.name,
+        existingSnapshotId,
+        targetSnapshotId: opts.snapshotId,
+      })
       await existing.delete()
+      bootReason = "snapshot-mismatch"
     } else {
-      resumed = sandbox
+      let sandbox = existing
+      let snapshotGone = false
+      if (decision.action === "resume") {
+        // Pause a running-but-untrusted sandbox first: that ends its processes and snapshots its disk.
+        if (existing.status === "running") await existing.stop()
+        try {
+          sandbox = await provider.getByName(opts.name) // resume
+          await sandbox.updateNetworkPolicy(opts.boot.networkPolicy)
+        } catch (error) {
+          if (!isSnapshotGone(error)) throw error
+          snapshotGone = true
+        }
+      }
+      if (decision.action === "warm") {
+        // The profile tag is written once, at creation, while a resume re-applies the policy without touching the tag. So a tag match does
+        // not prove the policy now in force is this turn's (shell-on, shell-off, shell-on within the idle window would match the creation tag
+        // on the third turn while the second turn's narrower policy is still applied). Re-apply on every reuse; a failure fails the turn.
+        await sandbox.updateNetworkPolicy(opts.boot.networkPolicy)
+      }
+      if (snapshotGone) {
+        // Unrecoverable: free the name and fall through to a fresh boot rather than failing every future turn of this chat.
+        console.warn("[agent-sandbox] conversation sandbox has no snapshot to resume; booting a fresh one", { name: opts.name })
+        await existing.delete()
+      } else {
+        resumed = sandbox
+      }
     }
   }
   if (resumed) {
@@ -703,7 +718,7 @@ export async function acquireConversationSandbox(opts: {
     snapshotExpirationMs: AGENT_SANDBOX_RETENTION_MS,
     networkPolicy: opts.boot.networkPolicy,
   })
-  return { sandbox, reused: false, reason: decision.reason }
+  return { sandbox, reused: false, reason: bootReason }
 }
 
 /**

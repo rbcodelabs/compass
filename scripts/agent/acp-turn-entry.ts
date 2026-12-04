@@ -23,6 +23,8 @@ import { Readable, Writable } from "node:stream"
 import * as acp from "@agentclientprotocol/sdk"
 import {
   AcpEventMapper,
+  ANTIGRAVITY_EXECUTION_NOTE,
+  ANTIGRAVITY_MCP_FALLBACK_NOTE,
   acpProcessEnv,
   buildAcpMcpServers,
   classifyAcpError,
@@ -40,6 +42,7 @@ import {
   type AcpSessionUpdateLike,
   type AcpUsageLike,
 } from "./acp-adapter.ts"
+import { startAcpMcpBridge, type StartedAcpMcpBridge } from "./acp-mcp-bridge.ts"
 import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
 
 const MAX_AGENT_SESSION_BYTES = 4_000_000
@@ -270,6 +273,7 @@ async function main(): Promise<void> {
 
   let replayingHistory = false
   let activeAcpSessionId: string | undefined
+  let mcpBridge: StartedAcpMcpBridge | undefined
 
   const stream = acp.ndJsonStream(
     Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>,
@@ -282,6 +286,7 @@ async function main(): Promise<void> {
       evaluateAcpPermission(params as AcpPermissionRequestLike, {
         sandboxClass,
         allowedMcpServers,
+        allowBridgeTool: Boolean(mcpBridge),
         allowNativeWebSearch,
       }),
     )
@@ -317,7 +322,7 @@ async function main(): Promise<void> {
       }
     }
 
-    const mcpServers = buildAcpMcpServers({
+    const upstreamMcpServers = buildAcpMcpServers({
       baseUrl,
       token: mcpToken,
       bypassSecret,
@@ -325,7 +330,23 @@ async function main(): Promise<void> {
       connectors,
     })
 
-    const fullSystemPrompt = systemPrompt + connectorSystemPromptSection(connectors)
+    // Antigravity (`agy acp`) enforces a ~128-declaration eager cap and omits built-in
+    // `call_mcp_tool`. Start a loopback-only authenticated bridge exposing a single
+    // `call_mcp_tool` entry and prepend it so `agy` always keeps it Eager.
+    if (profile === "antigravity") {
+      mcpBridge = await startAcpMcpBridge({
+        upstreamServers: upstreamMcpServers,
+        sandboxClass,
+        allowedUpstreamServers: allowedMcpServers,
+      })
+    }
+    const mcpServers = mcpBridge ? [mcpBridge.serverConfig, ...upstreamMcpServers] : upstreamMcpServers
+
+    const antigravityNotes =
+      profile === "antigravity"
+        ? `\n\n${ANTIGRAVITY_MCP_FALLBACK_NOTE}\n\n${ANTIGRAVITY_EXECUTION_NOTE}`
+        : ""
+    const fullSystemPrompt = systemPrompt + connectorSystemPromptSection(connectors) + antigravityNotes
     const supportsSystemPromptMeta = Boolean(initRes.agentCapabilities?._meta?.antigravity?.systemPrompt?.append)
 
     // Attempt session/load when resuming a conversation in a persistent sandbox.
@@ -430,6 +451,7 @@ async function main(): Promise<void> {
   } finally {
     clearInterval(cancelPoll)
     await shutdownChild(proc, conn)
+    await mcpBridge?.close()
   }
 }
 

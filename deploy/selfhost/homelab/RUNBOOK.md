@@ -78,7 +78,7 @@ The app unit runs with `UserNS=keep-id`, so the first time podman starts a given
 
 **What still rolls back automatically:** the unit goes `failed` (immediately), the container runs or crash-loops but `/api/health` does not answer within 3 minutes, or image preparation is still unfinished after 15 minutes. Rollback is `bin/rollback.sh` as before (swap `current`/`previous`, restart, `health.sh`); the previous image was already prepared by its earlier run, so it normally restarts in seconds. Migrations are only applied after a healthy wait, so a rolled-back upgrade has not migrated. A slow first start that ends healthy is not a failure; if the wait prints `preparing` for several minutes, check `uptime` and `podman ps -a` rather than interrupting `upgrade.sh`.
 
-Updating the golden image after changing the agent dependencies: `bin/rebuild-golden.sh rebuild` (needs >= 6 GB free).
+Updating the golden images after changing agent dependencies: `bin/rebuild-golden.sh rebuild` (needs >= 6 GB free; rebuilds both `standard` and layered `developer` (`?class=developer`) snapshots in order so `DEVELOPER` agents never run on a stale base; pass `standard` or `developer` to target one class). On the Docker/Podman provider, stopped conversation containers whose `snapshotId` tag differs from the resolved golden snapshot are recreated automatically on their next turn.
 
 ## Install / first-time cutover
 
