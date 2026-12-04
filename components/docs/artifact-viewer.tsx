@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
 import { createPortal } from "react-dom"
 import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, MessageSquarePlus, MessageSquareText, Sparkles, X } from "lucide-react"
@@ -313,8 +313,10 @@ export function ArtifactViewer({
     setPostError("")
   }
 
+  const postingRef = useRef(false)
   const submit = async () => {
-    if ((!picked && !slideWideDraft) || !draft.trim()) return
+    if (postingRef.current || (!picked && !slideWideDraft) || !draft.trim()) return
+    postingRef.current = true
     setPosting(true)
     setPostError("")
     try {
@@ -348,6 +350,7 @@ export function ArtifactViewer({
     } catch (error) {
       setPostError(error instanceof Error ? error.message : "The comment could not be posted.")
     } finally {
+      postingRef.current = false
       setPosting(false)
     }
   }
@@ -397,6 +400,7 @@ export function ArtifactViewer({
         data-testid="artifact-selection-pill"
         // Keeps the preview's text selection alive through the click.
         onMouseDown={(event) => event.preventDefault()}
+        onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); dropFrameSelection() } }}
         className="pointer-events-auto absolute flex items-center gap-1 rounded-full border border-border-default bg-surface-panel p-1 text-xs shadow-md"
         style={{ left: position.left, top: position.top }}
       >

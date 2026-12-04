@@ -144,10 +144,12 @@ export function ArtifactSandboxedFrame({
   const onSettledRef = useRef(onSettled)
   const onReadyRef = useRef(onReady)
   const onSelectionChangeRef = useRef(onSelectionChange)
+  const quickCommentRef = useRef(quickComment)
   const wrapperRef = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState({ width: 0, height: 0 })
   useEffect(() => {
     onSelectionChangeRef.current = onSelectionChange
+    quickCommentRef.current = quickComment
     onSettledRef.current = onSettled
     onReadyRef.current = onReady
     onElementPickedRef.current = onElementPicked
@@ -191,10 +193,12 @@ export function ArtifactSandboxedFrame({
         return
       }
       if (message.type === ARTIFACT_PICK_MESSAGE_TYPES.SELECTION_CHANGED) {
+        if (!quickCommentRef.current) return
         onSelectionChangeRef.current?.(sanitizeFrameSelection(message, frameSize()))
         return
       }
       if (message.type === ARTIFACT_PICK_MESSAGE_TYPES.SELECTION_CLEARED) {
+        if (!quickCommentRef.current) return
         onSelectionChangeRef.current?.(null)
         return
       }
