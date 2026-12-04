@@ -467,6 +467,11 @@ export function extractAcpUsage(usage: AcpUsageLike | null | undefined): Compass
 
 const AUTH_ERROR_RE = /authentication required|unauthenticated|not authenticated|token expired|invalid[_ ]grant|unauthorized|please log ?in|auth(?:entication)? failed/i
 const SESSION_NOT_FOUND_RE = /trajectory not found|session not found|\bnot_found\b|unknown session/i
+const UNKNOWN_MODEL_RE = /unknown model|invalid model|model.*not found|unsupported model|not available/i
+
+export function isUnknownAcpModelError(error: unknown): boolean {
+  return UNKNOWN_MODEL_RE.test(extractErrorMessage(error))
+}
 
 export function extractErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message
@@ -628,6 +633,116 @@ export type AcpSessionMeta = {
   sessionId?: string
   models?: { currentModelId?: string; availableModels?: Array<{ modelId?: string }> } | null
   configOptions?: Array<{ id?: string; category?: string; currentValue?: string }> | null
+}
+
+export type ApplyAcpModelOutcome = {
+  appliedModel?: string
+  fellBackToDefault: boolean
+  warning?: string
+}
+
+function resolveDefaultAcpModel(sessionResponse: AcpSessionMeta): string | undefined {
+  const current = sessionResponse.models?.currentModelId?.trim()
+  if (current) return current
+  const modelOpt = sessionResponse.configOptions?.find((opt) => opt.category === "model" || opt.id === "model")
+  const optCurrent = modelOpt?.currentValue?.trim()
+  if (optCurrent) return optCurrent
+  const firstAvailable = sessionResponse.models?.availableModels?.find((m) => typeof m.modelId === "string" && m.modelId.trim())
+  return firstAvailable?.modelId?.trim() || undefined
+}
+
+/**
+ * Applies `requestedModel` via ACP `session/set_model` or `session/set_config_option`.
+ * When the harness rejects the requested model as unknown (e.g. a Claude model ID on
+ * an Antigravity deployment), falls back explicitly to the harness default model and
+ * returns a user-visible warning. If no default model is available (or activating the
+ * default fails), throws so the worker finalizes the run with `WORKER_REPORTED`.
+ */
+export async function applyRequestedAcpModel(opts: {
+  profile: AcpProfileId
+  requestedModel: string | undefined
+  sessionResponse: AcpSessionMeta
+  setModel: (modelId: string) => Promise<void>
+  setConfigModel: (configId: string, modelId: string) => Promise<void>
+  note?: (message: string) => void
+}): Promise<ApplyAcpModelOutcome> {
+  const requestedModel = opts.requestedModel?.trim()
+  const modelOpt = opts.sessionResponse.configOptions?.find((opt) => opt.category === "model" || opt.id === "model")
+  if (!requestedModel) {
+    return { appliedModel: resolveDefaultAcpModel(opts.sessionResponse), fellBackToDefault: false }
+  }
+
+  const hasAvailableModels = Boolean(opts.sessionResponse.models?.availableModels && opts.sessionResponse.models.availableModels.length > 0)
+  if (hasAvailableModels && opts.sessionResponse.models?.currentModelId === requestedModel) {
+    return { appliedModel: requestedModel, fellBackToDefault: false }
+  }
+  if (!hasAvailableModels && modelOpt?.currentValue === requestedModel) {
+    return { appliedModel: requestedModel, fellBackToDefault: false }
+  }
+
+  let rejectedUnknown = false
+  if (hasAvailableModels) {
+    try {
+      await opts.setModel(requestedModel)
+      return { appliedModel: requestedModel, fellBackToDefault: false }
+    } catch (error) {
+      opts.note?.(`session/set_model(${requestedModel}) failed: ${extractErrorMessage(error)}`)
+      if (isUnknownAcpModelError(error)) rejectedUnknown = true
+    }
+  }
+
+  if (modelOpt?.id && modelOpt.currentValue !== requestedModel) {
+    try {
+      await opts.setConfigModel(modelOpt.id, requestedModel)
+      return { appliedModel: requestedModel, fellBackToDefault: false }
+    } catch (error) {
+      opts.note?.(`session/set_config_option(model=${requestedModel}) failed: ${extractErrorMessage(error)}`)
+      if (isUnknownAcpModelError(error)) rejectedUnknown = true
+    }
+  }
+
+  if (!rejectedUnknown) {
+    return { appliedModel: resolveDefaultAcpModel(opts.sessionResponse), fellBackToDefault: false }
+  }
+
+  const defaultModel = resolveDefaultAcpModel(opts.sessionResponse)
+  if (!defaultModel) {
+    throw new Error(`model ${requestedModel} is not available on harness ${opts.profile} and no default model is available`)
+  }
+
+  // If the harness did not already report `defaultModel` as active, select it explicitly.
+  const alreadyActive =
+    opts.sessionResponse.models?.currentModelId?.trim() === defaultModel || modelOpt?.currentValue?.trim() === defaultModel
+  if (!alreadyActive) {
+    let activated = false
+    if (hasAvailableModels) {
+      try {
+        await opts.setModel(defaultModel)
+        activated = true
+      } catch (error) {
+        opts.note?.(`fallback session/set_model(${defaultModel}) failed: ${extractErrorMessage(error)}`)
+      }
+    }
+    if (!activated && modelOpt?.id) {
+      try {
+        await opts.setConfigModel(modelOpt.id, defaultModel)
+        activated = true
+      } catch (error) {
+        opts.note?.(`fallback session/set_config_option(model=${defaultModel}) failed: ${extractErrorMessage(error)}`)
+      }
+    }
+    if (!activated) {
+      throw new Error(
+        `model ${requestedModel} is not available on harness ${opts.profile} and fallback default ${defaultModel} could not be activated`,
+      )
+    }
+  }
+
+  return {
+    appliedModel: defaultModel,
+    fellBackToDefault: true,
+    warning: `model ${requestedModel} is not available on harness ${opts.profile}; using default ${defaultModel}`,
+  }
 }
 
 /**

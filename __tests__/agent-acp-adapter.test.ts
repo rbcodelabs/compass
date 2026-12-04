@@ -3,6 +3,7 @@ import {
   ACP_SDK_VERSION,
   AcpEventMapper,
   acpProcessEnv,
+  applyRequestedAcpModel,
   buildAcpMcpServers,
   classifyAcpError,
   COMPASS_BRIDGE_MCP_KEY,
@@ -485,5 +486,102 @@ describe("executeAcpPromptWithFallback", () => {
 
     expect(openFreshSession).not.toHaveBeenCalled()
     expect(sendPrompt).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("applyRequestedAcpModel", () => {
+  it("falls back to the harness default model and emits a visible warning when requested model is unknown", async () => {
+    const setModel = vi.fn().mockRejectedValue(new Error("Unknown model ID: claude-sonnet-5"))
+    const setConfigModel = vi.fn().mockRejectedValue(new Error("Unknown model ID: claude-sonnet-5"))
+    const notes: string[] = []
+
+    const outcome = await applyRequestedAcpModel({
+      profile: "antigravity",
+      requestedModel: "claude-sonnet-5",
+      sessionResponse: {
+        models: {
+          currentModelId: "gemini-4-neon-high",
+          availableModels: [{ modelId: "gemini-4-neon-high" }, { modelId: "gemini-4-flash" }],
+        },
+        configOptions: [{ id: "model", category: "model", currentValue: "gemini-4-neon-high" }],
+      },
+      setModel,
+      setConfigModel,
+      note: (m) => notes.push(m),
+    })
+
+    expect(outcome).toEqual({
+      appliedModel: "gemini-4-neon-high",
+      fellBackToDefault: true,
+      warning: "model claude-sonnet-5 is not available on harness antigravity; using default gemini-4-neon-high",
+    })
+    expect(setModel).toHaveBeenCalledWith("claude-sonnet-5")
+    expect(setConfigModel).toHaveBeenCalledWith("model", "claude-sonnet-5")
+    expect(notes.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it("explicitly activates first available default when currentModelId is unset", async () => {
+    const setModel = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Unknown model ID: claude-sonnet-5"))
+      .mockResolvedValueOnce(undefined)
+
+    const outcome = await applyRequestedAcpModel({
+      profile: "antigravity",
+      requestedModel: "claude-sonnet-5",
+      sessionResponse: {
+        models: {
+          availableModels: [{ modelId: "gemini-4-neon-high" }],
+        },
+      },
+      setModel,
+      setConfigModel: vi.fn(),
+    })
+
+    expect(outcome).toEqual({
+      appliedModel: "gemini-4-neon-high",
+      fellBackToDefault: true,
+      warning: "model claude-sonnet-5 is not available on harness antigravity; using default gemini-4-neon-high",
+    })
+    expect(setModel).toHaveBeenNthCalledWith(1, "claude-sonnet-5")
+    expect(setModel).toHaveBeenNthCalledWith(2, "gemini-4-neon-high")
+  })
+
+  it("throws a clear error (finalized as WORKER_REPORTED) when requested model is unknown and no default model is available", async () => {
+    const setConfigModel = vi.fn().mockRejectedValue(new Error("Unknown model ID: claude-sonnet-5"))
+
+    await expect(
+      applyRequestedAcpModel({
+        profile: "antigravity",
+        requestedModel: "claude-sonnet-5",
+        sessionResponse: {
+          models: { availableModels: [] },
+          configOptions: [{ id: "model", category: "model", currentValue: "" }],
+        },
+        setModel: vi.fn(),
+        setConfigModel,
+      }),
+    ).rejects.toThrow("model claude-sonnet-5 is not available on harness antigravity and no default model is available")
+  })
+
+  it("succeeds without warning when requested model is accepted", async () => {
+    const setModel = vi.fn().mockResolvedValue(undefined)
+    const outcome = await applyRequestedAcpModel({
+      profile: "antigravity",
+      requestedModel: "gemini-4-flash",
+      sessionResponse: {
+        models: {
+          currentModelId: "gemini-4-neon-high",
+          availableModels: [{ modelId: "gemini-4-neon-high" }, { modelId: "gemini-4-flash" }],
+        },
+      },
+      setModel,
+      setConfigModel: vi.fn(),
+    })
+
+    expect(outcome).toEqual({
+      appliedModel: "gemini-4-flash",
+      fellBackToDefault: false,
+    })
   })
 })

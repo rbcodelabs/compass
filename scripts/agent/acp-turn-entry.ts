@@ -26,6 +26,7 @@ import {
   ANTIGRAVITY_EXECUTION_NOTE,
   ANTIGRAVITY_MCP_FALLBACK_NOTE,
   acpProcessEnv,
+  applyRequestedAcpModel,
   buildAcpMcpServers,
   classifyAcpError,
   COMPASS_MCP_KEY,
@@ -98,34 +99,30 @@ function ensureStateDirs(profile: AcpProfileId, stateDir: string): void {
 
 async function applyRequestedModel(
   agent: acp.ClientContext,
+  profile: AcpProfileId,
   sessionId: string,
   requestedModel: string | undefined,
-  sessionResponse: {
-    models?: { currentModelId?: string; availableModels?: Array<{ modelId?: string }> } | null
-    configOptions?: Array<{ id?: string; category?: string; currentValue?: string }> | null
-  },
+  sessionResponse: AcpSessionMeta,
+  onWarning: (warning: string) => void,
 ): Promise<void> {
-  if (!requestedModel) return
-  if (sessionResponse.models?.availableModels && sessionResponse.models.availableModels.length > 0) {
-    if (sessionResponse.models.currentModelId === requestedModel) return
-    try {
-      await agent.request("session/set_model", { sessionId, modelId: requestedModel })
-      return
-    } catch (error) {
-      note(`session/set_model(${requestedModel}) failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-  const modelOpt = sessionResponse.configOptions?.find((opt) => opt.category === "model" || opt.id === "model")
-  if (modelOpt?.id && modelOpt.currentValue !== requestedModel) {
-    try {
+  const outcome = await applyRequestedAcpModel({
+    profile,
+    requestedModel,
+    sessionResponse,
+    setModel: async (modelId) => {
+      await agent.request("session/set_model", { sessionId, modelId })
+    },
+    setConfigModel: async (configId, modelId) => {
       await agent.request(acp.AGENT_METHODS.session_set_config_option, {
         sessionId,
-        configId: modelOpt.id,
-        value: requestedModel,
+        configId,
+        value: modelId,
       })
-    } catch (error) {
-      note(`session/set_config_option(model=${requestedModel}) failed: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    },
+    note,
+  })
+  if (outcome.fellBackToDefault && outcome.warning) {
+    onWarning(outcome.warning)
   }
 }
 
@@ -402,7 +399,20 @@ async function main(): Promise<void> {
     if (!acpSessionId) throw new Error("ACP server returned no sessionId")
     activeAcpSessionId = acpSessionId
 
-    await applyRequestedModel(conn.agent, acpSessionId, requestedModel, sessionRes ?? {})
+    let modelFallbackWarned = false
+    const emitModelWarning = (warning: string) => {
+      if (modelFallbackWarned) return
+      modelFallbackWarned = true
+      note(warning)
+      reporter?.enqueue("status", { phase: "running", warning })
+      mapper.mapUpdate({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: `> Note: ${warning}\n\n` },
+      })
+      emitEvents(mapper.flushText())
+    }
+
+    await applyRequestedModel(conn.agent, profile, acpSessionId, requestedModel, sessionRes ?? {}, emitModelWarning)
 
     // Build effective prompt: if resume failed (or fell back after missing trajectory) and
     // host provided a fallback prompt, use it; if systemPrompt could not be passed via _meta
@@ -443,7 +453,8 @@ async function main(): Promise<void> {
       resumed,
       buildPrompt: buildEffectivePrompt,
       openFreshSession,
-      applyModel: (sessionId, res) => applyRequestedModel(conn.agent, sessionId, requestedModel, res),
+      applyModel: (sessionId, res) =>
+        applyRequestedModel(conn.agent, profile, sessionId, requestedModel, res, emitModelWarning),
       sendPrompt: sendPromptWithTimeout,
       onSessionChange: (sessionId) => {
         activeAcpSessionId = sessionId
