@@ -50,6 +50,7 @@ vi.mock("@/lib/agent-run-sandbox", async (original) => ({
 }))
 
 import { launchQueuedAgentRun, type LaunchContext } from "@/lib/agent-run-launch"
+import { resolveAgentTurnTimeoutMs } from "@/lib/agent-run-sandbox"
 import { sandboxNetworkProfile } from "@/lib/agent-sandbox-reuse"
 import { GITHUB_EGRESS_DOMAINS, PRIVATE_SUBNETS_DENY } from "@/lib/agent-github-access"
 
@@ -323,5 +324,23 @@ describe("launchQueuedAgentRun", () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it("forwards AGENT_TURN_TIMEOUT_MS derived from ctx.budgetMs and AGENT_RUN_HEARTBEAT_MS for ACP and opencode durable runs", async () => {
+    const budgetMs = 60 * 60_000
+    await expect(
+      launchQueuedAgentRun(context({ harness: "antigravity", model: undefined, budgetMs })),
+    ).resolves.toEqual({ started: true })
+    const acpEnv = m.runCommand.mock.calls[0][0].env as Record<string, string>
+    expect(acpEnv.AGENT_TURN_TIMEOUT_MS).toBe(String(resolveAgentTurnTimeoutMs(budgetMs)))
+    expect(acpEnv.AGENT_RUN_HEARTBEAT_MS).toBeDefined()
+
+    m.runCommand.mockClear()
+    await expect(
+      launchQueuedAgentRun(context({ harness: "opencode", model: undefined, gatewayApiKey: "gw-key", budgetMs: 25 * 60_000 })),
+    ).resolves.toEqual({ started: true })
+    const opencodeEnv = m.runCommand.mock.calls[0][0].env as Record<string, string>
+    expect(opencodeEnv.AGENT_TURN_TIMEOUT_MS).toBe(String(resolveAgentTurnTimeoutMs(25 * 60_000)))
+    expect(opencodeEnv.AGENT_RUN_HEARTBEAT_MS).toBeDefined()
   })
 })

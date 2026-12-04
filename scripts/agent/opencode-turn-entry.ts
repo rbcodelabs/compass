@@ -56,7 +56,13 @@ import {
   type OpencodeAssistantInfoLike,
   type OpencodePartLike,
 } from "./opencode-adapter.ts"
-import { DEFAULT_HEARTBEAT_MS, RunReporter } from "./run-reporter.ts"
+import {
+  DEFAULT_HEARTBEAT_MS,
+  formatTurnTimeoutMessage,
+  normalizeTerminalErrorPayload,
+  parseTurnTimeoutMs,
+  RunReporter,
+} from "./run-reporter.ts"
 
 /** Mirrors lib/agent-session.ts; the server re-validates, this just avoids a doomed upload. */
 const MAX_AGENT_SESSION_BYTES = 4_000_000
@@ -197,7 +203,14 @@ async function main(): Promise<void> {
 
   const { url, proc } = await startOpencodeServer(env, workDir)
   const abort = new AbortController()
-  const turnTimeout = setTimeout(() => abort.abort(new Error("turn timed out")), Number(process.env.AGENT_TURN_TIMEOUT_MS) || DEFAULT_TURN_TIMEOUT_MS)
+  const turnTimeoutMs = parseTurnTimeoutMs(process.env.AGENT_TURN_TIMEOUT_MS, DEFAULT_TURN_TIMEOUT_MS)
+  let timedOut = false
+  const turnTimeout = setTimeout(() => {
+    timedOut = true
+    note(`turn exceeded ${turnTimeoutMs}ms; aborting opencode prompt`)
+    abort.abort(new Error(formatTurnTimeoutMessage(turnTimeoutMs)))
+  }, turnTimeoutMs)
+  turnTimeout.unref?.()
   try {
     const client = createOpencodeClient({ baseUrl: url, directory: workDir, throwOnError: true })
     let sessionID: string
@@ -244,10 +257,17 @@ async function main(): Promise<void> {
       }
     })().catch((error) => { if (!abort.signal.aborted) note(`event stream ended: ${error instanceof Error ? error.message : String(error)}`) })
 
-    const prompted = await client.session.prompt(
-      { sessionID, model: gatewayModelRef(model), system: effectiveSystemPrompt, parts: [{ type: "text", text: promptText }] },
-      { signal: abort.signal },
-    )
+    let prompted: Awaited<ReturnType<typeof client.session.prompt>>
+    try {
+      prompted = await client.session.prompt(
+        { sessionID, model: gatewayModelRef(model), system: effectiveSystemPrompt, parts: [{ type: "text", text: promptText }] },
+        { signal: abort.signal },
+      )
+    } catch (error) {
+      if (timedOut) throw new Error(formatTurnTimeoutMessage(turnTimeoutMs))
+      throw error
+    }
+    if (timedOut) throw new Error(formatTurnTimeoutMessage(turnTimeoutMs))
     const response = prompted.data
     if (!response) throw new Error("opencode returned no response to the prompt")
 
@@ -352,9 +372,10 @@ main().then(
   () => process.exit(process.exitCode ?? 0),
   async (err: unknown) => {
     const message = err instanceof Error ? err.message : String(err)
-    emit("AGENT_ERROR", { message })
+    const errPayload = normalizeTerminalErrorPayload({ message, code: "WORKER_REPORTED" })
+    emit("AGENT_ERROR", errPayload)
     try {
-      await reporter?.finish("error", { message })
+      await reporter?.finish("error", errPayload)
     } catch {
       /* the sweeper is the backstop when even the terminal report cannot land */
     }

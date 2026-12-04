@@ -33,6 +33,27 @@ export const FAST_HEARTBEAT_MS = 2_000
 const MAX_ERROR_MESSAGE_CHARS = 4_000
 const ALLOWED_ERROR_CALLBACK_CODES = new Set(["WORKER_REPORTED", "AWAITING_USER", "MAX_TURNS"])
 
+/**
+ * Parses `AGENT_TURN_TIMEOUT_MS` from the sandbox environment, falling back to
+ * `fallbackMs` (4 minutes on the non-durable SSE path) when unset or invalid.
+ */
+export function parseTurnTimeoutMs(raw: string | undefined, fallbackMs: number): number {
+  if (!raw) return fallbackMs
+  const parsed = Number(raw)
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallbackMs
+  return Math.floor(parsed)
+}
+
+/** Formats a clear, user-visible error message when a turn hits its wall-clock timeout. */
+export function formatTurnTimeoutMessage(timeoutMs: number): string {
+  if (timeoutMs >= 60_000) {
+    const minutes = Math.round(timeoutMs / 60_000)
+    return `This turn timed out after ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Send a follow-up message to continue.`
+  }
+  const seconds = Math.max(1, Math.round(timeoutMs / 1_000))
+  return `This turn timed out after ${seconds} ${seconds === 1 ? "second" : "seconds"}. Send a follow-up message to continue.`
+}
+
 type PostOutcome = "ok" | "refused" | "failed"
 
 /**

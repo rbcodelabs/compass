@@ -331,6 +331,12 @@ describe("extractAcpUsage & classifyAcpError", () => {
     const res3 = classifyAcpError(new Error("Upstream 503"), "antigravity")
     expect(res3.code).toBe("ACP_ERROR")
     expect(res3.message).toBe("Upstream 503")
+
+    const timeoutErr = new Error("This turn timed out after 60 minutes. Send a follow-up message to continue.")
+    timeoutErr.name = "TurnTimeoutError"
+    const res4 = classifyAcpError(timeoutErr, "antigravity")
+    expect(res4.code).toBe("WORKER_REPORTED")
+    expect(res4.message).toBe("This turn timed out after 60 minutes. Send a follow-up message to continue.")
   })
 })
 
