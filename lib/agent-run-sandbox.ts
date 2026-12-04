@@ -6,7 +6,7 @@
  */
 import { readFileSync } from "node:fs"
 import path from "node:path"
-import { AGENT_RUN_HEARTBEAT_MS } from "@/lib/agent-runs"
+import { AGENT_RUN_HEARTBEAT_MS, DEFAULT_AGENT_RUN_BUDGET_MS, MAX_AGENT_RUN_BUDGET_MS } from "@/lib/agent-runs"
 import { webCapabilitySentence, type AgentWebSearchMode } from "@/lib/agent-capabilities"
 import { isCompassWebSearchConfigured } from "@/lib/agent-web-search"
 import { SHARED_CONVERSATION_NOTICE } from "@/lib/agent-attribution"
@@ -34,6 +34,31 @@ export const DOCS_ROOT = "/vercel/sandbox/docs"
  * sweeper is what collects them afterwards.
  */
 export const RUN_INFRA_GRACE_MS = 60_000
+
+/** Minimum per-turn timeout for durable runs (unless the run budget itself is smaller). */
+export const MIN_AGENT_TURN_TIMEOUT_MS = 30_000
+/**
+ * Headroom between the worker's internal turn timeout (`AGENT_TURN_TIMEOUT_MS`) and the
+ * run's wall-clock `deadlineAt` / sandbox `timeoutMs`, so the worker has time to cancel an
+ * in-flight prompt, flush events, and deliver a clear terminal error callback before the
+ * sweeper expires `deadlineAt` or the sandbox hard-kills the process.
+ */
+export const TURN_TIMEOUT_HEADROOM_MS = 30_000
+
+/**
+ * Derives `AGENT_TURN_TIMEOUT_MS` for durable runs from the run's wall-clock `budgetMs`.
+ * Always bounded within `[MIN_AGENT_TURN_TIMEOUT_MS, MAX_AGENT_RUN_BUDGET_MS - TURN_TIMEOUT_HEADROOM_MS]`
+ * (and never exceeding `budgetMs` itself).
+ */
+export function resolveAgentTurnTimeoutMs(budgetMs?: number): number {
+  const raw =
+    typeof budgetMs === "number" && Number.isFinite(budgetMs) && budgetMs > 0
+      ? Math.floor(budgetMs)
+      : DEFAULT_AGENT_RUN_BUDGET_MS
+  const boundedBudget = Math.min(MAX_AGENT_RUN_BUDGET_MS, raw)
+  if (boundedBudget <= MIN_AGENT_TURN_TIMEOUT_MS) return boundedBudget
+  return Math.max(MIN_AGENT_TURN_TIMEOUT_MS, boundedBudget - TURN_TIMEOUT_HEADROOM_MS)
+}
 
 export function readEntryScript(harness: AgentHarness): string {
   // Literal paths in every branch so Next.js file tracing includes all sandbox entry scripts.
@@ -139,7 +164,7 @@ export function buildAgentEnv(opts: {
   pluginPaths: string[]
   skillIds: string[]
   bypassSecret?: string
-  run?: { runId: string; workerToken: string }
+  run?: { runId: string; workerToken: string; budgetMs?: number }
   /**
    * Agent SDK session for this conversation. `mode: "resume"` means `prompt` is
    * only the new message (the prior transcript rides in session-in.jsonl.gz);
@@ -265,6 +290,7 @@ export function buildAgentEnv(opts: {
           AGENT_RUN_ID: opts.run.runId,
           AGENT_RUN_TOKEN: opts.run.workerToken,
           AGENT_RUN_HEARTBEAT_MS: String(AGENT_RUN_HEARTBEAT_MS),
+          AGENT_TURN_TIMEOUT_MS: String(resolveAgentTurnTimeoutMs(opts.run.budgetMs)),
         }
       : {}),
   }

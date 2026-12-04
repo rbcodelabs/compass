@@ -264,7 +264,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
         pluginPaths: preparedPacks.pluginPaths,
         skillIds: preparedPacks.skillIds,
         bypassSecret: ctx.bypassSecret,
-        run: { runId: run.id, workerToken: ctx.workerToken },
+        run: { runId: run.id, workerToken: ctx.workerToken, budgetMs: ctx.budgetMs },
         shared: ctx.shared,
         docs: Boolean(docMaterial),
         agent: ctx.agent

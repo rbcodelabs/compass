@@ -46,7 +46,13 @@ import {
   type AcpUsageLike,
 } from "./acp-adapter.ts"
 import { startAcpMcpBridge, type StartedAcpMcpBridge } from "./acp-mcp-bridge.ts"
-import { DEFAULT_HEARTBEAT_MS, normalizeTerminalErrorPayload, RunReporter } from "./run-reporter.ts"
+import {
+  DEFAULT_HEARTBEAT_MS,
+  formatTurnTimeoutMessage,
+  normalizeTerminalErrorPayload,
+  parseTurnTimeoutMs,
+  RunReporter,
+} from "./run-reporter.ts"
 
 const MAX_AGENT_SESSION_BYTES = 4_000_000
 const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -54,6 +60,7 @@ const SESSION_IN_FILE = "session-in.jsonl.gz"
 const SESSION_OUT_FILE = "session-out.jsonl.gz"
 const FALLBACK_PROMPT_FILE = "fallback-prompt.txt"
 const DEFAULT_TURN_TIMEOUT_MS = 4 * 60_000
+const CANCEL_GRACE_MS = 5_000
 
 let reporter: RunReporter | undefined
 
@@ -428,23 +435,51 @@ async function main(): Promise<void> {
       return effectivePrompt
     }
 
-    const turnTimeoutMs = Number(process.env.AGENT_TURN_TIMEOUT_MS) || DEFAULT_TURN_TIMEOUT_MS
+    const turnTimeoutMs = parseTurnTimeoutMs(process.env.AGENT_TURN_TIMEOUT_MS, DEFAULT_TURN_TIMEOUT_MS)
     const sendPromptWithTimeout = async (
       sessionId: string,
       promptText: string,
     ): Promise<{ stopReason?: string; usage?: AcpUsageLike }> => {
-      const promptTimer = setTimeout(() => {
-        note(`turn exceeded ${turnTimeoutMs}ms; sending session/cancel`)
-        void conn.agent.notify(acp.AGENT_METHODS.session_cancel, { sessionId }).catch(() => {})
-      }, turnTimeoutMs)
-      promptTimer.unref?.()
+      let timedOut = false
+      let promptTimer: NodeJS.Timeout | undefined
+      let cancelGraceTimer: NodeJS.Timeout | undefined
+      const timeoutError = () => {
+        const err = new Error(formatTurnTimeoutMessage(turnTimeoutMs))
+        err.name = "TurnTimeoutError"
+        return err
+      }
       try {
-        return (await conn.agent.request(acp.AGENT_METHODS.session_prompt, {
-          sessionId,
-          prompt: [{ type: "text", text: promptText }],
-        })) as { stopReason?: string; usage?: AcpUsageLike }
+        return await new Promise<{ stopReason?: string; usage?: AcpUsageLike }>((resolve, reject) => {
+          promptTimer = setTimeout(() => {
+            timedOut = true
+            note(`turn exceeded ${turnTimeoutMs}ms; sending session/cancel`)
+            void conn.agent.notify(acp.AGENT_METHODS.session_cancel, { sessionId }).catch(() => {})
+            cancelGraceTimer = setTimeout(() => {
+              reject(timeoutError())
+            }, CANCEL_GRACE_MS)
+            cancelGraceTimer.unref?.()
+          }, turnTimeoutMs)
+          promptTimer.unref?.()
+
+          void (
+            conn.agent.request(acp.AGENT_METHODS.session_prompt, {
+              sessionId,
+              prompt: [{ type: "text", text: promptText }],
+            }) as Promise<{ stopReason?: string; usage?: AcpUsageLike }>
+          ).then(
+            (res) => {
+              if (timedOut) reject(timeoutError())
+              else resolve(res)
+            },
+            (err) => {
+              if (timedOut) reject(timeoutError())
+              else reject(err)
+            },
+          )
+        })
       } finally {
-        clearTimeout(promptTimer)
+        if (promptTimer) clearTimeout(promptTimer)
+        if (cancelGraceTimer) clearTimeout(cancelGraceTimer)
       }
     }
 

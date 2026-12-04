@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { buildAgentEnv, DEVELOPER_MAX_TURNS, resolveAgentWebSearchMode } from "@/lib/agent-run-sandbox"
+import {
+  buildAgentEnv,
+  DEVELOPER_MAX_TURNS,
+  MIN_AGENT_TURN_TIMEOUT_MS,
+  resolveAgentTurnTimeoutMs,
+  resolveAgentWebSearchMode,
+  TURN_TIMEOUT_HEADROOM_MS,
+} from "@/lib/agent-run-sandbox"
+import { DEFAULT_AGENT_RUN_BUDGET_MS, MAX_AGENT_RUN_BUDGET_MS } from "@/lib/agent-runs"
 import { resolveAgentModel } from "@/lib/agent-model"
 
 const base = { connectors: [], mcpBaseUrl: "https://compass.test", mcpToken: "t", prompt: "hi", workspaceId: "ws-1", systemPromptAppendices: [], pluginPaths: [], skillIds: [] }
@@ -128,5 +136,41 @@ describe("developer turn cap", () => {
   it("leaves other turns on the entry default", () => {
     expect("AGENT_MAX_TURNS" in buildAgentEnv({ ...shellOn, developer: { enabled: false } })).toBe(false)
     expect("AGENT_MAX_TURNS" in buildAgentEnv({ ...shellOn })).toBe(false)
+  })
+})
+
+describe("resolveAgentTurnTimeoutMs & buildAgentEnv AGENT_TURN_TIMEOUT_MS", () => {
+  const anthropic = resolved({ ANTHROPIC_API_KEY: "k" })
+
+  it("derives turn timeout from durable run budget with headroom and sane lower/upper bounds", () => {
+    expect(resolveAgentTurnTimeoutMs(undefined)).toBe(DEFAULT_AGENT_RUN_BUDGET_MS - TURN_TIMEOUT_HEADROOM_MS)
+    expect(resolveAgentTurnTimeoutMs(60 * 60_000)).toBe(60 * 60_000 - TURN_TIMEOUT_HEADROOM_MS)
+    expect(resolveAgentTurnTimeoutMs(20 * 60_000)).toBe(20 * 60_000 - TURN_TIMEOUT_HEADROOM_MS)
+    // Never exceeds MAX_AGENT_RUN_BUDGET_MS minus headroom
+    expect(resolveAgentTurnTimeoutMs(MAX_AGENT_RUN_BUDGET_MS * 3)).toBe(MAX_AGENT_RUN_BUDGET_MS - TURN_TIMEOUT_HEADROOM_MS)
+    // Respects lower bound (30s) when budget is 60s or 45s
+    expect(resolveAgentTurnTimeoutMs(60_000)).toBe(MIN_AGENT_TURN_TIMEOUT_MS)
+    expect(resolveAgentTurnTimeoutMs(45_000)).toBe(MIN_AGENT_TURN_TIMEOUT_MS)
+    // Never exceeds a small positive budget
+    expect(resolveAgentTurnTimeoutMs(15_000)).toBe(15_000)
+    // Invalid budgets fall back to default
+    expect(resolveAgentTurnTimeoutMs(0)).toBe(DEFAULT_AGENT_RUN_BUDGET_MS - TURN_TIMEOUT_HEADROOM_MS)
+    expect(resolveAgentTurnTimeoutMs(-5_000)).toBe(DEFAULT_AGENT_RUN_BUDGET_MS - TURN_TIMEOUT_HEADROOM_MS)
+    expect(resolveAgentTurnTimeoutMs(Number.NaN)).toBe(DEFAULT_AGENT_RUN_BUDGET_MS - TURN_TIMEOUT_HEADROOM_MS)
+  })
+
+  it("passes AGENT_TURN_TIMEOUT_MS on durable runs for all harnesses and omits it on non-durable fallback", () => {
+    const run = { runId: "run-1", workerToken: "tok", budgetMs: 60 * 60_000 }
+    const expected = String(resolveAgentTurnTimeoutMs(60 * 60_000))
+
+    expect(buildAgentEnv({ ...base, harness: "antigravity", run }).AGENT_TURN_TIMEOUT_MS).toBe(expected)
+    expect(buildAgentEnv({ ...base, harness: "opencode-acp", run }).AGENT_TURN_TIMEOUT_MS).toBe(expected)
+    expect(buildAgentEnv({ ...base, harness: "opencode", gatewayApiKey: "g", run }).AGENT_TURN_TIMEOUT_MS).toBe(expected)
+    expect(buildAgentEnv({ ...base, harness: "claude", model: anthropic, run }).AGENT_TURN_TIMEOUT_MS).toBe(expected)
+
+    // Non-durable SSE fallback (no `run`): omit AGENT_TURN_TIMEOUT_MS so entry scripts keep their 4-minute default.
+    expect("AGENT_TURN_TIMEOUT_MS" in buildAgentEnv({ ...base, harness: "antigravity" })).toBe(false)
+    expect("AGENT_TURN_TIMEOUT_MS" in buildAgentEnv({ ...base, harness: "opencode-acp" })).toBe(false)
+    expect("AGENT_TURN_TIMEOUT_MS" in buildAgentEnv({ ...base, harness: "opencode", gatewayApiKey: "g" })).toBe(false)
   })
 })

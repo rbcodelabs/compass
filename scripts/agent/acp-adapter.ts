@@ -112,7 +112,7 @@ export type CompassUsageResult = {
 }
 
 export type ClassifiedAcpError = {
-  code: "AUTH_REQUIRED" | "ACP_ERROR"
+  code: "AUTH_REQUIRED" | "ACP_ERROR" | "WORKER_REPORTED"
   message: string
 }
 
@@ -501,6 +501,12 @@ export function classifyAcpError(error: unknown, profile: AcpProfileId): Classif
   const rawMessage = extractErrorMessage(error)
   const reauthHint = profile === "antigravity" ? "./bin/auth-harness.sh antigravity" : "./bin/auth-harness.sh opencode-acp"
 
+  if (error instanceof Error && error.name === "TurnTimeoutError") {
+    return {
+      code: "WORKER_REPORTED",
+      message: rawMessage || "This turn timed out. Send a follow-up message to continue.",
+    }
+  }
   if (code === -32000 || AUTH_ERROR_RE.test(rawMessage)) {
     return {
       code: "AUTH_REQUIRED",

@@ -965,7 +965,7 @@ export async function POST(request: NextRequest) {
           pluginPaths: preparedPacks.pluginPaths,
           skillIds: preparedPacks.skillIds,
           bypassSecret,
-          run: { runId: run.id, workerToken },
+          run: { runId: run.id, workerToken, budgetMs },
           shared: attribution.shared,
           docs: Boolean(docMaterial),
           agent: runAgent ? { name: runAgent.name, instructions: runAgent.instructions ?? null, model: agentModelForHarness(runAgent.model, harness) } : undefined,
