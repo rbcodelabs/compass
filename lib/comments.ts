@@ -335,6 +335,6 @@ export async function deleteComment(commentId: string) {
   await prisma.commentExternalAuthor.deleteMany({ where: { commentId: { in: ids } } })
   if (!existing.parentId) await prisma.comment.deleteMany({ where: { parentId: commentId } })
   await prisma.comment.delete({ where: { id: commentId } })
-  if (existing.targetType !== "ARTIFACT") await removeCommentMirrorAfterCommit({ conversationId: existing.parentId ?? commentId, commentIds: ids, threadDeleted: !existing.parentId })
+  await removeCommentMirrorAfterCommit({ conversationId: existing.parentId ?? commentId, commentIds: ids, threadDeleted: existing.targetType === "ARTIFACT" ? false : !existing.parentId })
   return { id: commentId, deletedReplies: replies.length }
 }

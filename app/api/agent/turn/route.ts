@@ -217,6 +217,7 @@ async function joinArtifactRevisionConversation(
   })
   const access = await resolveConversationAccess(prisma, { conversationId: revisionId, workspaceId, userId })
   if (!access) return new Response("Conversation not found or access denied.", { status: 404 })
+  if (isClosedToNewTurns(access)) return archivedConversationResponse()
   return revisionId
 }
 

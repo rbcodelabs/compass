@@ -37,9 +37,10 @@ export async function drainArtifactRevisionQueue(
 ): Promise<{ started: boolean; pending: number }> {
   const conversation = await prisma.agentConversation.findUnique({
     where: { id: run.conversationId },
-    select: { targetType: true, targetId: true, agentMode: true },
+    select: { targetType: true, targetId: true, agentMode: true, archivedAt: true },
   })
   if (conversation?.targetType !== "ARTIFACT" || !conversation.targetId) return { started: false, pending: 0 }
+  if (conversation.archivedAt) return { started: false, pending: 0 }
   if (run.conversationId !== artifactRevisionConversationId(run.workspaceId, conversation.targetId)) return { started: false, pending: 0 }
 
   const finished = await prisma.agentRun.findUnique({ where: { id: run.id }, select: { createdAt: true } })
