@@ -15,10 +15,23 @@ export const ACP_SDK_VERSION = "2.12.1"
 
 export const COMPASS_MCP_KEY = "compass"
 export const WEB_SEARCH_MCP_KEY = "web_search"
-const RESERVED_MCP_KEYS = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY]
+export const COMPASS_BRIDGE_MCP_KEY = "compass_bridge"
+export const CALL_MCP_TOOL_NAME = "call_mcp_tool"
+const RESERVED_MCP_KEYS = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, COMPASS_BRIDGE_MCP_KEY]
 const CONNECTOR_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MAX_CONNECTOR_GUIDANCE_CHARS = 2000
 const SESSION_FORMAT = "compass-acp-session-v1"
+
+export const ANTIGRAVITY_MCP_FALLBACK_NOTE =
+  `Antigravity MCP note: agy acp omits built-in call_mcp_tool and MCP tools above its ~128-declaration eager cap. ` +
+  `When a Compass tool (server "${COMPASS_MCP_KEY}", e.g. create_task, list_tasks, create_feedback, create_opportunity, update_roadmap_item), ` +
+  `"${WEB_SEARCH_MCP_KEY}", or connected external MCP tool is missing from Eager, call mcp_${COMPASS_BRIDGE_MCP_KEY}_${CALL_MCP_TOOL_NAME} with ` +
+  `{"server":"<serverName>"} to list tools, {"server":"<serverName>","tool":"<toolName>","schemaOnly":true} to read its inputSchema ` +
+  `(or read <appDataDir>/mcp/<serverName>/<toolName>.json when local file reads are enabled), and ` +
+  `{"server":"<serverName>","tool":"<toolName>","argsJson":"{...}"} to invoke it.`
+
+export const ANTIGRAVITY_EXECUTION_NOTE =
+  `Antigravity execution note: Before multi-step tool runs and between major phases, emit a brief 1-sentence prose status update so the user can follow progress live instead of seeing only silent tool calls. Batch independent read, search, and MCP tool calls in parallel within the same turn whenever one call does not depend on another's output.`
 
 export type AcpProfileId = "antigravity" | "opencode-acp"
 
@@ -180,7 +193,10 @@ function extractRawToolName(name?: string, title?: string): string {
  *   - Built-in / non-MCP tools                           -> unchanged
  */
 export function normalizeAcpToolName(rawName: string, connectorSlugs: readonly string[] = []): string {
-  const servers = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, ...connectorSlugs]
+  // Sort longest server name first so e.g. `compass_bridge` matches before `compass`.
+  const servers = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, COMPASS_BRIDGE_MCP_KEY, ...connectorSlugs].sort(
+    (a, b) => b.length - a.length,
+  )
   for (const server of servers) {
     if (rawName.startsWith(`mcp__${server}__`)) return rawName
     const agyPrefix = `mcp_${server}_`
@@ -196,8 +212,10 @@ export function normalizeAcpToolName(rawName: string, connectorSlugs: readonly s
 }
 
 function isAllowedMcpTool(normalizedName: string, allowedMcpServers: readonly string[]): boolean {
-  return allowedMcpServers.some((server) => normalizedName.startsWith(`mcp__${server}__`))
+  return allowedMcpServers.some((server) => server !== COMPASS_BRIDGE_MCP_KEY && normalizedName.startsWith(`mcp__${server}__`))
 }
+
+const BRIDGE_CANONICAL_TOOL = `mcp__${COMPASS_BRIDGE_MCP_KEY}__${CALL_MCP_TOOL_NAME}`
 
 // ── permission evaluation ───────────────────────────────────────────────────
 
@@ -218,15 +236,20 @@ const DEVELOPER_ALLOWED_KINDS = new Set(["read", "edit", "delete", "move", "sear
  * `session/request_permission` handler (so `--dangerously-skip-permissions` is never needed).
  *
  * - STANDARD: allows only tools belonging to `allowedMcpServers` (Compass MCP, `web_search`,
- *   connected third-party MCP gateways). Denies local shell, filesystem, and unknown tools.
+ *   connected third-party MCP gateways), plus the exact Antigravity dispatcher tool
+ *   `mcp__compass_bridge__call_mcp_tool` when `allowBridgeTool` is explicitly enabled.
+ *   Denies local shell, filesystem, and unknown tools.
  * - DEVELOPER: allows all `allowedMcpServers` tools plus workspace/terminal tool kinds.
  */
 export function evaluateAcpPermission(
   request: AcpPermissionRequestLike,
-  policy: { sandboxClass: "STANDARD" | "DEVELOPER"; allowedMcpServers: readonly string[] },
+  policy: { sandboxClass: "STANDARD" | "DEVELOPER"; allowedMcpServers: readonly string[]; allowBridgeTool?: boolean },
 ): AcpPermissionOutcome {
   const rawName = extractRawToolName(request.toolCall?.name, request.toolCall?.title)
   const normalized = normalizeAcpToolName(rawName, policy.allowedMcpServers)
+  if (policy.allowBridgeTool && normalized === BRIDGE_CANONICAL_TOOL) {
+    return selectPermissionOption(request.options, true)
+  }
   if (isAllowedMcpTool(normalized, policy.allowedMcpServers)) {
     return selectPermissionOption(request.options, true)
   }
@@ -315,10 +338,11 @@ export class AcpEventMapper {
       const events: AgentEventPayload[] = []
       const rawName = extractRawToolName(update.name, update.title)
       const normalized = normalizeAcpToolName(rawName, this.connectorSlugs)
+      const attributed = this.attributeBridgeCall(normalized, update.rawInput)
       if (!this.toolNames.has(id) || (update.name && update.name.trim())) {
-        this.toolNames.set(id, normalized)
+        this.toolNames.set(id, attributed.name)
       }
-      const toolName = this.toolNames.get(id) ?? normalized
+      const toolName = this.toolNames.get(id) ?? attributed.name
 
       if (!this.toolUseEmitted.has(id)) {
         events.push(...this.flushText())
@@ -329,7 +353,7 @@ export class AcpEventMapper {
               type: "tool_use",
               id,
               name: toolName,
-              input: update.rawInput && typeof update.rawInput === "object" ? update.rawInput : {},
+              input: attributed.input,
             },
           ]),
         )
@@ -352,6 +376,42 @@ export class AcpEventMapper {
     }
 
     return []
+  }
+
+  /**
+   * Attributes bridged `call_mcp_tool` invocations to their canonical `mcp__<server>__<tool>`
+   * name and parsed `argsJson` input so Compass mutation audit and UI tool cards remain accurate.
+   * List-only and `schemaOnly` calls remain attributed to `mcp__compass_bridge__call_mcp_tool`.
+   */
+  private attributeBridgeCall(
+    normalizedName: string,
+    rawInput: Record<string, unknown> | undefined,
+  ): { name: string; input: Record<string, unknown> } {
+    const fallbackInput = rawInput && typeof rawInput === "object" ? rawInput : {}
+    if (normalizedName !== BRIDGE_CANONICAL_TOOL || !rawInput || typeof rawInput !== "object") {
+      return { name: normalizedName, input: fallbackInput }
+    }
+    if (rawInput.schemaOnly === true) {
+      return { name: normalizedName, input: fallbackInput }
+    }
+    const server = typeof rawInput.server === "string" ? rawInput.server.trim() : ""
+    const tool = typeof rawInput.tool === "string" ? rawInput.tool.trim() : ""
+    const knownServers = [COMPASS_MCP_KEY, WEB_SEARCH_MCP_KEY, ...this.connectorSlugs]
+    if (!server || !tool || tool === CALL_MCP_TOOL_NAME || !knownServers.includes(server)) {
+      return { name: normalizedName, input: fallbackInput }
+    }
+    let parsedInput: Record<string, unknown> = fallbackInput
+    if (typeof rawInput.argsJson === "string" && rawInput.argsJson.trim()) {
+      try {
+        const decoded = JSON.parse(rawInput.argsJson) as unknown
+        if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+          parsedInput = decoded as Record<string, unknown>
+        }
+      } catch {
+        // Keep rawInput if argsJson was malformed; dispatcher will reject it.
+      }
+    }
+    return { name: `mcp__${server}__${tool}`, input: parsedInput }
   }
 }
 
