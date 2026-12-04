@@ -51,6 +51,7 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
     messageKind: string | null
     canEdit: boolean
     canDelete: boolean
+    model?: string | null
   }[] = []
   if (conversationId) {
     const msgs = await getAgentConversationMessages(conversationId, workspace.id, userId)
@@ -69,6 +70,7 @@ export default async function AgentPage({ params, searchParams }: AgentPageProps
         messageKind: m.messageKind,
         canEdit: m.canEdit,
         canDelete: m.canDelete,
+        model: m.model ?? null,
       }))
     }
   }

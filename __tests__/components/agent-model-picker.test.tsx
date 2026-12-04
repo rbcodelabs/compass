@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }))
 
 import { AgentChat } from "@/components/agent/agent-chat"
-import { defaultModelFor, modelPickStorageKey } from "@/components/agent/model-picker"
+import { defaultModelFor, harnessBadgeForModel, lastConversationModel, modelPickStorageKey } from "@/components/agent/model-picker"
 import type { AgentChoices } from "@/components/agent/use-agent-choices"
 import { choose, chipButton, chipValue, findChipButton, optionNames, queryChipButton } from "./composer-chips"
 
@@ -219,5 +219,119 @@ describe("AgentChat model picker: workspace changes and early sends", () => {
     expect(first).toHaveAttribute("aria-expanded", "true")
     expect(second).toHaveAttribute("aria-expanded", "false")
     expect(first.getAttribute("aria-controls")).not.toBe(second.getAttribute("aria-controls"))
+  })
+})
+
+describe("per-chat model-driven harness switching and message badges", () => {
+  const MULTI_HARNESS_CHOICES: AgentChoices = {
+    agents: [{ id: "a-claude", name: "Claude Agent", shared: true, model: "claude-sonnet-5", harness: "claude" }],
+    defaultAgentId: "a-claude",
+    connectors: [],
+    models: [
+      { value: "claude-sonnet-5", label: "Claude Sonnet 5", harness: "claude" },
+      { value: "gemini-4-neon-high", label: "Gemini 4 Neon High", harness: "antigravity" },
+      { value: "anthropic/claude-sonnet-5.5", label: "Anthropic / Claude Sonnet 5.5", harness: "opencode-acp" },
+    ],
+    deploymentModel: "claude-sonnet-5",
+    modelLabels: {
+      "claude-sonnet-5": "Claude Sonnet 5",
+      "gemini-4-neon-high": "Gemini 4 Neon High",
+      "anthropic/claude-sonnet-5.5": "Anthropic / Claude Sonnet 5.5",
+    },
+    loaded: true,
+  }
+
+  it("derives compact harness badges from message model ids", () => {
+    expect(harnessBadgeForModel("claude-sonnet-5", MULTI_HARNESS_CHOICES)).toEqual({
+      harness: "claude",
+      label: "Claude",
+      title: "Claude Sonnet 5 · Claude (Agent SDK)",
+    })
+    expect(harnessBadgeForModel("gemini-4-neon-high", MULTI_HARNESS_CHOICES)).toEqual({
+      harness: "antigravity",
+      label: "Antigravity",
+      title: "Gemini 4 Neon High · Gemini Antigravity (ACP)",
+    })
+    expect(harnessBadgeForModel("anthropic/claude-sonnet-5.5", MULTI_HARNESS_CHOICES)).toEqual({
+      harness: "opencode-acp",
+      label: "OpenCode",
+      title: "Anthropic / Claude Sonnet 5.5 · OpenCode (ACP)",
+    })
+    expect(harnessBadgeForModel("us.anthropic.claude-sonnet-4-5-20250929-v1:0")).toMatchObject({
+      harness: "claude",
+      label: "Claude",
+    })
+    expect(harnessBadgeForModel(null)).toBeNull()
+    expect(harnessBadgeForModel("")).toBeNull()
+  })
+
+  it("finds the last assistant message model in a conversation", () => {
+    expect(
+      lastConversationModel([
+        { role: "user", model: null },
+        { role: "assistant", model: "claude-sonnet-5" },
+        { role: "user", model: null },
+        { role: "assistant", model: "gemini-4-neon-high" },
+        { role: "user", model: null },
+      ]),
+    ).toBe("gemini-4-neon-high")
+    expect(lastConversationModel([{ role: "user", model: "gemini-4-neon-high" }])).toBeNull()
+  })
+
+  it("sends the matching harness when switching models in the unified picker, and omits harness on Default", async () => {
+    const turns = stubFetch(wire(MULTI_HARNESS_CHOICES))
+    render(<AgentChat {...chatProps()} />)
+    await findChipButton("Model")
+    await send("default turn")
+    await waitFor(() => expect(turns).toHaveBeenCalledTimes(1))
+    const firstBody = JSON.parse(turns.mock.calls[0][1].body)
+    expect(firstBody).not.toHaveProperty("model")
+    expect(firstBody).not.toHaveProperty("harness")
+
+    await choose("Model", "Gemini 4 Neon High")
+    await send("gemini turn")
+    await waitFor(() => expect(turns).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(turns.mock.calls[1][1].body)).toMatchObject({
+      model: "gemini-4-neon-high",
+      harness: "antigravity",
+    })
+  })
+
+  it("restores the conversation's last-used model on reload and renders per-message harness badges", async () => {
+    const turns = stubFetch(wire(MULTI_HARNESS_CHOICES))
+    render(
+      <AgentChat
+        {...chatProps({
+          activeConversationId: "c-multi",
+          initialMessages: [
+            { id: "m1", role: "user", content: "First question" },
+            { id: "m2", role: "assistant", content: "Claude answer", model: "claude-sonnet-5" },
+            { id: "m3", role: "user", content: "Second question" },
+            { id: "m4", role: "assistant", content: "Gemini answer", model: "gemini-4-neon-high" },
+          ],
+        })}
+      />,
+    )
+    await findChipButton("Model")
+    await waitFor(() => expect(chipValue("Model")).toBe("Gemini 4 Neon High"))
+
+    const badges = screen.getAllByTestId("message-harness-badge")
+    expect(badges).toHaveLength(2)
+    expect(badges[0]).toHaveAttribute("data-harness", "claude")
+    expect(badges[0]).toHaveTextContent("Claude")
+    expect(badges[1]).toHaveAttribute("data-harness", "antigravity")
+    expect(badges[1]).toHaveTextContent("Antigravity")
+
+    await send("follow up")
+    await waitFor(() => expect(turns).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(turns.mock.calls[0][1].body)).toMatchObject({
+      model: "gemini-4-neon-high",
+      harness: "antigravity",
+    })
+
+    // Switching models inside an existing conversation stays scoped to that conversation without clobbering new-chat storage.
+    await choose("Model", "Anthropic / Claude Sonnet 5.5")
+    expect(chipValue("Model")).toBe("Anthropic / Claude Sonnet 5.5")
+    expect(window.localStorage.getItem(KEY)).toBeNull()
   })
 })

@@ -41,6 +41,8 @@ export type ChatMessage = {
   canEdit: boolean
   /** Always false until messages can be archived (TASK-195 S2). */
   canDelete: boolean
+  /** Model id that produced an assistant message, or null for user messages / legacy rows. */
+  model?: string | null
 }
 
 /**
@@ -158,8 +160,8 @@ export async function getAgentConversationMessages(
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: withAuthor
-      ? { id: true, role: true, content: true, createdAt: true, authorUserId: true, authorType: true, messageKind: true, editedAt: true }
-      : { id: true, role: true, content: true, createdAt: true },
+      ? { id: true, role: true, content: true, createdAt: true, model: true, authorUserId: true, authorType: true, messageKind: true, editedAt: true }
+      : { id: true, role: true, content: true, createdAt: true, model: true },
   })
 
   const authored = rows.map((row) => ({
@@ -173,7 +175,7 @@ export async function getAgentConversationMessages(
     : []
   const names = new Map(users.map((u) => [u.id, sanitizeAuthorLabel(u.name, u.email)]))
 
-  type Extra = { authorType?: string | null; messageKind?: string | null; editedAt?: Date | null }
+  type Extra = { authorType?: string | null; messageKind?: string | null; editedAt?: Date | null; model?: string | null }
   // The admin lookup is only needed when somebody else's words are in play, so a plain own-messages read costs nothing extra.
   const editContext = { ownerUserId: conversation.userId, visibility: conversation.visibility, isInterview: conversation.interviewProcessingJson != null, userId, archived: conversation.archivedAt != null }
   // Rights use the RAW stored author (null stays null for a mirror-origin comment whose author is unknown); `authorUserId` above is only the display fallback.
@@ -202,6 +204,7 @@ export async function getAgentConversationMessages(
       // There is no per-message delete in the shared-conversation model (archive is the only removal, see lib/conversation-archive.ts).
       // The field stays, always false, because it is part of the wire contract the panel and /conversations page already parse.
       canDelete: false,
+      model: row.role === "assistant" ? (extra.model ?? null) : null,
     }
   })
 }

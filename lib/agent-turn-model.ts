@@ -27,15 +27,17 @@ export function selectableTurnModels(harness: AgentHarness, env: Env = process.e
   return allowedAgentModels(env).filter((option) => agentModelForHarness(option.value, harness) !== null)
 }
 
+export type SelectableTurnModel = AgentModelOption & { harness: AgentHarness }
+
 /** Deduplicated union of selectable models across every harness enabled on this deployment. */
-export function selectableTurnModelsForEnabledHarnesses(env: Env = process.env): AgentModelOption[] {
+export function selectableTurnModelsForEnabledHarnesses(env: Env = process.env): SelectableTurnModel[] {
   const seen = new Set<string>()
-  const out: AgentModelOption[] = []
+  const out: SelectableTurnModel[] = []
   for (const harness of enabledAgentHarnesses(env)) {
     for (const option of selectableTurnModels(harness, env)) {
       if (!seen.has(option.value)) {
         seen.add(option.value)
-        out.push(option)
+        out.push({ ...option, harness })
       }
     }
   }
