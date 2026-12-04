@@ -43,16 +43,18 @@ export async function readWorkspaceDeveloperSandboxEnabled(prisma: AppPrismaClie
 
 export type RunSnapshotResolution =
   | { ok: true; snapshotId: string; sandboxClass: SandboxClass }
-  | { ok: false; code: "DEVELOPER_SANDBOX_DISABLED" | "DEVELOPER_SNAPSHOT_MISSING" | "STANDARD_SNAPSHOT_MISSING"; message: string }
+  | { ok: false; code: "DEVELOPER_SANDBOX_DISABLED" | "DEVELOPER_SNAPSHOT_MISSING" | "DEVELOPER_SNAPSHOT_STALE" | "STANDARD_SNAPSHOT_MISSING"; message: string }
+
+type DeveloperSnapshotPointer = { snapshotId: string | null; baseSnapshotId: string | null }
 
 type Deps = {
   getStandardSnapshotId: () => Promise<string | null>
-  getDeveloperSnapshotId: () => Promise<string | null>
+  getDeveloperSnapshot: () => Promise<DeveloperSnapshotPointer | null>
 }
 
 const defaultDeps: Deps = {
   getStandardSnapshotId: getGoldenSnapshotId,
-  getDeveloperSnapshotId: async () => (await getRuntimeSnapshot("DEVELOPER"))?.snapshotId ?? null,
+  getDeveloperSnapshot: () => getRuntimeSnapshot("DEVELOPER"),
 }
 
 /**
@@ -69,11 +71,18 @@ export async function resolveRunSnapshot(
     if (!(await readWorkspaceDeveloperSandboxEnabled(prisma, input.workspaceId))) {
       return { ok: false, code: "DEVELOPER_SANDBOX_DISABLED", message: "This agent needs the developer sandbox, which is not enabled for this workspace. A workspace admin can enable it in workspace settings." }
     }
-    const snapshotId = await deps.getDeveloperSnapshotId()
-    if (!snapshotId) {
+    const [devSnapshot, standardSnapshotId] = await Promise.all([deps.getDeveloperSnapshot(), deps.getStandardSnapshotId()])
+    if (!devSnapshot?.snapshotId) {
       return { ok: false, code: "DEVELOPER_SNAPSHOT_MISSING", message: "The developer sandbox has not been built on this deployment yet. Run POST /api/admin/rebuild-agent-snapshot?class=developer." }
     }
-    return { ok: true, snapshotId, sandboxClass }
+    if (standardSnapshotId && devSnapshot.baseSnapshotId !== standardSnapshotId) {
+      return {
+        ok: false,
+        code: "DEVELOPER_SNAPSHOT_STALE",
+        message: "The developer sandbox is out of date with the current golden snapshot and must be rebuilt. Run POST /api/admin/rebuild-agent-snapshot?class=developer.",
+      }
+    }
+    return { ok: true, snapshotId: devSnapshot.snapshotId, sandboxClass }
   }
   const snapshotId = await deps.getStandardSnapshotId()
   if (!snapshotId) return { ok: false, code: "STANDARD_SNAPSHOT_MISSING", message: "Agent runtime is not initialized (no golden snapshot). Run POST /api/admin/rebuild-agent-snapshot." }

@@ -238,7 +238,7 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
     return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}. The agent runtime is not set up on this deployment, so no run started.`, runAgent.name)
   }
   // The named agent may be a DEVELOPER-class agent: that boots the developer snapshot, or the run is refused (lib/agent-sandbox-class.ts).
-  const picked = await resolveRunSnapshot(prisma, { workspaceId: task.workspaceId, agentId: runAgent.id }, { getStandardSnapshotId: async () => snapshotId, getDeveloperSnapshotId: async () => (await getRuntimeSnapshot("DEVELOPER"))?.snapshotId ?? null })
+  const picked = await resolveRunSnapshot(prisma, { workspaceId: task.workspaceId, agentId: runAgent.id }, { getStandardSnapshotId: async () => snapshotId, getDeveloperSnapshot: () => getRuntimeSnapshot("DEVELOPER") })
   if (!picked.ok) return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}, but no run started: ${picked.message}`, runAgent.name)
   const snapshotIdToUse = picked.snapshotId
 

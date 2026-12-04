@@ -11,7 +11,10 @@ const prismaWith = (agentClass: unknown, workspaceEnabled: unknown) =>
     workspace: { findUnique: vi.fn().mockResolvedValue({ agentDeveloperSandboxEnabled: workspaceEnabled }) },
   }) as never
 const missingColumn = () => Object.assign(new Error("column does not exist"), { code: "P2022" })
-const deps = (standard: string | null, developer: string | null) => ({ getStandardSnapshotId: async () => standard, getDeveloperSnapshotId: async () => developer })
+const deps = (standard: string | null, developer: string | null, developerBase: string | null = standard) => ({
+  getStandardSnapshotId: async () => standard,
+  getDeveloperSnapshot: async () => (developer ? { snapshotId: developer, baseSnapshotId: developerBase } : null),
+})
 
 describe("sandbox class reads", () => {
   it("treats anything but DEVELOPER as STANDARD", () => {
@@ -52,6 +55,11 @@ describe("resolveRunSnapshot", () => {
   it("refuses a DEVELOPER agent when the developer snapshot has not been built", async () => {
     const result = await resolveRunSnapshot(prismaWith("DEVELOPER", true), { workspaceId: "w", agentId: "a" }, deps("snap_std", null))
     expect(result).toMatchObject({ ok: false, code: "DEVELOPER_SNAPSHOT_MISSING", message: expect.stringContaining("class=developer") })
+  })
+
+  it("refuses a DEVELOPER agent when the developer snapshot was built on an older golden snapshot", async () => {
+    const result = await resolveRunSnapshot(prismaWith("DEVELOPER", true), { workspaceId: "w", agentId: "a" }, deps("snap_std_new", "snap_dev_old", "snap_std_old"))
+    expect(result).toMatchObject({ ok: false, code: "DEVELOPER_SNAPSHOT_STALE", message: expect.stringContaining("class=developer") })
   })
 
   it("reports a missing golden snapshot for a STANDARD run", async () => {
