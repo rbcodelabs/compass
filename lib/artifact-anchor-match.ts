@@ -24,6 +24,8 @@ export type ElementFingerprint = {
   rectYRatio?: number
   rectWRatio?: number
   rectHRatio?: number
+  /** The text the reviewer selected, when the comment was left on a text selection. */
+  quote?: string
 }
 
 /**

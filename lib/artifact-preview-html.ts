@@ -1,3 +1,4 @@
+import { SELECTION_TEXT_MAX, SELECTION_TEXT_MIN } from "@/lib/artifact-selection"
 import { SLIDE_FIT_SETTLED_EVENT } from "@/lib/slide-fit"
 
 export const ARTIFACT_CSP = [
@@ -34,6 +35,13 @@ export const ARTIFACT_PICK_MESSAGE_TYPES = {
   ANCHOR_RESULTS: "ANCHOR_RESULTS",
   /** The slide fit has finished (or given up): the slide is on screen in its final position. */
   FIT_SETTLED: "FIT_SETTLED",
+  /** Opt-in quick comment: the parent turns on text-selection reporting and Alt/Option-click picking. */
+  ENABLE_QUICK_COMMENT: "ENABLE_QUICK_COMMENT",
+  DISABLE_QUICK_COMMENT: "DISABLE_QUICK_COMMENT",
+  /** The parent asks the sandbox to drop its text selection (after a comment is posted). */
+  CLEAR_SELECTION: "CLEAR_SELECTION",
+  SELECTION_CHANGED: "SELECTION_CHANGED",
+  SELECTION_CLEARED: "SELECTION_CLEARED",
 } as const
 
 const ARTIFACT_POLICY_PREFIX = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_CSP}"><meta name="referrer" content="no-referrer">`
@@ -172,7 +180,7 @@ function onPickClick(event){
   if(typeof event.stopImmediatePropagation==="function")event.stopImmediatePropagation();
   const selector=cssPath(target);const fingerprint=fingerprintOf(target);
   stopPicking();
-  emitTyped({type:types.ELEMENT_PICKED,selector,fingerprint});
+  emitTyped({type:types.ELEMENT_PICKED,selector,fingerprint,geometry:geometryOf(target)});
 }
 function onPickEscape(event){
   if(event.key!=="Escape"||!picking)return;
@@ -193,6 +201,89 @@ function stopPicking(){
   document.removeEventListener("keydown",onPickEscape,true);
   document.documentElement.style.cursor="";
   hideHighlight();
+}
+/* Quick comment (opt-in: the parent sends ENABLE_QUICK_COMMENT). Reports a text
+   selection once it settles, and lets Alt/Option-click pick an element without
+   entering pick mode. Plain clicks are never touched. */
+let quick=false;let altHover=false;let mouseIsDown=false;let selTimer=0;let selShown=false;let lastSelKey="";
+const SEL_MAX=${SELECTION_TEXT_MAX};const SEL_MIN=${SELECTION_TEXT_MIN};
+function inEditable(){
+  const a=document.activeElement;
+  return Boolean(a)&&a.nodeType===1&&(a.tagName==="INPUT"||a.tagName==="TEXTAREA"||a.tagName==="SELECT"||a.isContentEditable===true);
+}
+function selectionPayload(){
+  const sel=typeof window.getSelection==="function"?window.getSelection():null;
+  if(!sel||sel.rangeCount===0||sel.isCollapsed||inEditable())return null;
+  const text=String(sel).replace(/\\s+/g," ").trim();
+  if(text.length<SEL_MIN)return null;
+  const range=sel.getRangeAt(0);
+  const common=range.commonAncestorContainer;
+  let el=common.nodeType===1?common:common.parentElement;
+  if(!isPickable(el)){const s0=range.startContainer;el=s0.nodeType===1?s0:s0.parentElement}
+  if(!isPickable(el))return null;
+  const rect=range.getBoundingClientRect();
+  if(!rect.width&&!rect.height)return null;
+  const fingerprint=fingerprintOf(el);
+  fingerprint.quote=text.slice(0,SEL_MAX);
+  return {text:text.slice(0,SEL_MAX),rect:{left:rect.left,top:rect.top,width:rect.width,height:rect.height},selector:cssPath(el),fingerprint};
+}
+function evalSelection(){
+  selTimer=0;
+  if(!quick||mouseIsDown)return;
+  const p=selectionPayload();
+  if(!p){if(selShown){selShown=false;lastSelKey="";emitTyped({type:types.SELECTION_CLEARED})}return}
+  const key=p.text+"|"+Math.round(p.rect.left)+","+Math.round(p.rect.top)+","+Math.round(p.rect.width)+","+Math.round(p.rect.height);
+  if(key===lastSelKey)return;
+  lastSelKey=key;selShown=true;
+  emitTyped({type:types.SELECTION_CHANGED,text:p.text,rect:p.rect,selector:p.selector,fingerprint:p.fingerprint});
+}
+function scheduleSelection(){if(!quick)return;if(selTimer)clearTimeout(selTimer);selTimer=setTimeout(evalSelection,150)}
+function endAltHover(){if(!altHover)return;altHover=false;hideHighlight();document.documentElement.style.cursor=""}
+function onQuickMouseDown(event){
+  mouseIsDown=true;
+  if(event.altKey&&!picking&&isPickable(event.target))event.preventDefault();
+}
+function onQuickMouseUp(){mouseIsDown=false;scheduleSelection()}
+function onQuickMove(event){
+  if(event.buttons===0&&mouseIsDown){mouseIsDown=false;scheduleSelection()}
+  if(picking)return;
+  if(event.altKey){
+    if(isPickable(event.target)){showHighlight(event.target);document.documentElement.style.cursor="crosshair";altHover=true}
+  }else endAltHover();
+}
+function onQuickKeyUp(event){if(event.key==="Alt")endAltHover();else scheduleSelection()}
+function onQuickClick(event){
+  if(picking||!event.altKey||!isPickable(event.target))return;
+  endAltHover();
+  onPickClick(event);
+}
+function enableQuick(){
+  if(quick)return;quick=true;
+  document.addEventListener("mousedown",onQuickMouseDown,true);
+  document.addEventListener("mouseup",onQuickMouseUp,true);
+  document.addEventListener("mousemove",onQuickMove,true);
+  document.addEventListener("keyup",onQuickKeyUp,true);
+  document.addEventListener("click",onQuickClick,true);
+  document.addEventListener("selectionchange",scheduleSelection);
+  window.addEventListener("scroll",scheduleSelection,{capture:true,passive:true});
+  window.addEventListener("resize",scheduleSelection);
+  window.addEventListener("blur",endAltHover);
+  scheduleSelection();
+}
+function disableQuick(){
+  if(!quick)return;quick=false;
+  document.removeEventListener("mousedown",onQuickMouseDown,true);
+  document.removeEventListener("mouseup",onQuickMouseUp,true);
+  document.removeEventListener("mousemove",onQuickMove,true);
+  document.removeEventListener("keyup",onQuickKeyUp,true);
+  document.removeEventListener("click",onQuickClick,true);
+  document.removeEventListener("selectionchange",scheduleSelection);
+  window.removeEventListener("scroll",scheduleSelection,true);
+  window.removeEventListener("resize",scheduleSelection);
+  window.removeEventListener("blur",endAltHover);
+  endAltHover();
+  if(selTimer){clearTimeout(selTimer);selTimer=0}
+  if(selShown){selShown=false;lastSelKey="";emitTyped({type:types.SELECTION_CLEARED})}
 }
 /* What the last full resolve found, per comment, so a scroll can re-read only
    geometry. Fingerprint ratios are document-relative, so they do not change
@@ -239,6 +330,9 @@ function onParentMessage(event){
   if(!message||message.scope!==scope||message.token!==token||!message.type)return;
   if(message.type===types.ENTER_PICK_MODE){startPicking();return}
   if(message.type===types.EXIT_PICK_MODE){stopPicking();return}
+  if(message.type===types.ENABLE_QUICK_COMMENT){enableQuick();return}
+  if(message.type===types.DISABLE_QUICK_COMMENT){disableQuick();return}
+  if(message.type===types.CLEAR_SELECTION){const cs=typeof window.getSelection==="function"?window.getSelection():null;if(cs)cs.removeAllRanges();return}
   if(message.type===types.RESOLVE_ANCHORS){
     lastAnchors=Array.isArray(message.anchors)?message.anchors:[];
     resolved.clear();

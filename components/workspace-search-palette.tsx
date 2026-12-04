@@ -13,6 +13,7 @@ import { useConversationPanelOptional } from "@/components/panels/conversation-p
 import { useAgentTurn } from "@/components/agent/use-agent-turn"
 import { PaletteAskAnswer } from "@/components/palette-ask-answer"
 import { SelectionAskPill } from "@/components/selection-ask-pill"
+import { registerAskHandler } from "@/lib/ask-selection-bus"
 import { buildAskText, normalizeSelection, paletteMode } from "@/lib/palette-ask-intent"
 import { similarQuery } from "@/lib/selection-pill"
 import {
@@ -206,6 +207,12 @@ export function WorkspaceSearchPalette({ orgSlug, workspaceSlug }: { orgSlug: st
   useEffect(() => {
     openPaletteRef.current = openPalette
   })
+
+  // Lets surfaces the page-level selection pill cannot see into (a sandboxed artifact preview) start an Ask.
+  useEffect(() => {
+    if (!askAvailable) return
+    return registerAskHandler((text, context) => openPaletteRef.current(normalizeSelection(text), context))
+  }, [askAvailable])
 
   const openFindSimilar = (text: string) => {
     resetAskView()

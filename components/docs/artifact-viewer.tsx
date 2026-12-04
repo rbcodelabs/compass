@@ -1,17 +1,25 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import Link from "next/link"
 import { createPortal } from "react-dom"
-import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, MessageSquarePlus, MessageSquareText, X } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Maximize2, MessageSquarePlus, MessageSquareText, Sparkles, X } from "lucide-react"
 import { ArtifactDeckControls, ArtifactSlidePicker } from "./artifact-deck-controls"
-import { ArtifactPreview, type AnchorRequest, type AnchorResolutionMap, type PickedElement } from "./artifact-preview"
+import { ArtifactPreview, type AnchorRequest, type AnchorResolutionMap, type FrameSelection, type PickedElement } from "./artifact-preview"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import type { ElementFingerprint } from "@/lib/artifact-anchor-match"
+import { anchoredPosition, COMPOSER_HEIGHT, COMPOSER_WIDTH, SELECTION_PILL_HEIGHT, SELECTION_PILL_WIDTH } from "@/lib/artifact-selection"
+import { askAboutSelection, canAskAboutSelection } from "@/lib/ask-selection-bus"
+import { artifactSelectionContext } from "@/lib/selection-context"
 import type { ArtifactThumbnailDto } from "@/lib/artifacts"
 // Type-only: lib/artifact-slides is server-only (cheerio) and is erased here.
 import type { ArtifactSlideDto } from "@/lib/artifact-slides"
+
+// The modifier that turns a click into a comment: Option on Apple devices, Alt elsewhere. Read on the client only,
+// so the server render says "Alt" and a Mac corrects it without a hydration mismatch.
+const subscribeNever = () => () => {}
+const altKeyLabel = () => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt")
 
 type AnchoredComment = {
   id: string
@@ -216,6 +224,10 @@ export function ArtifactViewer({
   const [resolutions, setResolutions] = useState<AnchorResolutionMap>({})
   const [refreshKey, setRefreshKey] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Quick comment: the text the reviewer has selected inside the preview, and a counter that asks the frame to drop it.
+  const [selection, setSelection] = useState<FrameSelection | null>(null)
+  const [clearSelectionSignal, setClearSelectionSignal] = useState(0)
+  const altLabel = useSyncExternalStore(subscribeNever, altKeyLabel, () => "Alt")
 
   const load = useCallback(async () => {
     try {
@@ -262,6 +274,7 @@ export function ArtifactViewer({
     setSelectedId(null)
     setPicking(false)
     setPicked(null)
+    setSelection(null)
     setSlideWideDraft(false)
     setDraft("")
     setPostError("")
@@ -288,7 +301,12 @@ export function ArtifactViewer({
     setPicking(true)
   }
   const cancelPicking = () => setPicking(false)
+  const dropFrameSelection = () => {
+    setSelection(null)
+    setClearSelectionSignal((value) => value + 1)
+  }
   const cancelDraft = () => {
+    if (picked) dropFrameSelection()
     setPicked(null)
     setSlideWideDraft(false)
     setDraft("")
@@ -321,6 +339,7 @@ export function ArtifactViewer({
         const message = typeof payload === "object" && payload && "error" in payload && typeof payload.error === "string" ? payload.error : "The comment could not be posted."
         throw new Error(message)
       }
+      if (picked) dropFrameSelection()
       setPicked(null)
       setSlideWideDraft(false)
       setDraft("")
@@ -335,6 +354,75 @@ export function ArtifactViewer({
 
   const staleCount = Object.values(resolutions).filter((resolution) => resolution.status === "stale").length
 
+  const quote = picked?.fingerprint.quote
+  // A pick that reported where it sits gets a popover at the element; anything else keeps the docked form.
+  const popoverPicked = picked?.geometry ? picked : null
+  const dockedPicked = picked && !picked.geometry ? picked : null
+
+  const startCommentOnSelection = (current: FrameSelection) => {
+    setSelectedId(null)
+    setSlideWideDraft(false)
+    setPostError("")
+    setPicking(false)
+    setPicked({ selector: current.selector, fingerprint: current.fingerprint, geometry: current.rect })
+    setSelection(null)
+  }
+  const askAboutFrameSelection = (current: FrameSelection) => {
+    const context = artifactSelectionContext({ id: artifactId, title }, window.location.pathname)
+    if (askAboutSelection(current.text, context)) dropFrameSelection()
+  }
+
+  const renderQuickCommentOverlay = (box: { width: number; height: number }) => {
+    if (popoverPicked?.geometry) {
+      const position = anchoredPosition(popoverPicked.geometry, box, { width: Math.min(COMPOSER_WIDTH, box.width - 16), height: COMPOSER_HEIGHT })
+      return (
+        <div
+          role="dialog"
+          aria-label="Comment on selection"
+          data-testid="artifact-comment-popover"
+          className="pointer-events-auto absolute rounded-xl border border-border-default bg-surface-panel p-3 shadow-xl"
+          style={{ left: position.left, top: position.top, width: Math.min(COMPOSER_WIDTH, box.width - 16) }}
+        >
+          {popoverForm}
+        </div>
+      )
+    }
+    if (!selection || picking || picked || slideWideDraft) return null
+    const position = anchoredPosition(selection.rect, box, { width: SELECTION_PILL_WIDTH, height: SELECTION_PILL_HEIGHT })
+    const canAsk = canAskAboutSelection()
+    return (
+      <div
+        role="toolbar"
+        aria-label="Selection actions"
+        data-testid="artifact-selection-pill"
+        // Keeps the preview's text selection alive through the click.
+        onMouseDown={(event) => event.preventDefault()}
+        className="pointer-events-auto absolute flex items-center gap-1 rounded-full border border-border-default bg-surface-panel p-1 text-xs shadow-md"
+        style={{ left: position.left, top: position.top }}
+      >
+        <button
+          type="button"
+          onClick={() => startCommentOnSelection(selection)}
+          className="flex items-center gap-1.5 rounded-full px-3 py-1 text-text-primary hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <MessageSquarePlus className="size-3.5 text-primary" aria-hidden />
+          Comment
+        </button>
+        {canAsk && (
+          <button
+            type="button"
+            title="Ask Compass about this"
+            onClick={() => askAboutFrameSelection(selection)}
+            className="flex items-center gap-1.5 rounded-full px-3 py-1 text-text-primary hover:bg-surface-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Sparkles className="size-3.5 text-primary" aria-hidden />
+            Ask…
+          </button>
+        )}
+      </div>
+    )
+  }
+
   const previewEl = (
     <ArtifactPreview
       title={title}
@@ -347,7 +435,15 @@ export function ArtifactViewer({
       holdPrevious
       settleOnReady={!isDeck}
       pickMode={picking}
+      quickComment
+      onSelectionChange={setSelection}
+      clearSelectionSignal={clearSelectionSignal}
+      renderOverlay={(box) => renderQuickCommentOverlay(box)}
       onElementPicked={(element) => {
+        setSelectedId(null)
+        setSelection(null)
+        setSlideWideDraft(false)
+        setPostError("")
         setPicked(element)
         setPicking(false)
       }}
@@ -385,6 +481,11 @@ export function ArtifactViewer({
   )
 
   const selectedComment = selectedId ? comments?.find((item) => item.id === selectedId) : undefined
+  const pinQuote = (() => {
+    const fingerprint = selectedComment?.elementAnchor?.elementFingerprint
+    const value = fingerprint && typeof fingerprint === "object" ? (fingerprint as { quote?: unknown }).quote : undefined
+    return typeof value === "string" && value ? value.slice(0, 500) : null
+  })()
   const selectedCard = selectedComment && !picked && !slideWideDraft && (
     <div
       role="dialog"
@@ -406,6 +507,7 @@ export function ArtifactViewer({
         </button>
       </div>
       <div className="mt-1 max-h-48 overflow-y-auto">
+        {pinQuote && <blockquote className="mb-1 border-l-2 border-border-default pl-2 text-xs italic text-text-subtle">“{pinQuote}”</blockquote>}
         <p className="whitespace-pre-wrap break-words text-text-secondary">{selectedComment.body}</p>
         {(selectedComment.replies ?? []).length > 0 && (
           <ul aria-label="Replies" className="mt-2 space-y-2 border-l-2 border-border-default pl-3">
@@ -459,19 +561,24 @@ export function ArtifactViewer({
     </div>
   )
 
-  const formEl = (picked || slideWideDraft) && (
+  const buildForm = (popover: boolean) => (
     <form
-      className={fill || bleed ? "space-y-2" : "space-y-2 rounded-lg border border-border-default p-3"}
+      className={popover || fill || bleed ? "space-y-2" : "space-y-2 rounded-lg border border-border-default p-3"}
       onSubmit={(event) => {
         event.preventDefault()
         void submit()
       }}
+      onKeyDown={popover ? (event) => { if (event.key === "Escape") { event.stopPropagation(); cancelDraft() } } : undefined}
     >
-      <p className="text-xs text-text-subtle">
+      <p className={popover ? "line-clamp-2 break-words text-xs text-text-subtle" : "text-xs text-text-subtle"}>
         {picked ? (
           <>
-            Commenting on: {picked.fingerprint.tag ?? "element"}
-            {picked.fingerprint.text ? ` "${picked.fingerprint.text}"` : ""}
+            {quote ? `Commenting on “${quote.length > 160 ? `${quote.slice(0, 160)}…` : quote}”` : (
+              <>
+                Commenting on: {picked.fingerprint.tag ?? "element"}
+                {picked.fingerprint.text ? ` "${picked.fingerprint.text}"` : ""}
+              </>
+            )}
             {isDeck ? ` on slide ${slideIndex + 1}` : ""}
           </>
         ) : (
@@ -497,6 +604,8 @@ export function ArtifactViewer({
       </div>
     </form>
   )
+  const formEl = (dockedPicked || slideWideDraft) && buildForm(false)
+  const popoverForm = popoverPicked && buildForm(true)
 
   const statusEl = (
     <>
@@ -534,7 +643,7 @@ export function ArtifactViewer({
             {statusEl}
           </div>
         )}
-        {(picked || slideWideDraft) && (
+        {(dockedPicked || slideWideDraft) && (
           <div className="absolute bottom-20 left-1/2 z-30 max-h-[70%] w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 space-y-2 overflow-y-auto rounded-xl border border-border-default bg-surface-panel p-3 shadow-xl">
             {slideWideDraft && commentsList}
             {formEl}
@@ -578,12 +687,17 @@ export function ArtifactViewer({
         size="sm"
         aria-pressed={picking}
         aria-label={picking ? "Cancel picking" : "Leave feedback"}
-        title={picking ? "Cancel picking" : "Leave feedback"}
+        title={picking ? "Cancel picking" : `Leave feedback. You can also select text, or ${altLabel}-click an element, to comment without this button.`}
         onClick={() => (picking ? cancelPicking() : startPicking())}
       >
         <MessageSquarePlus aria-hidden />
         {label(picking ? "Cancel picking" : "Leave feedback")}
       </Button>
+      {!picking && (
+        <span className="hidden text-xs text-text-subtle @4xl:inline" data-testid="artifact-quick-comment-hint">
+          Select text or {altLabel}-click to comment
+        </span>
+      )}
       {fullScreenHref && (
         <Link href={isDeck ? `${fullScreenHref}?slide=${slideIndex + 1}` : fullScreenHref} aria-label="View full screen" title="View full screen" className={buttonVariants({ variant: "outline", size: "sm" })}>
           <Maximize2 aria-hidden />
@@ -639,7 +753,7 @@ export function ArtifactViewer({
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {previewEl}
           {selectedCard}
-          {(picked || slideWideDraft) && (
+          {(dockedPicked || slideWideDraft) && (
             <div className="absolute bottom-4 left-1/2 z-20 max-h-[70%] w-[min(32rem,calc(100%-2rem))] -translate-x-1/2 space-y-2 overflow-y-auto rounded-xl border border-border-default bg-surface-panel p-3 shadow-xl">
               {slideWideDraft && commentsList}
               {formEl}

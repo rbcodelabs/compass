@@ -53,6 +53,8 @@ export type ElementAnchorInput = {
     rectYRatio?: number
     rectWRatio?: number
     rectHRatio?: number
+    /** Selected text, when the comment was left on a text selection (capped at 500 characters). */
+    quote?: string
   } | null
   /**
    * Vercel Blob URL of a screenshot of the anchored element, or null.
