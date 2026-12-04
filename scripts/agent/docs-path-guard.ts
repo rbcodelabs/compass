@@ -11,7 +11,8 @@
 // code that reports its own result. A PreToolUse hook runs before the permission
 // mode is consulted, so a deny here holds regardless of it.
 
-import { lstatSync, realpathSync } from "node:fs"
+import { chmodSync, lstatSync, mkdirSync, realpathSync } from "node:fs"
+import { tmpdir } from "node:os"
 import path from "node:path"
 
 export type GuardDecision = { allowed: true } | { allowed: false; reason: string }
@@ -87,7 +88,110 @@ function rawValueProblem(value: string, field: string): string | null {
   return null
 }
 
-function checkPath(value: unknown, field: string, realRoot: string, extraRealRoots: string[] = []): string | null {
+function isDeniedRoot(candidate: string): boolean {
+  return DENIED_ROOTS.some((root) => candidate === root || candidate.startsWith(root + "/"))
+}
+
+/**
+ * Derives the Claude Code CLI's per-uid temp root (`<tmp>/claude-<uid>`), validating
+ * `CLAUDE_CODE_TMPDIR` before trusting it and falling back to the OS temp dir otherwise.
+ */
+export function resolveTaskOutputRoot(env: Record<string, string | undefined>, uid: number | undefined = process.getuid?.()): string {
+  const raw = env.CLAUDE_CODE_TMPDIR?.trim()
+  const baseTmp =
+    raw &&
+    rawValueProblem(raw, "CLAUDE_CODE_TMPDIR") === null &&
+    path.isAbsolute(raw) &&
+    !raw.split(/[\\/]/).includes("..") &&
+    !isDeniedRoot(path.resolve(raw))
+      ? raw
+      : tmpdir()
+  return path.join(baseTmp, `claude-${uid ?? 0}`)
+}
+
+/**
+ * Ensures the CLI task-output root exists as a private (0700) directory owned by this process
+ * before any Bash command can run. Because the Bash jail user (`agentbash`) shares our primary
+ * group, locking the root to 0700 prevents `agentbash` from pre-creating or writing inside it
+ * to mount a TOCTOU symlink race. Fails closed (returns undefined) if the path is a symlink or
+ * owned by another user.
+ */
+export function prepareTaskOutputRoot(dir: string, myUid: number | undefined = process.getuid?.()): string | undefined {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const st = lstatSync(dir)
+    if (!st.isDirectory() || st.isSymbolicLink()) return undefined
+    if (typeof myUid === "number" && st.uid !== myUid) return undefined
+    chmodSync(dir, 0o700)
+    const real = realpathSync(dir)
+    if (isDeniedRoot(real)) return undefined
+    return real
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The Claude Code CLI writes a backgrounded Bash command's output to `<tmp>/claude-<uid>/<cwd>/<session>/tasks/<id>.output`
+ * and tells the model to open it with Read. That file is outside the docs tree, so without this the model is told to read a
+ * file the guard refuses.
+ *
+ * Security invariants (all required, fail-closed):
+ * - Only `Read` on `file_path`, and only after `docsRoot`, `rawValueProblem`, `..`, and `DENIED_ROOTS` checks already passed.
+ * - `target` must be an absolute path to an EXISTING regular file (not a symlink, directory, FIFO, socket, or missing file).
+ * - `taskOutputRoot` must resolve to an existing directory owned by this process and NOT group/world-writable (`(mode & 0o022) === 0`),
+ *   blocking TOCTOU symlink swaps by the Bash jail user.
+ * - Every component from `realTaskRoot` down to the file must be non-symlink and owned by this process, and the relative path
+ *   strictly inside `realTaskRoot` must match `tasks/<id>.output` (ASCII `[A-Za-z0-9_-]+`).
+ */
+function isBackgroundTaskOutputFile(target: string, taskOutputRoot: string | undefined): boolean {
+  if (!taskOutputRoot || !path.isAbsolute(target)) return false
+  const myUid = process.getuid?.()
+  let realTaskRoot: string
+  let realTarget: string
+  try {
+    realTaskRoot = realpathSync(taskOutputRoot)
+    if (isDeniedRoot(realTaskRoot)) return false
+    const rootStat = lstatSync(realTaskRoot)
+    if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return false
+    if (typeof myUid === "number" && rootStat.uid !== myUid) return false
+    if ((rootStat.mode & 0o022) !== 0) return false
+
+    const targetLstat = lstatSync(target)
+    if (!targetLstat.isFile() || targetLstat.isSymbolicLink()) return false
+    realTarget = realpathSync(target)
+  } catch {
+    return false
+  }
+  if (isDeniedRoot(realTarget) || !insideRoot(realTaskRoot, realTarget) || realTarget === realTaskRoot) return false
+  const normalizedTarget = path.resolve(target)
+  const normalizedTaskRoot = path.resolve(taskOutputRoot)
+  const rawRel = insideRoot(realTaskRoot, normalizedTarget)
+    ? path.relative(realTaskRoot, normalizedTarget)
+    : insideRoot(normalizedTaskRoot, normalizedTarget)
+      ? path.relative(normalizedTaskRoot, normalizedTarget)
+      : null
+  if (!rawRel || rawRel.startsWith("..") || path.isAbsolute(rawRel)) return false
+  const rel = path.relative(realTaskRoot, realTarget)
+  if (rawRel !== rel) return false
+  if (!/^(?:[^/]+\/)*tasks\/[A-Za-z0-9_-]+\.output$/.test(rel)) return false
+  const parts = rawRel.split("/")
+  let cur = realTaskRoot
+  for (let i = 0; i < parts.length; i++) {
+    cur = path.join(cur, parts[i])
+    try {
+      const st = lstatSync(cur)
+      if (st.isSymbolicLink()) return false
+      if (typeof myUid === "number" && st.uid !== myUid) return false
+      if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+function checkPath(value: unknown, field: string, realRoot: string, extraRealRoots: string[] = [], taskOutputRoot?: string): string | null {
   if (typeof value !== "string" || value.length === 0) return `${field} must be a non-empty string`
   const raw = rawValueProblem(value, field)
   if (raw) return raw
@@ -99,11 +203,13 @@ function checkPath(value: unknown, field: string, realRoot: string, extraRealRoo
   if (value.split(/[\\/]/).includes("..")) return `${field} contains a .. segment`
   // Relative paths are relative to the docs root (the agent's cwd).
   const resolved = path.resolve(realRoot, value)
-  if (DENIED_ROOTS.some((root) => resolved === root || resolved.startsWith(root + "/"))) return `${field} is a system path`
+  if (isDeniedRoot(resolved)) return `${field} is a system path`
   const real = resolveReal(resolved)
   if (real === null) return `${field} is a dangling symlink`
-  if (DENIED_ROOTS.some((root) => real === root || real.startsWith(root + "/"))) return `${field} is a system path`
-  return insideRoot(realRoot, real) || extraRealRoots.some((root) => insideRoot(root, real)) ? null : `${field} is outside the docs directory`
+  if (isDeniedRoot(real)) return `${field} is a system path`
+  if (insideRoot(realRoot, real) || extraRealRoots.some((root) => insideRoot(root, real))) return null
+  if (isBackgroundTaskOutputFile(value, taskOutputRoot)) return null
+  return `${field} is outside the docs directory`
 }
 
 /** Glob/Grep patterns can carry an absolute or parent-relative anchor of their own, including inside braces. */
@@ -116,7 +222,7 @@ function checkPattern(value: unknown): string | null {
   return null
 }
 
-export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot: string, opts: { readOnlyRoots?: string[] } = {}): GuardDecision {
+export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot: string, opts: { readOnlyRoots?: string[]; taskOutputRoot?: string } = {}): GuardDecision {
   let realRoot: string
   try {
     realRoot = realpathSync(docsRoot)
@@ -142,7 +248,8 @@ export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot:
   for (const field of PATH_FIELDS) {
     if (!(field in input)) continue
     sawPath = true
-    const reason = checkPath(input[field], field, realRoot, extraRealRoots)
+    const fieldTaskOutputRoot = toolName === "Read" && field === "file_path" ? opts.taskOutputRoot : undefined
+    const reason = checkPath(input[field], field, realRoot, extraRealRoots, fieldTaskOutputRoot)
     if (reason) reasons.push(reason)
   }
   if (FILE_TOOLS.has(toolName) && !sawPath) reasons.push("a file path is required")
@@ -160,7 +267,7 @@ export function checkDocsToolUse(toolName: string, toolInput: unknown, docsRoot:
 }
 
 /** The PreToolUse hook the Agent SDK calls before every matched tool use. */
-export function createDocsPreToolUseHook(docsRoot: string, opts: { readOnlyRoots?: string[] } = {}) {
+export function createDocsPreToolUseHook(docsRoot: string, opts: { readOnlyRoots?: string[]; taskOutputRoot?: string } = {}) {
   return async function docsPreToolUse(input: unknown): Promise<Record<string, unknown>> {
     let decision: GuardDecision
     try {

@@ -11,7 +11,7 @@ const prismaMock = {
   objective: { findFirst: vi.fn(), findMany: vi.fn() },
   keyResult: { findFirst: vi.fn(), findMany: vi.fn() },
   task: { findFirst: vi.fn(), findMany: vi.fn() },
-  agentMessage: { aggregate: vi.fn() },
+  agentMessage: { findMany: vi.fn() },
 }
 const resolveWorkItemMock = vi.fn()
 const getDocumentStoreMock = vi.fn()
@@ -81,10 +81,7 @@ beforeEach(() => {
   prismaMock.roadmapItem.findMany.mockResolvedValue([])
   prismaMock.solution.findMany.mockResolvedValue([])
   prismaMock.task.findMany.mockResolvedValue([])
-  prismaMock.agentMessage.aggregate.mockResolvedValue({
-    _count: { _all: 0 },
-    _sum: { costUsd: 0 },
-  })
+  prismaMock.agentMessage.findMany.mockResolvedValue([])
   resolveWorkItemMock.mockImplementation(
     async (_db: unknown, _wsId: string, _type: string, id: string) => ({ ok: true, id }),
   )
@@ -590,10 +587,9 @@ describe("GET /api/agent/page-suggestions", () => {
     prismaMock.workspace.findFirst.mockResolvedValue(workspaceRow)
 
     // 1. Daily turn cap reached
-    prismaMock.agentMessage.aggregate.mockResolvedValueOnce({
-      _count: { _all: 999 },
-      _sum: { costUsd: 0 },
-    })
+    prismaMock.agentMessage.findMany.mockResolvedValueOnce(
+      Array.from({ length: 999 }, (_, i) => ({ id: `m${i}`, conversationId: "c1" })),
+    )
     const cappedRes = await GET(
       new Request(
         `http://localhost/api/agent/page-suggestions?workspaceId=${WORKSPACE_ID}&pageUrl=${encodeURIComponent("/acme/compass/discovery")}`,

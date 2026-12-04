@@ -73,6 +73,7 @@ import { parseTaskCards } from "@/lib/conversation-panel-messages"
 import { AttachMenu, uploadAgentFiles, type AttachedItem, type AttachedUpload } from "@/components/agent/composer/attach-menu"
 import { SeedContextChip } from "@/components/agent/seed-context-chip"
 import { AgentParticipantsPanel, type Roster } from "@/components/agent/agent-participants"
+import { LivePreviewPanel } from "@/components/agent/live-preview-panel"
 import { initialsOf } from "@/lib/user-initials"
 import {
   classifyBoardCard,
@@ -175,6 +176,8 @@ type Props = {
    * renders the thread and composer only.
    */
   variant?: "page" | "rail"
+  /** From `?preview=1` (the rail's Open preview button): open the live preview pane on arrival. Does nothing unless the preview feature is on and the sandbox can serve one. */
+  initialPreviewOpen?: boolean
   /**
    * Whether the docked rail's Agent pane is currently visible (`open && view === "agent"`).
    * Defaults to `true` when `variant === "rail"` so standalone renders work seamlessly.
@@ -268,6 +271,7 @@ export function AgentChat({
   onComposerSeedApplied,
   initialAgentId,
   variant = "page",
+  initialPreviewOpen = false,
   railActive,
   listOpen = true,
   reviewedIds,
@@ -589,6 +593,8 @@ export function AgentChat({
   // Conversations *this* component created, awaiting one re-seed skip each. See
   // the re-seed effect below for what that is protecting.
   const selfCreated = useRef(new Set<string>())
+  // The conversation the transcript was last seeded for; tells a server refresh of the same thread from a real switch.
+  const seededConversationId = useRef<string | null>(activeConversationId)
 
   const shared = Boolean(
     (roster?.available && roster.participants.length > 1) || defaultVisibility === "WORKSPACE",
@@ -681,7 +687,25 @@ export function AgentChat({
   useEffect(() => {
     if (activeConversationId && selfCreated.current.has(activeConversationId)) {
       selfCreated.current.delete(activeConversationId)
+      seededConversationId.current = activeConversationId
       setLeftNotice(false)
+      return
+    }
+    const sameThread = seededConversationId.current === activeConversationId
+    seededConversationId.current = activeConversationId
+    if (sameThread) {
+      // A server refresh of the thread we are already showing. The run's reply is written just after the run is
+      // marked finished, so the refreshed history can briefly lack the reply this tab already rendered; keep those
+      // provisional replies instead of erasing them. They are dropped once the stored copy arrives.
+      setMessages((current) => {
+        const stored = new Set(initialMessages.map((m) => m.id))
+        const storedAssistantCount = initialMessages.filter((m) => m.role === "assistant").length
+        const renderedAssistantCount = current.filter((m) => m.role === "assistant").length
+        const provisional = current.filter((m) => m.role === "assistant" && (m.id.startsWith("run-") || m.id.startsWith("a-")) && !stored.has(m.id))
+        return provisional.length > 0 && renderedAssistantCount > storedAssistantCount
+          ? [...initialMessages, ...provisional.slice(-(renderedAssistantCount - storedAssistantCount))]
+          : initialMessages
+      })
       return
     }
     // A real thread switch: stop reading the previous thread's run. The run keeps
@@ -1150,7 +1174,7 @@ export function AgentChat({
       setMessages((current) => {
         // The tool steps live only in this tab (the server stores the reply text),
         // so carry them onto the stored copy of the reply they belong to.
-        const carried = current.find((m) => m.id.startsWith("run-") && (m.toolCalls?.length || m.plan?.length || m.subagents?.length))
+        const carried = current.find((m) => (m.id.startsWith("run-") || m.id.startsWith("a-")) && (m.toolCalls?.length || m.plan?.length || m.subagents?.length))
         if (!carried) return incoming
         const lastAssistant = incoming.map((m) => m.role).lastIndexOf("assistant")
         return incoming.map((m, i) =>
@@ -1235,6 +1259,8 @@ export function AgentChat({
         const response = await fetch(`/api/agent/conversations/${activeConversationId}/processing?workspaceId=${encodeURIComponent(workspaceId)}`)
         if (cancelled) return
         if (response.status === 404) { setProcessingLoading(false); return }
+        // A 401 cannot recover by polling: the session is gone. Say so and stop, rather than hammering the endpoint every 5s behind a misleading error.
+        if (response.status === 401) { setError("Your session expired — reload and sign in."); return }
         if (!response.ok) throw new Error("Unable to check processing status. Reload before retrying.")
         const state = await response.json() as Processing
         if (cancelled) return
@@ -1520,7 +1546,14 @@ export function AgentChat({
           column past the viewport inside the overflow-hidden root, pushing
           the Send button and the chip's own dismiss control off-screen on
           any width below ~1000px. */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <LivePreviewPanel
+        conversationId={activeConversationId}
+        workspaceId={workspaceId}
+        busy={isStreaming}
+        compact={isRail}
+        initialOpen={initialPreviewOpen}
+        openFullScreen={activeConversationId ? () => router.push(`${basePath}/agent?c=${activeConversationId}&preview=1`) : undefined}
+      >
         {((resolvedTargetType && resolvedTargetId) || (activeConversationId && shared)) && !accessLost && (
           <div className={cn("flex items-center justify-between gap-2 border-b border-default bg-surface-inset text-xs", isRail ? "px-3 py-1.5" : "px-4 py-1.5")}>
             <div className="flex min-w-0 items-center gap-2">
@@ -1735,7 +1768,7 @@ export function AgentChat({
             )}
             {linkedObjects.length > 0 && (
               <div className="pl-10">
-                <LinkedObjectsCard items={linkedObjects} orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
+                <LinkedObjectsCard key={activeConversationId ?? "none"} items={linkedObjects} orgSlug={orgSlug} workspaceSlug={workspaceSlug} />
               </div>
             )}
             <div ref={bottomRef} />
@@ -2018,7 +2051,7 @@ export function AgentChat({
             }
           />
         </div>
-      </div>
+      </LivePreviewPanel>
     </div>
   )
 }

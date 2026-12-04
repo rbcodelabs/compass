@@ -87,12 +87,16 @@ describe("agent entry capability-pack policy", () => {
   it("ADR 0019: confines the file tools with a PreToolUse path guard and keeps run credentials out of the CLI's environment", () => {
     // Without the hook, `Read /proc/self/environ` returns every secret in this process.
     expect(source).toContain('from "./docs-path-guard.ts"')
-    // Same guard and matcher; the only grant beyond the docs root is READ-ONLY roots (repo workdir for a shell turn,
-    // plus the sibling uploads dir the host drops attached files into). Never a writable root.
-    expect(source).toContain("{ matcher: DOCS_GUARDED_TOOLS_MATCHER, hooks: [createDocsPreToolUseHook(docsRoot, { readOnlyRoots: [...(githubShell ? [REPOS_DIR] : []), resolvePath(docsRoot, \"..\", \"uploads\")] })] }")
+    // Same guard and matcher; the only grants beyond the docs root are READ-ONLY roots (repo workdir for a shell turn,
+    // plus the sibling uploads dir the host drops attached files into) and Read-only background task output files under the
+    // private 0700 CLI temp root (shell turns only). Never a writable root.
+    expect(source).toMatch(
+      /\{\s*matcher: DOCS_GUARDED_TOOLS_MATCHER,\s*hooks: \[\s*createDocsPreToolUseHook\(docsRoot, \{\s*readOnlyRoots: \[\.\.\.\(githubShell \? \[REPOS_DIR\] : \[\]\), resolvePath\(docsRoot, "\.\.", "uploads"\)\],\s*(?:\/\/[^\n]*\n\s*)*taskOutputRoot: githubShell \? taskOutputRoot : undefined,\s*\}\),\s*\],\s*\}/,
+    )
+    expect(source).toContain("taskOutputRoot = prepareTaskOutputRoot(resolveTaskOutputRoot(process.env))")
     expect(source).toContain("env: scrubbedAgentEnv(process.env, { github: githubShell, npm: githubShell && process.env.AGENT_SANDBOX_CLASS === \"DEVELOPER\" }),")
     // The path guard and the Bash hook are registered exactly when the file tools are.
-    expect(source).toMatch(/\.\.\.\(docsSession && docsRoot\s*\?\s*\[\s*(\/\/[^\n]*\n\s*)*\{ matcher: DOCS_GUARDED_TOOLS_MATCHER/)
+    expect(source).toMatch(/\.\.\.\(docsSession && docsRoot\s*\?\s*\[\s*(\/\/[^\n]*\n\s*)*\{\s*matcher: DOCS_GUARDED_TOOLS_MATCHER/)
   })
 
   it("installs the web_fetch URL guard on every run, including one with no materialized docs tree", () => {
@@ -198,6 +202,50 @@ describe("agent entry capability-pack policy", () => {
     // Registering a connector under the name `compass` would silently route the
     // agent's entire tool catalog through the gateway.
     expect(source).toContain("hasOwnProperty.call(mcpServers, connector.slug)")
+  })
+})
+
+describe("agent entry turn-cap handling", () => {
+  it("treats error_max_turns as a resumable pause, not a thrown failure", () => {
+    expect(source).toContain('} else if (message.subtype === "error_max_turns") {')
+    expect(source).toContain('return { kind: "max_turns", usage }')
+    // The generic throw is still reserved for every OTHER non-success subtype.
+    expect(source).toContain("throw new Error(`query() ended with subtype: ${message.subtype}`)")
+  })
+
+  it("carries a thrown attempt failure as data instead of letting it skip the session publish", () => {
+    // Every dispatch branch converts a throw into { kind: "failed", error }
+    // rather than rethrowing immediately.
+    expect(source.match(/outcome = \{ kind: "failed", error \}/g)?.length).toBeGreaterThanOrEqual(3)
+    // publishSession is the ONE place every outcome passes through -- it must run
+    // BEFORE the carried failure is finally rethrown.
+    const session = source.indexOf('await publishSession(activeStore, activeSessionId, baseUrl)')
+    const rethrow = source.indexOf('if (outcome.kind === "failed") throw outcome.error')
+    expect(session).toBeGreaterThan(-1)
+    expect(rethrow).toBeGreaterThan(-1)
+    expect(session).toBeLessThan(rethrow)
+  })
+
+  it("assigns activeStore before the attempt that can throw, not after it returns", () => {
+    // A store assigned only on a successful return is exactly how the session was
+    // silently lost on a mid-run failure before this fix -- the assignment must
+    // precede the runAttempt call it guards, for both the resume and fresh paths.
+    const resumeAssign = source.indexOf("activeStore = resumeStore")
+    const resumeAttempt = source.indexOf("resume: requestedSessionId },")
+    expect(resumeAssign).toBeGreaterThan(-1)
+    expect(resumeAttempt).toBeGreaterThan(-1)
+    expect(resumeAssign).toBeLessThan(resumeAttempt)
+    const freshAssign = source.indexOf("activeStore = freshStore")
+    const freshAttempt = source.indexOf("sessionId: activeSessionId },")
+    expect(freshAssign).toBeGreaterThan(-1)
+    expect(freshAttempt).toBeGreaterThan(-1)
+    expect(freshAssign).toBeLessThan(freshAttempt)
+  })
+
+  it("reports a paused turn-cap run with its own code, never the generic AWAITING_USER pause", () => {
+    expect(source).toContain('code: "MAX_TURNS"')
+    const maxTurnsBranch = source.slice(source.indexOf('if (outcome.kind === "max_turns") {'), source.indexOf('emit("AGENT_RESULT"'))
+    expect(maxTurnsBranch).not.toContain("AWAITING_USER")
   })
 })
 

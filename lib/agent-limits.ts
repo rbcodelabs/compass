@@ -3,7 +3,7 @@
  *
  * A rolling 24h window caps both the number of turns and the total agent spend
  * per user, so a runaway loop or abuse can't rack up unbounded Anthropic cost.
- * Usage is derived from persisted assistant turns (AgentMessage.costUsd), joined
+ * Usage is derived from persisted assistant turns (AgentMessage.costUsd, a running per-session total: see incrementalSpend), joined
  * to the user who asked for the turn (`author_user_id`), falling back to the
  * conversation's owner for rows that predate shared conversations and so carry none.
  * In a shared conversation that means each person spends their own allowance, not
@@ -91,36 +91,95 @@ async function spendCapEnforced(opts: UsageLimitOptions, env: Record<string, str
 
 export type LimitResult = { allowed: true } | { allowed: false; reason: string }
 
-/** Same trailing-24h aggregate checkAgentUsageLimit reads, shared so the two cannot drift apart. */
+export type CostSample = { cost: number | null }
+
+/**
+ * Spend inside a window from a conversation's chronological cost samples.
+ *
+ * `AgentMessage.costUsd` is the SDK's `total_cost_usd`, which is a RUNNING total for the resumed session (the SDK
+ * continues a resumed session from the total its transcript saved), not the cost of that one turn. Summing the rows
+ * therefore counts earlier turns again on every later one, quadratically in conversation length. The cost of a turn is
+ * its total minus the previous turn's total.
+ *
+ * `baseline` is the last total before the window (0 when the window holds the whole conversation). A total that drops
+ * means a new session started (a resume fell back, or the transcript was lost), so that row is all new spend.
+ * `counted` marks the samples that belong to the person being checked: in a shared conversation another person's
+ * turn still moves the running total, but its cost is theirs.
+ */
+export function incrementalSpend(samples: Array<CostSample & { counted: boolean }>, baseline = 0): number {
+  let previous = Number.isFinite(baseline) && baseline > 0 ? baseline : 0
+  let spend = 0
+  for (const sample of samples) {
+    // Null, non-finite, negative, or zero-cost rows (e.g. a failed/canceled/swept turn that reported $0 before any billed
+    // call) carry no spend and must not reset `previous` — otherwise the next resumed turn would double-count earlier spend.
+    if (sample.cost === null || !Number.isFinite(sample.cost) || sample.cost <= 0) continue
+    const delta = sample.cost >= previous ? sample.cost - previous : sample.cost
+    previous = sample.cost
+    if (sample.counted) spend += delta
+  }
+  return spend
+}
+
+async function spendInWindow(prisma: AppPrismaClient, mine: Array<{ id: string; conversationId: string }>, since: Date): Promise<number> {
+  if (mine.length === 0) return 0
+  const conversationIds = [...new Set(mine.map((row) => row.conversationId))]
+  const mineIds = new Set(mine.map((row) => row.id))
+  const [inWindow, before] = await Promise.all([
+    // Every assistant turn in those conversations, whoever asked: they all move the running total.
+    prisma.agentMessage.findMany({
+      where: { role: "assistant", conversationId: { in: conversationIds }, createdAt: { gte: since } },
+      select: { id: true, conversationId: true, costUsd: true },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    }),
+    // The last positive total each conversation had before the window opened (skipping null/0/negative failed-turn rows).
+    prisma.agentMessage.findMany({
+      where: { role: "assistant", conversationId: { in: conversationIds }, createdAt: { lt: since }, costUsd: { gt: 0 } },
+      select: { conversationId: true, costUsd: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      distinct: ["conversationId"],
+    }),
+  ])
+  const baselines = new Map(before.map((row) => [row.conversationId, row.costUsd ?? 0]))
+  const byConversation = new Map<string, Array<CostSample & { counted: boolean }>>()
+  for (const row of inWindow) {
+    const list = byConversation.get(row.conversationId) ?? []
+    list.push({ cost: row.costUsd, counted: mineIds.has(row.id) })
+    byConversation.set(row.conversationId, list)
+  }
+  let total = 0
+  for (const [conversationId, samples] of byConversation) total += incrementalSpend(samples, baselines.get(conversationId) ?? 0)
+  return total
+}
+
+/** Same trailing-24h usage checkAgentUsageLimit reads, shared so the two cannot drift apart. Spend is real spend: see incrementalSpend. */
 async function trailingUsage(userId: string): Promise<{ turns: number; cost: number }> {
   const prisma = getPrisma()
   const since = new Date(Date.now() - WINDOW_MS)
-  const sum = { _count: { _all: true }, _sum: { costUsd: true } } as const
-  const agg = await prisma.agentMessage
-    .aggregate({
+  const select = { id: true, conversationId: true } as const
+  const mine = await prisma.agentMessage
+    .findMany({
       where: {
         role: "assistant",
         createdAt: { gte: since },
         OR: [{ authorUserId: userId }, { authorUserId: null, conversation: { userId } }],
       },
-      ...sum,
+      select,
     })
     .catch((error: unknown) => {
       // Migration 080 not applied yet: the column does not exist, and before it
       // every conversation had exactly one person in it, so the owner query is exact.
-      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined
-      if (code !== "P2021" && code !== "P2022") throw error
-      return prisma.agentMessage.aggregate({
+      if (!isMissingColumn(error)) throw error
+      return prisma.agentMessage.findMany({
         where: { role: "assistant", createdAt: { gte: since }, conversation: { userId } },
-        ...sum,
+        select,
       })
     })
-  return { turns: agg._count._all, cost: agg._sum.costUsd ?? 0 }
+  return { turns: mine.length, cost: await spendInWindow(prisma, mine, since) }
 }
 
 /**
  * Check whether `userId` may start another agent turn. Counts this user's
- * assistant turns and summed cost in the trailing 24h window.
+ * assistant turns in the trailing 24h window, and their spend in it (see incrementalSpend).
  */
 export async function checkAgentUsageLimit(userId: string, opts: UsageLimitOptions = {}): Promise<LimitResult> {
   const env = opts.env ?? process.env

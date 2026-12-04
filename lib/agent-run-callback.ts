@@ -65,7 +65,7 @@ const errorPayloadSchema = z.looseObject({
   message: z.string().max(4_000).optional(),
   // usage rides along when the worker saw a non-success SDK result before failing, so the failed run's spend is recorded.
   usage: usageSchema.nullish(),
-  code: z.enum(["WORKER_REPORTED", "AWAITING_USER"]).optional(),
+  code: z.enum(["WORKER_REPORTED", "AWAITING_USER", "MAX_TURNS"]).optional(),
 })
 
 const respond = (value: unknown, status = 200) =>
@@ -124,6 +124,18 @@ export function agentRunOutcomeFromTerminalEvent(terminal: { type: string; paylo
         payload.message ??
         "Paused waiting for your answer — submit your answer to resume where the agent left off.",
       errorCode: "AWAITING_USER",
+      usage: payload.usage ?? null,
+    }
+  }
+  if (payload.code === "MAX_TURNS") {
+    // The worker's own per-run turn cap was hit mid-task -- paused, not failed: the
+    // worker already published its session, so replying continues the same run.
+    return {
+      status: "INTERRUPTED" as const,
+      error:
+        payload.message ??
+        "Ran out of turns for this message — reply to continue where the agent left off.",
+      errorCode: "MAX_TURNS",
       usage: payload.usage ?? null,
     }
   }

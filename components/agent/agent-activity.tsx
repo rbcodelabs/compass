@@ -199,6 +199,62 @@ function SubagentCard({ agent, onInspectSubagent }: { agent: Subagent; onInspect
   )
 }
 
+type StepKind = "command" | "edit" | "read" | "web" | "other"
+
+function kindOf(label: string): StepKind {
+  const head = label.toLowerCase().split(" ")[0]
+  if (head === "bash") return "command"
+  if (head === "edit" || head === "write" || head === "multiedit" || head === "notebookedit") return "edit"
+  if (head === "read" || head === "glob" || head === "grep") return "read"
+  if (head === "websearch" || head === "webfetch" || (head === "web" && label.length > 3)) return "web"
+  return "other"
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+/** "Ran 4 commands, edited 4 files" — a compressed one-line account of a run of tool calls. */
+export function summarizeSteps(steps: ToolStep[], running: boolean): string {
+  const counts: Record<StepKind, number> = { command: 0, edit: 0, read: 0, web: 0, other: 0 }
+  for (const step of steps) counts[kindOf(step.label)]++
+  const parts: string[] = []
+  if (counts.command) parts.push(`${running ? "running" : "ran"} ${plural(counts.command, "command", "commands")}`)
+  if (counts.edit) parts.push(`${running ? "editing" : "edited"} ${plural(counts.edit, "file", "files")}`)
+  if (counts.read) parts.push(`${running ? "reading" : "read"} ${plural(counts.read, "file", "files")}`)
+  if (counts.web) parts.push(`${running ? "searching" : "searched"} the web${counts.web > 1 ? ` ×${counts.web}` : ""}`)
+  if (counts.other) parts.push(`${running ? "making" : "made"} ${plural(counts.other, "tool call", "tool calls")}`)
+  const text = parts.join(", ")
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** Collapsed by default: one line with a status dot; expands to the individual calls. */
+function ToolStrip({ steps }: { steps: ToolStep[] }) {
+  const [open, setOpen] = useState(false)
+  const current = [...steps].reverse().find((step) => step.status === "running")
+  const failed = steps.filter((step) => step.status === "error").length
+  const dot = current ? "bg-status-warning animate-pulse motion-reduce:animate-none" : failed ? "bg-status-danger" : "bg-status-success"
+  return (
+    <section aria-label="Tool calls" className="text-xs text-text-subtle">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded text-left hover:text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+      >
+        <ChevronRight className={`size-3 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true" />
+        <span className={`size-2 shrink-0 rounded-full ${dot}`} aria-hidden="true" />
+        <span className="min-w-0 text-text-secondary">{summarizeSteps(steps, Boolean(current))}</span>
+        {failed > 0 && <span className="shrink-0 text-status-danger">· {failed} failed</span>}
+        {current && <span className="min-w-0 flex-1 truncate text-text-subtle/80">{current.label}{current.detail ? ` · ${current.detail}` : ""}</span>}
+      </button>
+      {open && (
+        <ul className="mt-1.5 ml-[7px] flex flex-col gap-1 border-l border-default pl-3">
+          {steps.map((step) => <StepRow key={step.id} step={step} />)}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 export function AgentActivity({ toolCalls = [], plan = [], subagents = [], running, workspaceId, conversationId = null, basePath, onInspectSubagent }: TurnActivity & { running: boolean; /** Where approval cards look their request up; without it no card is drawn. */ workspaceId?: string; conversationId?: string | null; /** `/org/workspace`, for the card's fallback link. */ basePath?: string; onInspectSubagent?: (subagentId: string) => void }) {
   if (!hasActivity({ toolCalls, plan, subagents })) return null
   const allSteps = [...toolCalls, ...subagents.flatMap((agent) => agent.steps)]
@@ -223,13 +279,7 @@ export function AgentActivity({ toolCalls = [], plan = [], subagents = [], runni
           </ul>
         </section>
       )}
-      {toolCalls.length > 0 && (
-        <ul className="flex flex-col gap-1" aria-label="Tool calls">
-          {toolCalls.map((step) => (
-            <StepRow key={step.id} step={step} />
-          ))}
-        </ul>
-      )}
+      {toolCalls.length > 0 && <ToolStrip steps={toolCalls} />}
     </div>
   )
 }

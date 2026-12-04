@@ -86,7 +86,8 @@ async function queryBoardConversations(
   workspaceId: string,
   userId: string,
 ): Promise<RawBoardConversation[]> {
-  const where = accessibleConversationsWhere(workspaceId, userId)
+  // Archived chats are hidden from the chat list, so they must not reappear as board cards either.
+  const where = { ...accessibleConversationsWhere(workspaceId, userId), archivedAt: null }
   try {
     return (await prisma.agentConversation.findMany({
       where,

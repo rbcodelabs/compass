@@ -55,7 +55,7 @@ const prisma: Row = {
   agent: table("agent"),
   agentWorkspaceGrant: table("agentWorkspaceGrant"),
   agentConversation: table("agentConversation"),
-  agentMessage: { ...table("agentMessage"), aggregate: vi.fn(async () => ({ _count: { _all: db.state.userTurns?.length ?? 0 }, _sum: { costUsd: 0 } })) },
+  agentMessage: { ...table("agentMessage"), findMany: vi.fn(async ({ where }: Row) => (where?.conversationId || where?.createdAt?.lt ? [] : (db.state.userTurns ?? []).map((_: unknown, i: number) => ({ id: `t${i}`, conversationId: "c1" })))) },
   agentRun: table("agentRun"),
   agentSandboxOperation: { findUnique: table("agentSandboxOperation").findFirst },
   agentRunEvent: table("agentRunEvent"),

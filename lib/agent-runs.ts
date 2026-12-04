@@ -771,6 +771,9 @@ export function agentRunFailureMessage(kind: string, status: AgentRunStatus, err
   if (status === "INTERRUPTED" && errorCode === "AWAITING_USER") {
     return error?.trim() || "Paused waiting for your answer — submit your answer to resume where the agent left off."
   }
+  if (status === "INTERRUPTED" && errorCode === "MAX_TURNS") {
+    return error?.trim() || "Ran out of turns for this message — reply to continue where the agent left off."
+  }
   const detail = error?.trim() || "no further detail was reported"
   return status === "INTERRUPTED"
     ? `Agent run was interrupted: ${detail}`
