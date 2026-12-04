@@ -2786,6 +2786,8 @@ model Agent {
   /// Git author for commits this agent's runs make (migration 111). Both NULL = the built-in "Compass Agent" identity.
   gitAuthorName String? @map("git_author_name") @db.VarChar(100)
   gitAuthorEmail String? @map("git_author_email") @db.VarChar(254)
+  /// Per-agent execution harness (migration 133). NULL = deployment default (AGENT_HARNESS). Read through lib/agent-harness-store.ts.
+  harness String? @map("harness") @db.VarChar(30)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @default(now()) @map("updated_at")
   @@index([ownerUserId])

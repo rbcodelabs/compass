@@ -9,6 +9,7 @@ import { liveGrantedWorkspaceIds } from "@/lib/agent-access";
 import { AGENT_LEGACY_SELECT, agentKind, agentOwner, canManageAgent, findAgentById, isUserOwnedBy, isWorkspaceAdminUser, type AgentInvokePolicy } from "@/lib/agent-ownership";
 import { AgentSelectionError, resolveRunAgent } from "@/lib/agent-run-identity";
 import { clearUserDefaultAgent, clearWorkspaceDefaultAgent, setUserDefaultAgent, setWorkspaceDefaultAgent } from "@/lib/agent-defaults";
+import { enabledAgentHarnesses, parseAgentHarness, type AgentHarness } from "@/lib/agent-harness";
 import { parseAgentModelWithCatalog } from "@/lib/agent-model-catalog";
 import { parseAgentCap } from "@/lib/agent-limits";
 import { gitAuthorInput } from "@/lib/agent-git-author";
@@ -87,6 +88,8 @@ export async function createCloudAgent(input: {
   access?: "READ" | "WRITE";
   /** Shared agents only. DEVELOPER needs the workspace to have the developer sandbox enabled. Omitted = STANDARD. */
   sandboxClass?: "STANDARD" | "DEVELOPER";
+  /** Optional execution harness (migration 133). Must be in AGENT_ENABLED_HARNESSES; null/omitted = deployment default. */
+  harness?: AgentHarness | null;
 }) {
   if (input.ownerType !== "USER" && input.ownerType !== "WORKSPACE") throw new Error("Invalid owner type");
   const access = input.access ?? "READ";
@@ -101,9 +104,17 @@ export async function createCloudAgent(input: {
     if (input.ownerType !== "WORKSPACE") throw new Error("Only shared agents can use the developer sandbox");
     if (!(await readWorkspaceDeveloperSandboxEnabled(prisma, workspaceId))) throw new Error("Enable the developer sandbox for this workspace first");
   }
+  const harnessRequested = input.harness !== undefined && input.harness !== null;
+  let validatedHarness: AgentHarness | undefined;
+  if (harnessRequested) {
+    const parsed = parseAgentHarness(input.harness);
+    if (!parsed || !enabledAgentHarnesses(process.env).includes(parsed)) throw new Error("Choose an enabled execution harness");
+    validatedHarness = parsed;
+  }
   const data = {
-    // Written only when asked for, so creating a standard agent never touches the new column.
+    // Written only when asked for, so creating a default agent never touches newer nullable columns.
     ...(wantsDeveloper ? { sandboxClass: "DEVELOPER" } : {}),
+    ...(validatedHarness ? { harness: validatedHarness } : {}),
     name: nameValue(input.name),
     description: descriptionValue(input.description),
     instructions: instructionsValue(input.instructions),
@@ -131,6 +142,7 @@ export async function createCloudAgent(input: {
     revalidatePath("/settings/agents");
     return { id: agent.id, enabledInWorkspace: grantNow };
   } catch (error) {
+    if (harnessRequested && isMissingColumn(error)) throw new Error("Per-agent harness selection is not available yet. Try again after the database update finishes.");
     if (wantsDeveloper && isMissingColumn(error)) throw new Error("The developer sandbox is not available yet. Try again after the database update finishes.");
     if (isMissingColumn(error)) throw new Error("Cloud agents are not available yet. Try again after the database update finishes.");
     throw error;
@@ -145,6 +157,8 @@ export async function updateCloudAgent(id: string, input: {
   sandboxClass?: "STANDARD" | "DEVELOPER";
   /** Git author for commits this agent makes (migration 111). Both empty/null clears it (back to the Compass Agent bot); omitted = unchanged. */
   gitAuthorName?: string | null; gitAuthorEmail?: string | null;
+  /** Execution harness (migration 133). null = back to deployment default; omitted = unchanged. */
+  harness?: AgentHarness | null;
 }) {
   const { prisma, userId } = await account();
   const agent = await findAgentById(prisma, id);
@@ -186,9 +200,20 @@ export async function updateCloudAgent(id: string, input: {
     data.gitAuthorName = author?.name ?? null;
     data.gitAuthorEmail = author?.email ?? null;
   }
+  const harnessRequested = input.harness !== undefined;
+  if (harnessRequested) {
+    if (input.harness === null) {
+      data.harness = null;
+    } else {
+      const parsed = parseAgentHarness(input.harness);
+      if (!parsed || !enabledAgentHarnesses(process.env).includes(parsed)) throw new Error("Choose an enabled execution harness");
+      data.harness = parsed;
+    }
+  }
   try {
     await prisma.agent.update({ where: { id }, data, select: { id: true } });
   } catch (error) {
+    if (harnessRequested && isMissingColumn(error)) throw new Error("Per-agent harness selection is not available yet. Try again after the database update finishes.");
     if (gitAuthorRequested && isMissingColumn(error)) throw new Error("Git author is not available yet. Try again after the database update finishes.");
     if (sandboxClassRequested && isMissingColumn(error)) throw new Error("The developer sandbox is not available yet. Try again after the database update finishes.");
     if (capsRequested && isMissingColumn(error)) throw new Error("Run limits are not available yet. Try again after the database update finishes.");

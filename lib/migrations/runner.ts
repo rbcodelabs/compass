@@ -940,6 +940,11 @@ const MIGRATIONS: readonly MigrationEntry[] = [
     name: "132_agent_run_channels",
     filePath: path.join(process.cwd(), "prisma/migrations/132_agent_run_channels/migration.sql"),
   },
+  {
+    // Per-agent execution harness: one nullable VARCHAR(30) ADD COLUMN on agents. Additive, DSQL-safe, no backfill, no index.
+    name: "133_agent_harness",
+    filePath: path.join(process.cwd(), "prisma/migrations/133_agent_harness/migration.sql"),
+  },
 ];
 
 const MIGRATIONS_BY_NAME = new Map(MIGRATIONS.map((migration) => [migration.name, migration]));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { allowedAgentModels, parseAgentModel } from "@/lib/agent-models"
 import { DEFAULT_MODEL_IDS } from "@/lib/agent-model"
-import { agentModelForHarness, DEFAULT_OPENCODE_MODEL } from "@/lib/agent-harness"
+import { agentModelForHarness, ALL_AGENT_HARNESSES, DEFAULT_OPENCODE_MODEL } from "@/lib/agent-harness"
 
 describe("agent models", () => {
   it("treats blank and null as the system default", () => {
@@ -28,7 +28,8 @@ describe("agent models", () => {
 
   it("every built-in option is servable by at least one harness", () => {
     for (const { value } of allowedAgentModels({})) {
-      expect(agentModelForHarness(value, "claude") ?? agentModelForHarness(value, "opencode")).toBe(value)
+      const matched = ALL_AGENT_HARNESSES.find((h) => agentModelForHarness(value, h) === value)
+      expect(matched).toBeDefined()
     }
   })
 

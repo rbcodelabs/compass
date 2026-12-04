@@ -32,7 +32,8 @@ import { agentIsAllowlisted, resolveSpawnConfig } from "@/lib/agent-thread-spawn
 import { escalationReason, loadAgentPrivilege } from "@/lib/agent-thread-spawn-policy"
 import { findAgentById } from "@/lib/agent-ownership"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
-import { resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveGatewayCredential } from "@/lib/agent-harness"
+import { resolveRunHarness } from "@/lib/agent-harness-store"
 import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
@@ -163,7 +164,9 @@ export async function startAgentThread(
   if (!(await agentRunsAvailable(prisma)) || !(await agentRunAttributionAvailable(prisma))) {
     return fail("No thread was started: background agent runs are not available on this deployment yet.")
   }
-  const harness = resolveAgentHarness(deps.env.AGENT_HARNESS)
+  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent.id, env: deps.env })
+  if (!harnessPicked.ok) return fail("No thread was started: " + harnessPicked.message)
+  const harness = harnessPicked.harness
   const resolvedModel = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId, deps.env) : null
   const acpAuth = isAcpHarness(harness) ? await resolveAcpHarnessAuth(harness, deps.env) : null
   const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : acpAuth?.ok ? acpAuth.gatewayApiKey : undefined

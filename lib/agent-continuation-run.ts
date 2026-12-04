@@ -18,7 +18,8 @@ import { authorColumn, loadConversationAttribution, type ConversationAttribution
 import { labelUserTurn } from "@/lib/agent-author-label"
 import { checkAgentRunCaps, checkAgentUsageLimit } from "@/lib/agent-limits"
 import { resolveWorkspaceAgentModel } from "@/lib/workspace-anthropic-key"
-import { resolveGatewayCredential, resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveGatewayCredential } from "@/lib/agent-harness"
+import { resolveRunHarness } from "@/lib/agent-harness-store"
 import { isAcpHarness } from "@/lib/agent-acp-profiles"
 import { resolveAcpHarnessAuth } from "@/lib/agent-acp-auth"
 import { getGoldenSnapshotId } from "@/lib/agent-runtime-config"
@@ -222,7 +223,11 @@ export async function startConversationContinuationRun(
     sandboxClass = picked.sandboxClass
   }
 
-  const harness = resolveAgentHarness(deps.env.AGENT_HARNESS)
+  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent?.id ?? null, env: deps.env })
+  if (!harnessPicked.ok) {
+    return { status: "refused", code: harnessPicked.code, message: harnessPicked.message }
+  }
+  const harness = harnessPicked.harness
   const resolved = harness === "claude" ? await resolveWorkspaceAgentModel(prisma, input.workspaceId) : null
   if (resolved && !resolved.ok) {
     return { status: "refused", code: "MODEL_UNAVAILABLE", message: resolved.message }
