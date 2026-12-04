@@ -75,17 +75,21 @@ export function resetAgentSessionsAvailabilityCache() {
  * the blob key, which needs no schema change: Claude keys are exactly what they always
  * were, opencode keys carry an `.opencode` infix.
  */
-export type SessionHarness = "claude" | "opencode"
+export type SessionHarness = "claude" | "opencode" | "antigravity" | "opencode-acp"
 
 export function agentSessionBlobKey(workspaceId: string, conversationId: string, harness: SessionHarness = "claude"): string {
   if (!isSessionUuid(workspaceId) || !isSessionUuid(conversationId)) throw new Error("Invalid agent session scope")
   // A fresh object per revision: the pointer swap is the commit, so a half-written or
   // losing upload can never be observed under the key a reader is following.
-  return `agent-sessions/${workspaceId}/${conversationId}/${randomUUID()}${harness === "opencode" ? ".opencode" : ""}.jsonl.gz`
+  const suffix = harness === "claude" ? "" : `.${harness}`
+  return `agent-sessions/${workspaceId}/${conversationId}/${randomUUID()}${suffix}.jsonl.gz`
 }
 
 export function harnessOfSessionBlobKey(blobKey: string): SessionHarness {
-  return blobKey.endsWith(".opencode.jsonl.gz") ? "opencode" : "claude"
+  if (blobKey.endsWith(".opencode-acp.jsonl.gz")) return "opencode-acp"
+  if (blobKey.endsWith(".antigravity.jsonl.gz")) return "antigravity"
+  if (blobKey.endsWith(".opencode.jsonl.gz")) return "opencode"
+  return "claude"
 }
 
 /** True for a gzip stream of a plausible size. Content is validated by the sandbox on load. */

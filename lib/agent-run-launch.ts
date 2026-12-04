@@ -164,7 +164,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
       throw new Error("agent run ended before its key could be attached")
     }
 
-    const materializeDocs = Boolean(ctx.docs) && ctx.harness !== "opencode"
+    const materializeDocs = Boolean(ctx.docs) && ctx.harness === "claude"
     const githubShell = githubShellEnabled({
       githubEnv: ctx.githubEnv ?? undefined,
       harness: ctx.harness,
@@ -176,7 +176,7 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
       model: ctx.model,
       githubShell,
       developer: Boolean(ctx.developer?.enabled),
-      opencode: ctx.harness === "opencode",
+      opencode: ctx.harness === "opencode" || ctx.harness === "opencode-acp",
     })
 
     const reuseTarget =
@@ -233,8 +233,8 @@ export async function launchQueuedAgentRun(ctx: LaunchContext): Promise<{ starte
       ...(docMaterial?.files ?? []),
       ...manifestFiles,
       ...(ctx.extraFiles ?? []),
-      // Pack plugin dirs are Claude SDK plugins; opencode gets pack skills via the system prompt only.
-      ...(ctx.harness === "opencode" ? [] : preparedPacks.files),
+      // Pack plugin dirs are Claude SDK plugins; non-Claude harnesses get pack skills via the system prompt only.
+      ...(ctx.harness === "claude" ? preparedPacks.files : []),
     ])
     await sandbox.runCommand({
       cmd: "node",

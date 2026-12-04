@@ -53,7 +53,7 @@ export function resolveSpendCapMode(env: Record<string, string | undefined> = pr
 export function spendCapApplies(mode: SpendCapMode, source: AgentCredentialSource | null): boolean {
   if (mode === "off") return false
   if (mode === "on") return true
-  return source !== "claude-subscription"
+  return source !== "claude-subscription" && source !== "acp-subscription"
 }
 
 export type UsageLimitOptions = {
@@ -71,7 +71,9 @@ export type UsageLimitOptions = {
 
 async function credentialSourceForCap(prisma: AppPrismaClient, opts: UsageLimitOptions, env: Record<string, string | undefined>): Promise<AgentCredentialSource | null> {
   if (opts.credentialSource !== undefined) return opts.credentialSource
-  if (resolveAgentHarness(env.AGENT_HARNESS) !== "claude") return "gateway"
+  const harness = resolveAgentHarness(env.AGENT_HARNESS)
+  if (harness === "antigravity") return "acp-subscription"
+  if (harness === "opencode" || harness === "opencode-acp") return "gateway"
   // Only the subscription provider can exempt a turn, so every other deployment skips the workspace-key lookup.
   if (resolveProviderName(env) !== "claude-subscription") return null
   // Without a workspace (e.g. page suggestions) the platform credential is what runs.

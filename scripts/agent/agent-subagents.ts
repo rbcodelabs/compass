@@ -8,7 +8,7 @@
 // The posture is fail-closed everywhere: the feature is off unless a deployment opts in, a tool is denied unless it is
 // named here, a budget is denied unless every input is a sane number, and anything a child says is data, never instructions.
 
-export type SubagentHarness = "claude" | "opencode"
+export type SubagentHarness = "claude" | "opencode" | "antigravity" | "opencode-acp"
 
 /** Deployment switch. Default OFF; only the exact values "1" / "true" (any case, surrounding space ignored) turn it on. */
 export const SUBAGENTS_FLAG_ENV = "AGENT_SUBAGENTS_ENABLED"

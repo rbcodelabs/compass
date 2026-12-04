@@ -225,7 +225,7 @@ export async function startConversationContinuationRun(
   if (resolved && !resolved.ok) {
     return { status: "refused", code: "MODEL_UNAVAILABLE", message: resolved.message }
   }
-  const gatewayApiKey = harness === "opencode" ? await resolveGatewayCredential(deps.env) : undefined
+  const gatewayApiKey = harness === "opencode" || harness === "opencode-acp" ? await resolveGatewayCredential(deps.env) : undefined
   if (harness === "opencode" && !gatewayApiKey) {
     return { status: "refused", code: "GATEWAY_UNAVAILABLE", message: "No AI Gateway credential available." }
   }

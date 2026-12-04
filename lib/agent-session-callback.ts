@@ -81,6 +81,11 @@ export async function handleAgentSessionUpload(
     const throughMessageId = created ? await findRunUserMessageId(prisma, run.conversationId, created.createdAt) : null
     if (!throughMessageId) return respond({ error: "No message to anchor the session", code: "INVALID_SESSION" }, 409)
 
+    const rawHarness = request.headers.get("x-agent-session-harness")
+    const sessionHarness =
+      rawHarness === "opencode" || rawHarness === "antigravity" || rawHarness === "opencode-acp"
+        ? rawHarness
+        : "claude"
     const result = await commitAgentSession({
       prisma,
       conversationId: run.conversationId,
@@ -89,7 +94,7 @@ export async function handleAgentSessionUpload(
       throughMessageId,
       bytes,
       storage,
-      harness: request.headers.get("x-agent-session-harness") === "opencode" ? "opencode" : "claude",
+      harness: sessionHarness,
     })
     if (!result.committed) {
       return respond({ committed: false, code: result.reason }, result.reason === "INVALID" ? 422 : 200)
