@@ -39,11 +39,15 @@ describe("resolveAgentHarness", () => {
     expect(resolveAgentHarness("claude")).toBe("claude")
   })
 
-  it("validates models per harness and maps ACP subscription credential sources", () => {
+  it("validates models per harness with disjoint family patterns and maps ACP subscription credential sources", () => {
     expect(agentModelForHarness("gemini-4-neon-high", "antigravity")).toBe("gemini-4-neon-high")
+    expect(agentModelForHarness("claude-sonnet-5", "antigravity")).toBeNull()
     expect(agentModelForHarness("anthropic/claude-sonnet-5.5", "antigravity")).toBeNull()
+    expect(agentModelForHarness("gemini-4-neon-high", "claude")).toBeNull()
+    expect(agentModelForHarness("claude-sonnet-5", "claude")).toBe("claude-sonnet-5")
     expect(agentModelForHarness("anthropic/claude-sonnet-5.5", "opencode-acp")).toBe("anthropic/claude-sonnet-5.5")
     expect(agentModelForHarness("gemini-4-neon-high", "opencode-acp")).toBeNull()
+    expect(agentModelForHarness("claude-sonnet-5", "opencode-acp")).toBeNull()
     expect(agentRunCredentialSource({ harness: "antigravity", model: undefined })).toBe("acp-subscription")
     expect(agentRunCredentialSource({ harness: "opencode-acp", model: undefined, acpUsesSubscription: true })).toBe("acp-subscription")
     expect(agentRunCredentialSource({ harness: "opencode-acp", model: undefined, acpUsesSubscription: false })).toBe("gateway")

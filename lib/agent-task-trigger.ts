@@ -225,7 +225,11 @@ async function run(input: TriggerInput, deps: TriggerDeps): Promise<AgentRunOutc
   const conversationId = taskConversationId(input.actingUserId, task.id)
   await reapUnstartedRuns(deps, runAgent.id, conversationId)
 
-  const harnessPicked = await resolveRunHarness(prisma, { agentId: runAgent.id, env: deps.env })
+  const harnessPicked = await resolveRunHarness(prisma, {
+    agentId: runAgent.id,
+    model: runAgent.model ?? null,
+    env: deps.env,
+  })
   if (!harnessPicked.ok) return refused("AGENT_RUNTIME_UNAVAILABLE", `The task was assigned to ${runAgent.name}, but no run started: ${harnessPicked.message}`, runAgent.name)
   const harness = harnessPicked.harness
   // The same provider/credential resolution the turn route uses (AGENT_MODEL_PROVIDER: anthropic or bedrock), plus the workspace's own Anthropic key (BYOK) when it has one. Only the Claude harness has one.

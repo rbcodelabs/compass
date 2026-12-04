@@ -56,7 +56,7 @@ export const ACP_HARNESS_PROFILES: Readonly<Record<AcpHarnessId, AcpHarnessProfi
     args: ["acp", "--stdio", "--disable-telemetry"],
     defaultModel: "gemini-4-neon-high",
     defaultModelEnvVar: "AGENT_ANTIGRAVITY_MODEL",
-    modelPattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/,
+    modelPattern: /^gemini-[A-Za-z0-9._-]{1,93}$/,
     isolationMode: "home",
     sandboxStateDir: "/vercel/sandbox/.acp-home",
     authMode: "subscription-only",

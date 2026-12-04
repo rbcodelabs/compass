@@ -3,12 +3,12 @@ import getPrisma from "@/lib/db"
 import { listRunnableAgents } from "@/lib/agent-run-identity"
 import { agentModelLabel } from "@/lib/agent-models"
 import { loadAgentModelCatalog } from "@/lib/agent-model-catalog"
-import { resolveAgentHarness } from "@/lib/agent-harness"
+import { resolveAgentHarness, resolveEffectiveAgentHarness } from "@/lib/agent-harness"
 import { loadAgentHarnesses } from "@/lib/agent-harness-store"
 import { connectorDefinition, connectorAccessView } from "@/lib/mcp-connectors/config"
 import { listConnectedGrants } from "@/lib/mcp-connectors/store"
 import { trustedCompassBaseUrl } from "@/lib/compass-url"
-import { agentOwnModel, deploymentDefaultModel, modelChoiceSupported, selectableTurnModels } from "@/lib/agent-turn-model"
+import { agentOwnModel, deploymentDefaultModel, selectableTurnModelsForEnabledHarnesses } from "@/lib/agent-turn-model"
 
 export const dynamic = "force-dynamic"
 
@@ -42,12 +42,13 @@ export async function GET(request: Request) {
   const harness = resolveAgentHarness(process.env.AGENT_HARNESS)
   const { agents, defaultAgentId } = await listRunnableAgents(prisma, { userId: session.user.id, workspaceId: workspace.id })
   const agentHarnesses = await loadAgentHarnesses(prisma, agents.map((a) => a.id))
-  const supported = modelChoiceSupported(harness)
-  const models = selectableTurnModels(harness)
+  const models = selectableTurnModelsForEnabledHarnesses()
   const deploymentModel = deploymentDefaultModel(harness)
   const agentList = agents.map((agent) => {
-    const effectiveHarness = agentHarnesses.get(agent.id) ?? harness
-    return { id: agent.id, name: agent.name, shared: agent.ownerType === "WORKSPACE", model: agentOwnModel(agent.model, effectiveHarness), harness: agentHarnesses.get(agent.id) ?? null }
+    const configuredHarness = agentHarnesses.get(agent.id) ?? null
+    const resolved = resolveEffectiveAgentHarness({ agentHarness: configuredHarness, model: agent.model })
+    const effectiveHarness = resolved.ok ? resolved.harness : (configuredHarness ?? harness)
+    return { id: agent.id, name: agent.name, shared: agent.ownerType === "WORKSPACE", model: agentOwnModel(agent.model, effectiveHarness), harness: configuredHarness }
   })
   const labelled = new Set<string>([deploymentModel, ...agentList.flatMap((agent) => (agent.model ? [agent.model] : []))])
   // An agent can own a gateway-catalog model (set in agent setup) that the curated chat menu does not list: show its catalog
@@ -63,5 +64,5 @@ export async function GET(request: Request) {
     if (!definition) return []
     return [{ slug: grant.slug, name: definition.displayName, access: connectorAccessView(definition, grant.scope).accessLevel }]
   })
-  return Response.json({ agents: agentList, defaultAgentId, models: supported ? models : [], deploymentModel, modelLabels, connectors })
+  return Response.json({ agents: agentList, defaultAgentId, models, deploymentModel, modelLabels, connectors })
 }
